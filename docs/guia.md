@@ -91,11 +91,13 @@ A extensão acompanha o plugin: quando a versão muda, `jarbas up` copia a nova 
 
 ### 2.3 iPhone, pelo Tailscale
 
-O servidor escuta só em `127.0.0.1`. O iPhone alcança o app por um endereço `https://<seu-mac>.<tailnet>.ts.net`, que o Tailscale Serve publica dentro da sua tailnet. Com o `srv`:
+O servidor escuta só em `127.0.0.1`. O iPhone alcança o app por um endereço `https://<seu-mac>.<tailnet>.ts.net`, que o Tailscale Serve publica dentro da sua tailnet:
 
 ```bash
-srv up -e PORTLESS_TAILSCALE=1
+tailscale serve --bg --https=443 http://127.0.0.1:4790
 ```
+
+Se você usa o `srv` (ferramenta local de servidores, não vem neste repositório), `srv up -e PORTLESS_TAILSCALE=1` faz o mesmo.
 
 Depois:
 
@@ -293,7 +295,7 @@ A senha nunca passa pelo Haiku, pelo app nem pelo log.
 
 ### 3.10 Sempre no ar (opcional)
 
-`scripts/manter-no-ar.sh` sobe o Jarbas de novo quando ele cai (`srv up` não repete se já está no ar). Agende no launchd: crie `~/Library/LaunchAgents/com.jarbas.manter-no-ar.plist` com `RunAtLoad` e `StartInterval` de 300 segundos. Antes, ajuste no script o `PATH`, o `PY` (o Python que tem `cryptography`) e o `cd` para a pasta do repositório. O script usa `srv up -e PORTLESS_TAILSCALE=1`.
+`scripts/manter-no-ar.sh` sobe o Jarbas de novo quando ele cai (`srv up` não repete se já está no ar). Agende no launchd: crie `~/Library/LaunchAgents/com.jarbas.manter-no-ar.plist` com `RunAtLoad` e `StartInterval` de 300 segundos. Antes, ajuste no script o `PATH`, o `PY` (o Python que tem `cryptography`) e o `cd` para a pasta do repositório. O script usa `srv up -e PORTLESS_TAILSCALE=1`; sem o `srv`, troque essa linha por `bin/jarbas up --quiet`.
 
 ## 4. O que o Jarbas nunca faz sozinho
 

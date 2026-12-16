@@ -29,9 +29,8 @@ Ao abrir uma sessão, o plugin sobe o servidor em segundo plano, em http://127.0
 ## Rodar sem o plugin
 
 ```bash
-cd app && npm install && npm run build && cd ..   # o servidor entrega app/dist
-pip3 install cryptography                         # o servidor importa ao subir
-srv up                                            # sobe em http://jarbas.localhost (srv: ferramenta local de servidores)
+pip3 install cryptography   # o servidor importa ao subir
+bin/jarbas up               # compila o app na primeira vez e sobe em http://127.0.0.1:4790
 ```
 
 Sem o `srv`, rode `PORT=4790 python3 -m jarbasd serve` e abra http://127.0.0.1:4790. O MCP e a extensão procuram `http://jarbas.localhost` e, depois, `http://127.0.0.1:4790`. Com outra porta, defina `JARBAS_PORT` para o MCP e ajuste `ADDRS` em `extension/background.js`; com outro endereço, defina `JARBAS_URL` para o MCP.
