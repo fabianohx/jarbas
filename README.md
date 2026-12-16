@@ -1,3 +1,17 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/jarbas-escuro.png">
+    <img src="docs/assets/jarbas-claro.png" alt="Jarbas" width="420">
+  </picture>
+</p>
+
+<p align="center"><b>Suas sessões do Claude Code não param esperando você.</b></p>
+
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="Demonstração do Jarbas: sessões paradas, ele responde o que é seguro e avisa no iPhone o que precisa de você" width="800">
+  <br><sub><a href="docs/assets/jarbas-showreel.mp4">Ver em vídeo, com som (30 s)</a></sub>
+</p>
+
 # Jarbas
 
 Orquestrador pessoal das sessões do Claude Code no Mac. Ele lê as sessões abertas e mostra num app (Mac e iPhone) o que está parado esperando você. Nas sessões que você liberar, responde sozinho o que é seguro.
