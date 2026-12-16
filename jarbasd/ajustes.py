@@ -1,0 +1,110 @@
+"""Ajustes globais do Jarbas (a página Ajustes do app), em ~/.jarbas/ajustes.json.
+
+Só guarda o que difere do padrão; valor fora da faixa volta ao padrão. Commit, push, deploy e apagar não têm ajuste.
+"""
+import json
+import os
+import threading
+
+from .classify import HOME
+
+FILE = HOME / "ajustes.json"
+
+# chave: (padrão, mínimo, máximo). Bool não tem faixa; lista vale item a item.
+SPEC = {
+    "cota": (80, 50, 100),            # % da cota semanal a partir do qual nada é feito sozinho
+    "avisoAntes": (60, 0, 600),       # s de "vou responder X" antes de digitar
+    "esperaTecla": (90, 0, 600),      # s depois da sua última tecla na sessão
+    "empurra": (True, None, None),    # manda o próximo passo quando a sessão para antes do objetivo
+    "empurroHora": (5, 0, 30),        # empurrões por sessão, por hora
+    "empurroParada": (2, 1, 10),      # empurrões seguidos sem o objetivo andar → chama você
+    "retryEsperas": ([30, 120, 300], 5, 3600),  # s antes da 1ª, 2ª e 3ª tentativa de "continua"
+    "retryJanela": (60, 5, 1440),     # min: erro de conexão mais velho que isso fica com você
+    "login": (True, None, None),      # entra sozinho em telas locais
+    "loginTentativas": (3, 1, 10),
+    "loginIntervalo": (10, 1, 240),   # min entre as tentativas
+    "compact": (50, 10, 95),          # % do contexto a partir do qual propõe /compact
+    "circulo": (3, 2, 20),            # mesmo erro N vezes no turno = andando em círculos
+    "resumoHora": (18, 0, 23),        # hora do resumo do dia
+    "artefatos": (False, None, None), # mockups das sessões vão para o Jarbas (/a/<id>); desligado, para o Claude Artifacts
+}
+DEFAULTS = {k: v[0] for k, v in SPEC.items()}
+_lock = threading.Lock()
+_cache = {"mtime": None, "data": {}}
+
+
+def _valid(key, value):
+    default, lo, hi = SPEC[key]
+    if isinstance(default, bool):
+        return value if isinstance(value, bool) else None
+    if isinstance(default, list):
+        if not isinstance(value, list) or len(value) != len(default):
+            return None
+        items = [_valid_num(v, lo, hi) for v in value]
+        return None if None in items else items
+    return _valid_num(value, lo, hi)
+
+
+def _valid_num(value, lo, hi):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value):
+        return None
+    return int(value) if lo <= value <= hi else None
+
+
+def _read():
+    try:
+        mtime = FILE.stat().st_mtime
+    except OSError:
+        return {}
+    if _cache["mtime"] != mtime:
+        try:
+            raw = json.loads(FILE.read_text())
+        except (OSError, ValueError):
+            raw = {}
+        _cache["data"] = {k: v for k, v in (raw.items() if isinstance(raw, dict) else []) if k in SPEC and _valid(k, v) is not None}
+        _cache["mtime"] = mtime
+    return _cache["data"]
+
+
+def load():
+    """Todos os ajustes, com o padrão no que não foi mudado."""
+    return {**DEFAULTS, **_read()}
+
+
+def get(key):
+    return load()[key]
+
+
+def _save(data):
+    HOME.mkdir(parents=True, exist_ok=True)
+    tmp = FILE.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, FILE)
+    _cache["mtime"] = None
+
+
+def update(changes):
+    """Grava as mudanças ({chave: valor}); ValueError na primeira chave ou valor inválido, sem gravar nada."""
+    if not isinstance(changes, dict) or not changes:
+        raise ValueError("Nenhum ajuste para mudar.")
+    clean = {}
+    for k, v in changes.items():
+        if k not in SPEC:
+            raise ValueError(f"Ajuste desconhecido: {k}.")
+        ok = _valid(k, v)
+        if ok is None:
+            _, lo, hi = SPEC[k]
+            raise ValueError(f"Valor fora da faixa em {k}" + (f" ({lo} a {hi})." if lo is not None else "."))
+        clean[k] = ok
+    with _lock:
+        data = {**_read(), **clean}
+        _save({k: v for k, v in data.items() if v != DEFAULTS[k]})
+    return load()
+
+
+def reset():
+    with _lock:
+        _save({})
+    return load()

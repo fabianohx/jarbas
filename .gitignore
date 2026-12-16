@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+node_modules/
+dist/
+.env
+*.log
+
+# internos, ficam só no Mac
+PLANO.md
+ANALISE.md
+tasks/
+docs/mockups/

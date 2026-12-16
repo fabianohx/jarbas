@@ -1,0 +1,8 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Jarbas frames fixture</title></head><body style="font:16px sans-serif;margin:16px">
+<h1>Frames</h1>
+<p><button id="top">Botão de cima</button></p>
+<p><iframe id="same" title="mesma origem" src="/test/frame.html?n=mesma" width="560" height="130"></iframe></p>
+<p><iframe id="cross" title="outro site" width="560" height="130"></iframe></p>
+<iframe id="tiny" src="/test/frame.html?n=escondido" width="1" height="1" style="border:0"></iframe>
+<script>const x = new URLSearchParams(location.search).get('x'); if (x) cross.src = x + '/test/frame.html?n=outra'</script>
+</body></html>

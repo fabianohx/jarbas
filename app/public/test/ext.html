@@ -1,0 +1,41 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Jarbas ext fixture</title>
+<style>body{font:16px sans-serif;margin:16px}#hov{padding:12px;background:#eee;display:inline-block}#hov:hover{background:#9f9}
+#panel{height:120px;width:300px;overflow:auto;border:1px solid #888}#panel div{height:60px}
+#list li{padding:6px;border:1px solid #ccc;margin:2px;cursor:grab;list-style:none;width:200px}
+#log{white-space:pre;font:12px monospace;background:#ffd;padding:6px;min-height:40px}#modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);align-items:center;justify-content:center}#modal.on{display:flex}.mbox{background:#fff;padding:20px}#far{margin-top:2500px;padding:20px;background:#fcc}</style></head><body>
+<h1>Fixture</h1>
+<p>Palavra: <span id="word">abracadabra</span></p>
+<div id="ctx" style="padding:10px;border:1px solid #00f;display:inline-block">alvo contextmenu/click</div>
+<div id="hov">passe o mouse</div>
+<ul id="list"><li draggable="true" id="i1">Item 1</li><li draggable="true" id="i2">Item 2</li><li draggable="true" id="i3">Item 3</li></ul>
+<p><input id="txt" placeholder="campo de texto"> <input id="a" placeholder="a"> <input id="b" placeholder="b"> <input id="c" placeholder="c"></p>
+<p><label><input type="checkbox" id="chk"> Aceito</label>
+<label><input type="radio" name="r" id="r1" value="1"> Um</label><label><input type="radio" name="r" id="r2" value="2"> Dois</label>
+<select id="sel"><option value="a">Alfa</option><option value="b">Beta</option><option value="c">Gama</option></select></p>
+<p><input type="password" id="pw" placeholder="senha"></p>
+<p><input type="file" id="file"></p>
+<p><button id="send" aria-label="Enviar">Enviar</button> <a id="blank" href="/test/ext.html?opened=1" target="_blank">link nova aba</a></p>
+<p><button id="alertBtn">alerta</button> <button id="confirmBtn">confirmar</button> <button id="modalBtn">abrir modal</button> <button id="behind">atrás do modal</button></p>
+<div id="modal" role="dialog" aria-modal="true"><div class="mbox">Promoção da semana! <button id="mclose" aria-label="Fechar">×</button></div></div>
+<p><a id="dl" href="data:text/plain;charset=utf-8,arquivo%20de%20teste" download="teste-jarbas.txt">baixar arquivo</a></p>
+<div id="panel"><div>p1</div><div>p2</div><div>p3</div><div>p4</div><div>p5</div><div>p6</div><div id="pend">fim do painel</div></div>
+<div id="log"></div>
+<div id="far"><button id="bottom">Alvo lá embaixo</button></div>
+<script>
+const L=m=>{log.textContent+=m+'\n'};
+ctx.addEventListener('contextmenu',e=>{e.preventDefault();L('contextmenu')});
+ctx.addEventListener('click',e=>L('click meta='+e.metaKey));
+hov.addEventListener('mouseover',()=>L('mouseover'));
+document.addEventListener('dragstart',e=>{e.dataTransfer.setData('text/plain',e.target.id);L('dragstart '+e.target.id)});
+list.addEventListener('dragover',e=>e.preventDefault());
+list.addEventListener('drop',e=>{e.preventDefault();const id=e.dataTransfer.getData('text/plain');const t=e.target.closest('li');if(t&&id){list.insertBefore(document.getElementById(id),t);L('drop '+id+' antes de '+t.id)}});
+send.addEventListener('click',()=>{L('enviar');console.log('log-ok enviar');console.error('erro-teste boom')});
+document.addEventListener('keydown',e=>L('key '+(e.metaKey?'cmd+':'')+(e.shiftKey?'shift+':'')+e.key));
+file.addEventListener('change',()=>L('file '+file.files[0]?.name+' '+file.files[0]?.size));
+alertBtn.addEventListener('click',()=>{alert('Aviso do site');L('depois do alerta')});
+confirmBtn.addEventListener('click',()=>L('confirm='+confirm('Apagar tudo?')));
+modalBtn.addEventListener('click',()=>modal.classList.add('on'));
+mclose.addEventListener('click',()=>{modal.classList.remove('on');L('modal fechado')});
+behind.addEventListener('click',()=>L('behind'));
+console.log('load-ok');fetch('/api/whoami?token=abc123456789abcdef').catch(()=>{});
+</script></body></html>

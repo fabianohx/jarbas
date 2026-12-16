@@ -1,0 +1,61 @@
+{
+  "manifest_version": 3,
+  "name": "Jarbas",
+  "version": "2.12",
+  "description": "Navegador do Jarbas: abre, lê, clica, mede e entra nas telas locais (localhost) e, para as sessões do Claude Code, em qualquer site, em abas próprias e sem mexer no seu mouse.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    },
+    "default_title": "Jarbas: servidores e pedido de correção (⌥⇧J)"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtq1iIuYkwjoTAhm3OCThUWBoJpP4TOXEAzRwp0j4fzLzNC0zmOKCudiaBOhHMnxoTiyixPUGW2fl6TRJnQ5aDqJ0F5dSHeR6ZUF7KgePOO4cf6ak72iIZx4dEvJI3M0cn+Kv9SbmyUlkS965fcIVnZARWNZhkXVggXgJREzv3FtJdiPsgHdYMxeJqSFpeGwYcOdCIZalzhO/mvUkXJcZvKl3WJ7/WGD+E8kwdHFmP9i3AVQ8JRjBNHTr27Q8cdPHXAb9fkl4G4udKjl2bHNKIcpo2s4Jn1+lg92iO8pE6O2JdNCuWPnuUtj24BBOTZauT4TB9AHMFGOnp5Cp9foCHQIDAQAB",
+  "permissions": [
+    "debugger",
+    "tabs",
+    "tabGroups",
+    "alarms",
+    "downloads",
+    "storage",
+    "sidePanel",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://jarbas.localhost/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "http://*.localhost/*",
+    "http://*/*",
+    "https://*/*",
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+J"
+      },
+      "description": "Abrir o painel do Jarbas"
+    },
+    "selecionar": {
+      "suggested_key": {
+        "default": "Alt+Shift+E"
+      },
+      "description": "Selecionar um elemento e pedir correção à sessão"
+    }
+  }
+}

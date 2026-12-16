@@ -1,0 +1,21 @@
+{
+  "name": "jarbas",
+  "displayName": "Jarbas",
+  "version": "0.2.1",
+  "description": "Orquestrador das sessões do Claude Code no Mac: mostra o que espera você (Mac e iPhone), responde o que é seguro, navegador próprio no Chrome e artefatos com comentários.",
+  "author": { "name": "fabianoramos" },
+  "repository": "https://github.com/fabianohx/jarbas",
+  "keywords": ["sessões", "orquestrador", "navegador", "mockups"],
+  "mcpServers": {
+    "browser": {
+      "command": "python3",
+      "args": ["-m", "jarbasd.browser_mcp"],
+      "env": { "PYTHONPATH": "${CLAUDE_PLUGIN_ROOT}" }
+    },
+    "artifacts": {
+      "command": "python3",
+      "args": ["-m", "jarbasd.artifacts_mcp"],
+      "env": { "PYTHONPATH": "${CLAUDE_PLUGIN_ROOT}" }
+    }
+  }
+}

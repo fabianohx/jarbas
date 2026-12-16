@@ -1,0 +1,14 @@
+{
+  "name": "jarbas",
+  "owner": {
+    "name": "fabianoramos"
+  },
+  "description": "Jarbas: orquestrador das sessões do Claude Code no Mac.",
+  "plugins": [
+    {
+      "name": "jarbas",
+      "source": "./",
+      "description": "Orquestrador das sessões do Claude Code no Mac, com navegador próprio e artefatos."
+    }
+  ]
+}

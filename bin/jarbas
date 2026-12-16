@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""jarbas: sobe e cuida do servidor do Jarbas (plugin do Claude Code).
+
+  jarbas up [--quiet]   sobe se nada responde (idempotente) e devolve o endereço
+  jarbas down           derruba o que o `jarbas up` subiu
+  jarbas status         no ar? onde?
+  jarbas logs [-n N]    fim do log do servidor
+  jarbas open           abre o app no navegador
+  jarbas extensao       copia a extensão do Chrome para ~/.jarbas/extension (caminho fixo para carregar)
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from jarbasd import endereco  # noqa: E402
+
+HOME = Path(os.environ.get("JARBAS_HOME", Path.home() / ".jarbas"))
+LOG, PID, EXT = HOME / "server.log", HOME / "server.pid", HOME / "extension"
+QUIET = "--quiet" in sys.argv
+
+
+def say(msg):
+    if not QUIET:
+        print(msg, flush=True)
+
+
+def build_app():
+    """O app vem compilado na primeira subida de cada versão (app/dist não vai no git)."""
+    if (ROOT / "app" / "dist" / "index.html").is_file():
+        return True
+    npm = shutil.which("npm")
+    if not npm:
+        print("jarbas: falta o Node (npm) para compilar o app na primeira subida.", file=sys.stderr)
+        return False
+    say("jarbas: compilando o app (só na primeira vez desta versão)…")
+    with open(LOG, "a") as log:
+        for cmd in ([npm, "ci", "--no-audit", "--no-fund"], [npm, "run", "build"]):
+            if subprocess.run(cmd, cwd=ROOT / "app", stdout=log, stderr=log).returncode:
+                print(f"jarbas: falhou `{' '.join(cmd[1:])}`; veja {LOG}", file=sys.stderr)
+                return False
+    return True
+
+
+def version(folder):
+    try:
+        return json.loads((folder / "manifest.json").read_text()).get("version")
+    except (OSError, ValueError):
+        return None
+
+
+def sync_extension():
+    """Copia a extensão para um caminho que não muda entre versões do plugin; devolve True se trocou."""
+    src = ROOT / "extension"
+    if not src.is_dir() or version(src) == version(EXT):
+        return False
+    tmp = HOME / "extension.new"
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(src, tmp)
+    shutil.rmtree(EXT, ignore_errors=True)
+    tmp.rename(EXT)
+    return True
+
+
+def reload_extension(url):
+    """Pede à extensão conectada que recarregue (pega o código novo sem abrir chrome://extensions)."""
+    from jarbasd import browser
+    req = urllib.request.Request(url + "/api/browser", data=json.dumps({"op": "reload", "args": {}, "timeout": 10}).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "X-Jarbas-Token": browser.token()})
+    try:
+        urllib.request.urlopen(req, timeout=15).read()
+    except OSError:
+        pass  # sem extensão conectada: ela pega a versão nova quando for carregada
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def up():
+    HOME.mkdir(parents=True, exist_ok=True)
+    changed = sync_extension()
+    url = endereco.achar()
+    if not url:
+        if not build_app():
+            return 1
+        port = endereco.PORT
+        env = {**os.environ, "PORT": str(port)}
+        with open(LOG, "a") as log:
+            proc = subprocess.Popen([sys.executable, "-m", "jarbasd", "serve"], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                                    stdout=log, stderr=log, start_new_session=True)  # sessão própria: não morre com a do Claude
+        PID.write_text(str(proc.pid))
+        url = f"http://127.0.0.1:{port}"
+        for _ in range(40):
+            if endereco.responde(url, timeout=1):
+                break
+            if proc.poll() is not None:
+                print(f"jarbas: o servidor não subiu; veja {LOG}", file=sys.stderr)
+                return 1
+            time.sleep(0.5)
+        else:
+            print(f"jarbas: o servidor não respondeu em 20 s; veja {LOG}", file=sys.stderr)
+            return 1
+    if changed:
+        reload_extension(url)
+    say(url)
+    return 0
+
+
+def down():
+    try:
+        pid = int(PID.read_text())
+    except (OSError, ValueError):
+        pid = 0
+    if not pid or not alive(pid):
+        PID.unlink(missing_ok=True)
+        url = endereco.achar()
+        print("jarbas: no ar, mas não foi o `jarbas up` que subiu (srv? use srv down jarbas)." if url else "jarbas: já estava fora do ar.")
+        return 0
+    os.kill(pid, signal.SIGTERM)
+    for _ in range(20):
+        if not alive(pid):
+            break
+        time.sleep(0.25)
+    PID.unlink(missing_ok=True)
+    print("jarbas: fora do ar.")
+    return 0
+
+
+def status():
+    url = endereco.achar()
+    print(f"no ar: {url}" if url else "fora do ar (jarbas up)")
+    return 0 if url else 1
+
+
+def logs():
+    n = int(sys.argv[sys.argv.index("-n") + 1]) if "-n" in sys.argv else 50
+    try:
+        print("\n".join(LOG.read_text(errors="replace").splitlines()[-n:]))
+    except OSError:
+        print(f"jarbas: sem log em {LOG}")
+    return 0
+
+
+def open_app():
+    url = endereco.achar()
+    if not url:
+        print("jarbas: fora do ar (jarbas up)")
+        return 1
+    subprocess.run(["open", url])
+    return 0
+
+
+def extensao():
+    HOME.mkdir(parents=True, exist_ok=True)
+    changed = sync_extension()
+    print(f"Extensão em {EXT}{' (atualizada)' if changed else ''}.\n"
+          "No Chrome: chrome://extensions → Modo do desenvolvedor → Carregar sem compactação → escolha essa pasta.")
+    url = endereco.achar()
+    if changed and url:
+        reload_extension(url)
+    return 0
+
+
+CMDS = {"up": up, "down": down, "status": status, "logs": logs, "open": open_app, "extensao": extensao}
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd not in CMDS:
+        print(__doc__.strip())
+        sys.exit(0 if cmd in {"", "-h", "--help", "help"} else 2)
+    sys.exit(CMDS[cmd]())

@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>caminho</title>
+<!-- Página de teste do browser_batch com find e wait_for: um caminho conhecido de duas telas, sem ler a página antes. -->
+<style>body { font: 15px system-ui; margin: 32px } .tela { display: none } .tela.on { display: block } button, a, input { font: inherit; margin: 4px 0 }</style>
+<nav class="tela on" id="inicio">
+  <h1>Início</h1>
+  <a href="#oportunidades">Oportunidades</a> · <a href="#contatos">Contatos</a>
+</nav>
+<section class="tela" id="oportunidades">
+  <h1>Lista de oportunidades</h1>
+  <p id="carregando">Carregando…</p>
+  <label>Buscar <input id="busca" placeholder="Buscar oportunidade"></label>
+  <ul id="lista"></ul>
+  <button>Salvar</button> <button>Salvar</button>
+</section>
+<script>
+  const show = () => {
+    const id = (location.hash || '#inicio').slice(1)
+    for (const t of document.querySelectorAll('.tela')) t.classList.toggle('on', t.id === id)
+    if (id === 'oportunidades') {
+      document.getElementById('carregando').hidden = false
+      setTimeout(() => { document.getElementById('carregando').hidden = true }, 1200) // a lista demora a chegar
+    }
+  }
+  addEventListener('hashchange', show); show()
+  document.getElementById('busca').addEventListener('input', (e) => {
+    const li = document.createElement('li')
+    li.textContent = 'Resultado: ' + e.target.value
+    setTimeout(() => document.getElementById('lista').replaceChildren(li), 600)
+  })
+</script>

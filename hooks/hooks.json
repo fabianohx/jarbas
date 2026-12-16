@@ -1,0 +1,13 @@
+{
+  "description": "Sobe o servidor do Jarbas ao abrir uma sessão, se ele não estiver no ar (não bloqueia a sessão).",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/jarbas up --quiet", "async": true, "timeout": 300 }
+        ]
+      }
+    ]
+  }
+}

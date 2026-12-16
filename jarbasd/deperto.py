@@ -1,0 +1,243 @@
+"""Acompanhar de perto: por um tempo, o Jarbas responde cada parada da sessão na hora, rumo ao objetivo.
+
+Quando só sobra o que é seu (ou o objetivo foi atingido), manda uma vez os pedidos do fim (testes, loop de validação,
+revisões) e te avisa. Acaba no tempo marcado ou quando você para. Commit, push, apagar e produção continuam com você:
+as travas de decide.py valem igual; aqui só muda a pressa e a insistência.
+Estado em ~/.jarbas/deperto.json, uma entrada por sessão.
+"""
+import json
+import os
+import re
+import threading
+from datetime import datetime, timedelta, timezone
+
+from .classify import HOME
+
+FILE = HOME / "deperto.json"
+MINUTOS = (30, 60, 120, 240)
+TETO_MIN = 480  # "até concluir" também acaba: 8 h
+SEGUIR = "Siga para o próximo passo do objetivo sem me perguntar. Só pare para commit, push, apagar ou produção."
+MAX_INSTRUCAO = 400
+LOG_KEPT = 20
+LOOP_INSISTE = 3  # rodadas extras no máximo; depois fica com você
+LOOP_AJUSTES = 1  # "sem muito ajuste": até 1 ajuste na rodada nova, com os últimos ciclos limpos
+LOOP_LINHA = "LOOP: <ciclos> ciclos nesta rodada, <n> com ajuste, <m> limpos no fim"
+_lock = threading.Lock()
+
+
+def _now(now):
+    return now or datetime.now(timezone.utc)
+
+
+def _ts(text):
+    try:
+        return datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _load():
+    try:
+        data = json.loads(FILE.read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(data):
+    HOME.mkdir(parents=True, exist_ok=True)
+    tmp = FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+    os.replace(tmp, FILE)
+
+
+def _fim(raw):
+    """Os pedidos do fim, só os conhecidos: {"testes", "loop": {"limpos", "max"}, "design", "clareza"}."""
+    raw = raw if isinstance(raw, dict) else {}
+    out = {k: raw.get(k) is True for k in ("testes", "design", "clareza")}
+    loop = raw.get("loop")
+    if loop:
+        loop = loop if isinstance(loop, dict) else {}
+        limpos = int(loop.get("limpos") or 2)
+        maximo = int(loop.get("max") or 5)
+        if not 1 <= limpos <= 10 or not limpos <= maximo <= 20:
+            raise ValueError("Loop: de 1 a 10 ciclos limpos, e o máximo entre eles e 20.")
+        out["loop"] = {"limpos": limpos, "max": maximo}
+    else:
+        out["loop"] = None
+    return out
+
+
+def start(agent, minutos, instrucao="", fim=None, now=None):
+    """Liga (ou ajusta) para a sessão. minutos None = até concluir, com o teto de 8 h."""
+    now = _now(now)
+    if minutos is not None and minutos not in MINUTOS:
+        raise ValueError("Escolha 30 min, 1 h, 2 h, 4 h ou até concluir.")
+    from .decide import NEGATED, NEVER  # aqui: decide.py importa este módulo
+    texto = " ".join(str(instrucao or "").split())[:MAX_INSTRUCAO]
+    if texto and NEVER.search(NEGATED.sub(" ", texto)):
+        raise ValueError("A instrução não pode pedir commit, push, apagar, deploy ou produção: isso fica com você.")
+    entry = {"sessionId": agent["sessionId"], "name": agent.get("name") or agent["sessionId"][:8],
+             "inicio": now.isoformat(), "ate": (now + timedelta(minutes=minutos or TETO_MIN)).isoformat(),
+             "concluir": minutos is None, "instrucao": texto, "fim": _fim(fim), "enviado": None,
+             "respostas": 0, "retomadas": 0, "log": []}
+    with _lock:
+        data = _load()
+        old = data.get(agent["sessionId"])
+        if old and (_ts(old.get("ate")) or now) > now:  # ajustar: guarda o que já fez
+            entry.update(inicio=old["inicio"], enviado=old.get("enviado"), respostas=old.get("respostas", 0),
+                         retomadas=old.get("retomadas", 0), log=old.get("log", []))
+        entry["log"] = (entry["log"] + [{"at": now.isoformat(), "txt": _started(minutos, bool(old))}])[-LOG_KEPT:]
+        data[agent["sessionId"]] = entry
+        _save(data)
+    return entry
+
+
+def _started(minutos, adjusted):
+    quanto = "até concluir" if minutos is None else f"{minutos} min" if minutos < 60 else f"{minutos // 60} h"
+    return f"{'Ajustado' if adjusted else 'Começou'}: {quanto}"
+
+
+def stop(session_id):
+    with _lock:
+        data = _load()
+        e = data.pop(session_id, None)
+        if e is not None:
+            _save(data)
+    return e
+
+
+def get(session_id, now=None):
+    """A entrada ativa da sessão, ou None (inclui a que venceu e ainda não foi varrida)."""
+    e = _load().get(session_id)
+    ate = _ts((e or {}).get("ate"))
+    return e if e and ate and ate > _now(now) else None
+
+
+def sweep(now=None):
+    """Tira as que venceram e as devolve, para avisar você."""
+    now = _now(now)
+    with _lock:
+        data = _load()
+        gone = [e for e in data.values() if not (_ts(e.get("ate")) and _ts(e["ate"]) > now)]
+        if gone:
+            for e in gone:
+                data.pop(e["sessionId"], None)
+            _save(data)
+    return gone
+
+
+def note(session_id, txt, kind=None, now=None, visto=0):
+    """Registra o que o Jarbas fez de perto. kind "resposta" ou "retomada" conta no resumo; "fim" marca o envio;
+    "loop" conta a insistência (visto: o último ciclo já relatado); "loopok"/"loopdesiste" encerram o loop."""
+    now = _now(now)
+    with _lock:
+        data = _load()
+        e = data.get(session_id)
+        if not e:
+            return
+        e["log"] = (e.get("log", []) + [{"at": now.isoformat(), "txt": str(txt)[:200]}])[-LOG_KEPT:]
+        if kind == "resposta":
+            e["respostas"] = e.get("respostas", 0) + 1
+        elif kind == "retomada":
+            e["retomadas"] = e.get("retomadas", 0) + 1
+        elif kind == "fim":
+            e["enviado"] = now.isoformat()
+        elif kind == "loop":
+            e["loopRodadas"] = e.get("loopRodadas", 0) + 1
+            e["loopVisto"] = max(e.get("loopVisto", 0), int(visto or 0))
+        elif kind in {"loopok", "loopdesiste"}:
+            e["loopFim"] = kind
+        _save(data)
+
+
+def instruction(e):
+    return e.get("instrucao") or SEGUIR
+
+
+def step_text(e, proposal):
+    """O que vai em cada parada: a sua instrução e o próximo passo que a sessão mesma propôs."""
+    prop = " ".join(str(proposal or "").split())
+    return f"{instruction(e)} Próximo passo: {prop}" if prop else instruction(e)
+
+
+def final_message(fim):
+    """Os pedidos do fim numa linha só (Enter no meio mandaria pela metade). "" se não pediu nada."""
+    fim = fim or {}
+    items = []
+    if fim.get("testes"):
+        items.append("rode os testes e me mostre só falhas e o resumo")
+    if fim.get("loop"):
+        lp = fim["loop"]
+        items.append(f"rode o loop de validação no navegador (skill n-loop-validacao-e2e) até {lp['limpos']} "
+                     f"ciclo{'s' if lp['limpos'] > 1 else ''} seguido{'s' if lp['limpos'] > 1 else ''} sem ajuste, no máximo {lp['max']}, "
+                     f"e termine o relatório com a linha “{LOOP_LINHA}”")
+    if fim.get("design"):
+        items.append("revise o design com a skill frontend-design e corrija o que achar")
+    if fim.get("clareza"):
+        items.append("revise clareza e objetividade com a skill product-designer e corrija o que achar")
+    if not items:
+        return ""
+    return "Objetivo atingido. Antes de encerrar, em ordem: " + " ".join(f"{i}) {t};" for i, t in enumerate(items, 1))[:-1] + "."
+
+
+def _report(text):
+    """O relatório do loop no texto da sessão. A linha LOOP vale primeiro; senão os blocos "Ciclo: N … Ajuste: …".
+    Devolve {"ciclos": [(n, limpo)], "linha": {...} ou None} ou None se o texto não é relatório de loop."""
+    text = str(text or "")
+    m = re.search(r"LOOP:\s*(\d+)\s*ciclos?[^,\n]*,\s*(\d+)\s*com ajuste[^,\n]*,\s*(\d+)\s*limpos?", text, re.I)
+    linha = {"ciclos": int(m[1]), "ajustes": int(m[2]), "limposFim": int(m[3])} if m else None
+    ciclos = []
+    for b in re.split(r"(?im)^\W*ciclo\W*:?\s*(?=\d)", text)[1:]:
+        n = re.match(r"(\d+)", b)
+        aj = re.search(r"(?im)^\W*ajuste[\s*_]*:[\s*_]*(.*)$", b)
+        if n and aj:
+            ciclos.append((int(n[1]), bool(re.match(r"(nenhum|nada|sem ajuste)\b|[-—–]\s*$", aj[1].strip(" *_").lower()))))
+    return {"ciclos": ciclos, "linha": linha} if ciclos or linha else None
+
+
+def loop_check(e, text):
+    """De perto com loop pedido e os pedidos do fim já mandados: o relatório que chegou basta?
+    A primeira vez que a sessão diz que acabou, insiste mesmo assim. Depois aceita quando a rodada nova termina com os
+    ciclos limpos pedidos e no máximo LOOP_AJUSTES ajuste; sem isso insiste de novo, até LOOP_INSISTE vezes.
+    Devolve {"acao": "insistir"|"aceitar"|"desistir", "visto", "resumo"} ou None (não é relatório, ou já encerrou)."""
+    lp = (e.get("fim") or {}).get("loop")
+    if not lp or not e.get("enviado") or e.get("loopFim"):
+        return None
+    rep = _report(text)
+    if not rep:
+        return None
+    visto = max([n for n, _ in rep["ciclos"]] + [e.get("loopVisto", 0)])
+    novos = [limpo for n, limpo in rep["ciclos"] if n > e.get("loopVisto", 0)]
+    if rep["linha"]:
+        ajustes, limpos_fim, total = rep["linha"]["ajustes"], rep["linha"]["limposFim"], rep["linha"]["ciclos"]
+    else:
+        ajustes, total = sum(1 for x in novos if not x), len(novos)
+        limpos_fim = next((i for i, x in enumerate(reversed(novos)) if not x), len(novos))
+    resumo = f"{total} ciclos, {ajustes} com ajuste, {limpos_fim} limpos no fim"
+    rodadas = e.get("loopRodadas", 0)
+    if rodadas and limpos_fim >= lp["limpos"] and ajustes <= LOOP_AJUSTES:
+        return {"acao": "aceitar", "visto": visto, "resumo": resumo}
+    if rodadas >= LOOP_INSISTE:
+        return {"acao": "desistir", "visto": visto, "resumo": resumo}
+    return {"acao": "insistir", "visto": visto, "resumo": resumo}
+
+
+def insist_text(e, check):
+    """Mais uma rodada do loop, numa linha."""
+    lp = e["fim"]["loop"]
+    feito = f"A última rodada deu {check['resumo']}. " if e.get("loopRodadas") else ""
+    return (f"{feito}Ainda não encerra: rode mais uma rodada do loop de validação no navegador (skill n-loop-validacao-e2e), "
+            f"focando no que ainda não testou, até {lp['limpos']} ciclos seguidos sem ajuste, no máximo {lp['max']}, "
+            f"e termine o relatório com a linha “{LOOP_LINHA}”.")
+
+
+def public(e, now=None):
+    """O que o app mostra."""
+    now = _now(now)
+    left = max(0, int((_ts(e["ate"]) - now).total_seconds() // 60))
+    return {"ate": e["ate"], "inicio": e["inicio"], "restanteMin": left, "concluir": e.get("concluir", False),
+            "instrucao": e.get("instrucao", ""), "fim": e.get("fim") or {}, "enviado": e.get("enviado"),
+            "respostas": e.get("respostas", 0), "retomadas": e.get("retomadas", 0),
+            "loopRodadas": e.get("loopRodadas", 0), "loopFim": e.get("loopFim"),
+            "mensagemFim": final_message(e.get("fim")), "log": list(reversed(e.get("log", [])))[:8]}

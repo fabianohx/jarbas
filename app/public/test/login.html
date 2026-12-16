@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Login de teste</title></head>
+<body>
+<!-- Fixture do login da extensão. ?lento=1: mostra a casca do app 1,5 s antes de descobrir que não há sessão.
+     ?guarda=0: o "entrar" some com o formulário mas não guarda a sessão (login falso).
+     ?confere=1: começa vazio e só entra com o par de teste digitado (login do .env). ?chave=x: sessão própria (teste limpo).
+     localStorage[KEY] = 'vencido': o formulário pisca e a tela fica em branco.
+     Valores de teste, nada real. -->
+<div id="casca">carregando o app…</div>
+<div id="app" hidden><h1>Dentro do app</h1></div>
+<form id="f" hidden onsubmit="return false">
+  <input type="email" name="email" autocomplete="username">
+  <input type="password" name="senha" autocomplete="current-password">
+  <button type="button">Esqueci a senha</button> <!-- como no Nectar: o 1º botão não é o de entrar -->
+  <button type="submit">Entrar</button>
+</form>
+<script>
+const q = new URLSearchParams(location.search)
+const f = document.getElementById('f')
+const KEY = 'teste-logado' + (q.get('chave') ? '-' + q.get('chave') : '')
+if (q.get('sair') === '1') localStorage.removeItem(KEY)
+function mostra() {
+  document.getElementById('casca').hidden = true
+  if (localStorage.getItem(KEY) === '1') { document.getElementById('app').hidden = false; return }
+  if (localStorage.getItem(KEY) === 'vencido') { // login vencido guardado: o formulário pisca e a tela fica em branco, como o Nectar com 401
+    f.hidden = false; setTimeout(() => { f.hidden = true }, 700); return
+  }
+  f.hidden = false
+  if (q.get('confere') !== '1') { f.email.value = 'teste@exemplo.test'; f.senha.value = 'senha-de-teste' } // simula o autopreenchimento
+}
+f.addEventListener('submit', () => {
+  if (q.get('confere') === '1' && (f.email.value !== 'teste@exemplo.test' || f.senha.value !== 'senha-de-teste')) return
+  if (q.get('guarda') !== '0') localStorage.setItem(KEY, '1')
+  f.hidden = true; document.getElementById('app').hidden = false
+})
+setTimeout(mostra, q.get('lento') === '1' ? 1500 : 0)
+</script>
+</body></html>

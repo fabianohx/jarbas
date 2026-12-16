@@ -1,0 +1,10 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Jarbas frame fixture</title></head><body style="font:14px sans-serif;margin:8px">
+<p>Dentro do iframe <b id="who"></b></p>
+<button id="fbtn">Botão do iframe</button> <input id="fin" placeholder="campo do iframe"> <input id="card" autocomplete="cc-number" placeholder="número do cartão">
+<a id="fdl" href="data:text/plain;charset=utf-8,teste%20do%20iframe" download="teste-iframe.txt">baixar do iframe</a>
+<div id="flog">log:</div>
+<script>
+who.textContent = new URLSearchParams(location.search).get('n') || ''
+fbtn.addEventListener('click', () => { flog.textContent += ' clique-' + who.textContent })
+fin.addEventListener('input', () => { flog.textContent += ' digitou-' + fin.value })
+</script></body></html>

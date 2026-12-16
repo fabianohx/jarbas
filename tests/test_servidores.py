@@ -1,0 +1,547 @@
+import base64
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+if "jarbasd.classify" not in __import__("sys").modules:  # nunca a pasta real: test_jarbasd já pode ter fixado a dele
+    os.environ["JARBAS_HOME"] = str(Path(tempfile.mkdtemp()) / "home")
+
+from jarbasd import pedidos, servers  # noqa: E402
+
+TMP = Path(tempfile.mkdtemp())
+WT = TMP / "nectar-reloaded-variacoes"
+CRM = TMP / "nectarcrm-variacoes"
+OTHER = TMP / "outro"
+for p in (WT, CRM, OTHER):
+    p.mkdir()
+
+PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 20).decode()
+JPG = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff" + b"0" * 20).decode()
+
+
+def srv(name, owner="", dir_=WT, port=4100):
+    return {"name": name, "url": f"http://{name}.localhost", "state": "no ar", "port": port, "started": "10:00",
+            "session": owner[:8] if owner else "terminal", "session_open": False, "session_id": owner, "dir": str(dir_)}
+
+
+def agent(sid, pid, cwd, name=None, status="idle"):
+    return {"sessionId": sid, "pid": pid, "cwd": str(cwd), "name": name or sid, "status": status, "kind": "interactive"}
+
+
+def fresh():
+    for f in (servers.FILE, pedidos.LOG, pedidos.QUEUE, pedidos.ACOMP):
+        if f.exists():
+            f.unlink()
+
+
+class VinculoTest(unittest.TestCase):
+    def setUp(self):
+        fresh()
+        self.no_transcript = mock.patch.object(servers.sessions, "transcript_path", return_value=None)
+        self.no_transcript.start()
+
+    def tearDown(self):
+        self.no_transcript.stop()
+
+    def row(self, v, name):
+        return next(s for s in v["servers"] if s["name"] == name)
+
+    def test_dono_aberto(self):
+        a = agent("s-dono", 10, OTHER, "variacoes")
+        v = servers.view([a], [srv("feat-x.nectar-reloaded", "s-dono")])
+        r = self.row(v, "feat-x.nectar-reloaded")
+        self.assertEqual((r["session"]["sessionId"], r["how"]), ("s-dono", "dono"))
+
+    def test_dono_depois_do_clear_segue_pelo_processo(self):
+        antes = agent("s-velho", 10, OTHER)
+        servers.view([antes], [])  # o Jarbas viu a sessão antes do /clear
+        depois = agent("s-novo", 10, OTHER)  # mesmo processo e pasta, id novo
+        r = self.row(servers.view([depois], [srv("feat-x.nectar-reloaded", "s-velho")]), "feat-x.nectar-reloaded")
+        self.assertEqual((r["session"]["sessionId"], r["how"]), ("s-novo", "dono"))
+
+    def test_outro_processo_na_mesma_pasta_nao_herda(self):
+        servers.view([agent("s-velho", 10, OTHER)], [])
+        r = self.row(servers.view([agent("s-outro", 99, OTHER)], [srv("a.nectarcrm", "s-velho", CRM)]), "a.nectarcrm")
+        self.assertIsNone(r["session"])
+
+    def test_escolhida_vence_o_dono_e_sobrevive_ao_clear(self):
+        dono, eu = agent("s-dono", 10, OTHER), agent("s-eu", 20, WT)
+        servers.bind("feat-x.nectar-reloaded", eu)
+        s = srv("feat-x.nectar-reloaded", "s-dono")
+        r = self.row(servers.view([dono, eu], [s]), "feat-x.nectar-reloaded")
+        self.assertEqual((r["session"]["sessionId"], r["how"]), ("s-eu", "escolhida"))
+        eu2 = agent("s-eu-limpo", 20, WT)  # /clear: id novo, mesmo processo
+        r = self.row(servers.view([dono, eu2], [s]), "feat-x.nectar-reloaded")
+        self.assertEqual((r["session"]["sessionId"], r["how"]), ("s-eu-limpo", "escolhida"))
+        servers.bind("feat-x.nectar-reloaded", None)
+        r = self.row(servers.view([dono, eu2], [s]), "feat-x.nectar-reloaded")
+        self.assertEqual(r["how"], "dono")
+
+    def test_par_da_mesma_branch(self):
+        a = agent("s-dono", 10, OTHER)
+        v = servers.view([a], [srv("feat-x.nectar-reloaded", "s-dono"), srv("feat-x.nectarcrm", "", CRM, 4200)])
+        r = self.row(v, "feat-x.nectarcrm")
+        self.assertEqual((r["session"]["sessionId"], r["how"]), ("s-dono", "par"))
+
+    def test_sem_dono_sugere_quem_esta_na_pasta_e_nao_adivinha(self):
+        a, b = agent("s-wt", 10, WT, "variacoes"), agent("s-out", 20, OTHER)
+        r = self.row(servers.view([a, b], [srv("feat-x.nectar-reloaded")]), "feat-x.nectar-reloaded")
+        self.assertIsNone(r["session"])
+        self.assertEqual([x["sessionId"] for x in r["suggest"]], ["s-wt"])
+
+    def test_citado_por_todas_nao_vira_sugestao(self):
+        todas = [agent(f"s{i}", i + 1, OTHER) for i in range(3)]
+        with mock.patch.object(servers, "_mentions", return_value=True):
+            r = self.row(servers.view(todas, [srv("jarbas", "", TMP / "jarbas")]), "jarbas")
+        self.assertEqual(r["suggest"], [])
+        with mock.patch.object(servers, "_mentions", side_effect=lambda a, n: a["sessionId"] == "s1"):
+            r = self.row(servers.view(todas, [srv("jarbas", "", TMP / "jarbas")]), "jarbas")
+        self.assertEqual([x["sessionId"] for x in r["suggest"]], ["s1"])
+
+    def test_sessao_repetida_aparece_uma_vez(self):
+        a, b = agent("s-dup", 10, WT), agent("s-dup", 11, WT)
+        v = servers.view([a, b], [srv("solto")])
+        self.assertEqual([x["sessionId"] for x in v["sessions"]], ["s-dup"])
+        self.assertEqual(len(self.row(v, "solto")["suggest"]), 1)
+
+    def test_sem_nada_nem_sugestao(self):
+        r = self.row(servers.view([agent("s-out", 20, OTHER)], [srv("solto")]), "solto")
+        self.assertIsNone(r["session"])
+        self.assertEqual(r["suggest"], [])
+
+    def test_sessao_de_background_nao_recebe(self):
+        bg = {**agent("s-bg", 10, OTHER), "kind": "background"}
+        r = self.row(servers.view([bg], [srv("x.y", "s-bg")]), "x.y")
+        self.assertIsNone(r["session"])
+
+    def test_by_url_pelo_host(self):
+        ss = [srv("feat-x.nectar-reloaded"), srv("nectarcrm", "", CRM)]
+        self.assertEqual(servers.by_url("http://feat-x.nectar-reloaded.localhost/crm/#/x", ss)["name"], "feat-x.nectar-reloaded")
+        self.assertIsNone(servers.by_url("http://outro.localhost/", ss))
+
+
+class ListaSrvTest(unittest.TestCase):
+    def setUp(self):
+        servers._cache.update(at=0.0, list=[])
+
+    def tearDown(self):
+        servers._cache.update(at=0.0, list=[])
+
+    def test_falha_do_srv_mantem_a_lista_anterior(self):
+        with mock.patch.object(servers, "_read_srv", return_value=[srv("a")]):
+            self.assertEqual([s["name"] for s in servers.srv_list()], ["a"])
+        with mock.patch.object(servers, "_read_srv", return_value=None):
+            self.assertEqual([s["name"] for s in servers.srv_list(fresh=True)], ["a"])
+
+    def test_lista_velha_volta_na_hora_e_atualiza_atras(self):
+        servers._cache.update(at=1.0, list=[srv("velho")])
+        import threading
+        ran = threading.Event()
+        def slow():
+            ran.set()
+            return [srv("novo")]
+        with mock.patch.object(servers, "_read_srv", side_effect=slow):
+            self.assertEqual([s["name"] for s in servers.srv_list()], ["velho"])
+            self.assertTrue(ran.wait(2))
+            for _ in range(50):
+                if servers._cache["list"][0]["name"] == "novo":
+                    break
+                __import__("time").sleep(0.01)
+        self.assertEqual(servers._cache["list"][0]["name"], "novo")
+
+
+class PedidoTest(unittest.TestCase):
+    def setUp(self):
+        fresh()
+
+    def test_prints_viram_arquivos_privados(self):
+        paths = pedidos.save_shots({"ponto": PNG, "tela": JPG})
+        self.assertTrue(paths["ponto"].endswith("-ponto.png") and paths["tela"].endswith("-tela.jpg"))
+        for p in paths.values():
+            self.assertEqual(os.stat(p).st_mode & 0o777, 0o600)
+
+    def test_print_que_nao_e_imagem_e_recusado(self):
+        with self.assertRaises(ValueError):
+            pedidos.save_shots({"tela": base64.b64encode(b"<html>oi</html>").decode()})
+
+    def test_mensagem_em_uma_linha_com_o_essencial(self):
+        el = {"selector": "div.card > button.btn", "text": "Salvar\n  agora", "vue": "/Users/x/proj/src/components/Card.vue",
+              "rect": {"x": 10.4, "y": 20, "w": 120, "h": 32}, "viewport": {"w": 1440, "h": 900}, "path": "main › div.card › button",
+              "html": "<button class=\"btn\">Salvar</button>"}
+        msg = pedidos.compose("botão   desalinhado\ncom o título", "http://a.localhost/x", el, {"ponto": "/p/1.png", "tela": "/p/2.jpg"})
+        self.assertNotIn("\n", msg)
+        for piece in ("botão desalinhado com o título", "Tela: http://a.localhost/x", "div.card > button.btn “Salvar agora”",
+                      "Componente: /Users/x/proj/src/components/Card.vue", "x 10, y 20 · 120×32 px · janela 1440×900",
+                      "Print do elemento: /p/1.png", "Print da tela: /p/2.jpg", "HTML: <button"):
+            self.assertIn(piece, msg)
+
+    def test_html_enorme_sai_mas_o_pedido_fica(self):
+        el = {"selector": "x", "path": "a" * 300, "html": "<div>" + "b" * 5000}
+        msg = pedidos.compose("conserta", "http://a.localhost/" + "c" * 280, el, {"tela": "/p/" + "d" * 900 + ".jpg"})
+        self.assertLessEqual(len(msg), pedidos.LIMIT)
+        self.assertIn("conserta", msg)
+        self.assertIn("Abra os prints", msg)
+
+    def test_nunca_vira_comando(self):
+        self.assertFalse(pedidos.compose("/clear", "http://a.localhost", {}, {}).startswith("/"))
+
+    def test_pedido_vazio(self):
+        with self.assertRaises(ValueError):
+            pedidos.compose("   ", "http://a.localhost", {}, {})
+
+    def test_fila_expira_e_vira_falha_no_registro(self):
+        pedidos.enqueue({"id": "q1", "server": "a", "name": "s", "sessionId": "s1", "pedido": "x", "text": "t"})
+        self.assertEqual([q["id"] for q in pedidos.queued()], ["q1"])
+        import time
+        self.assertEqual(pedidos.queued(time.time() + pedidos.QUEUE_TTL + 5), [])
+        self.assertFalse(pedidos.recent()[0]["ok"])
+
+
+class PedidoV2Test(unittest.TestCase):
+    """Vários pontos, erros da página, "deveria ficar assim" e o acompanhamento até você conferir."""
+
+    def setUp(self):
+        fresh()
+
+    def test_varios_pontos_numa_mensagem(self):
+        pts = [{"text": "alinha\no botão", "element": {"selector": "button.add", "vue": "/p/ProductsTab.vue"}},
+               {"text": "preço à direita", "element": {"selector": "td.price"}}]
+        msg = pedidos.compose_many(pts, "http://a.localhost/x", {"ponto-1": "/p/1.png", "ponto-2": "/p/2.png", "tela": "/p/t.jpg"},
+                                   ["TypeError: x is undefined", "GET /api/v 500"], {"title": "Variações", "path": "/m/v.html"})
+        self.assertNotIn("\n", msg)
+        for piece in ("2 pontos", "Tela: http://a.localhost/x", "1) alinha o botão — Elemento: button.add · Componente: /p/ProductsTab.vue · Print: /p/1.png",
+                      "2) preço à direita — Elemento: td.price · Print: /p/2.png", "Print da tela: /p/t.jpg",
+                      "Erros da página: TypeError: x is undefined ; GET /api/v 500", "Deveria ficar assim: o mockup “Variações” em /m/v.html",
+                      "corrija cada ponto"):
+            self.assertIn(piece, msg)
+
+    def test_ponto_sem_nota_e_recusado(self):
+        with self.assertRaises(ValueError):
+            pedidos.compose_many([{"text": "a"}, {"text": "  "}], "http://a.localhost", {})
+
+    def test_doze_pontos_longos_cabem(self):
+        pts = [{"text": "n" * 900, "element": {"selector": "s" * 400, "vue": "v" * 300}} for _ in range(12)]
+        msg = pedidos.compose_many(pts, "http://a.localhost", {f"ponto-{i}": "/p/" + "x" * 60 for i in range(1, 13)})
+        self.assertLessEqual(len(msg), pedidos.LIMIT)
+        self.assertIn("12) ", msg)
+
+    def test_print_de_referencia(self):
+        msg = pedidos.compose("assim", "http://a.localhost", {}, {"ref": "/p/r.png"}, ref={"path": "/p/r.png"})
+        self.assertIn("Deveria ficar assim (print de referência): /p/r.png", msg)
+
+    def test_erros_da_pagina(self):
+        now = 1_000_000_000
+        console = [{"type": "error", "at": now - 500_000, "text": "velho"}, {"type": "log", "at": now, "text": "só log"},
+                   {"type": "exception", "at": now - 1000, "text": "TypeError: x\n  at y"}]
+        reqs = [{"method": "GET", "url": "http://a.localhost/api/ok", "status": 200}, {"method": "POST", "url": "http://a.localhost/api/v", "status": 500},
+                {"method": "GET", "url": "http://a.localhost/x.js", "failed": "net::ERR_ABORTED"},
+                {"method": "GET", "url": "http://a.localhost/velha", "status": 500, "at": now - 500_000}]
+        self.assertEqual(pedidos.page_errors(console, reqs, now), ["TypeError: x", "POST /api/v → 500", "GET /x.js → net::ERR_ABORTED"])
+        many = [{"type": "error", "at": now, "text": f"e{i}"} for i in range(9)]
+        self.assertEqual(len(pedidos.page_errors(many, [], now)), 5)
+
+    def test_print_so_da_pasta(self):
+        p = pedidos.save_shots({"ponto-2": PNG})["ponto-2"]
+        self.assertEqual(str(pedidos.print_file(os.path.basename(p))), p)
+        for bad in ("../x.png", "a/b.png", "x.html", ""):
+            self.assertIsNone(pedidos.print_file(bad))
+
+    def test_termina_so_depois_do_envio_e_sem_pergunta(self):
+        import time
+        from datetime import datetime, timezone
+        e = pedidos.track({"id": "a1", "sessionId": "s1", "points": []})
+        iso = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")  # noqa: E731
+        idle, busy = {"status": "idle"}, {"status": "busy"}
+        self.assertIsNone(pedidos.finished(e, busy, {"startedAt": iso(time.time() + 5)}))
+        self.assertIsNone(pedidos.finished(e, idle, {"startedAt": iso(time.time() - 600)}))  # turno de antes do envio
+        self.assertIsNone(pedidos.finished(e, idle, {"startedAt": iso(time.time() + 5), "ask": {"questions": []}}))
+        self.assertEqual(pedidos.finished(e, idle, {"startedAt": iso(time.time() + 5)}), "conferir")
+        self.assertEqual(pedidos.finished(e, None, None), "fechou")
+
+    def test_nao_ficou_o_depois_vira_antes(self):
+        e = {"id": "a1", "sessionId": "s1", "status": "conferir", "round": 1, "pedido": "alinha", "url": "http://a.localhost",
+             "tela": "/p/t.jpg", "telaDepois": "/p/td.jpg", "reply": "feito",
+             "points": [{"text": "alinha", "selector": "button.add", "antes": "/p/1.png", "depois": "/p/d1.jpg", "moved": False}]}
+        t = pedidos.again(e)
+        self.assertEqual((t["round"], t["tela"], t["points"][0]["antes"], t["points"][0]["depois"]), (2, "/p/td.jpg", "/p/d1.jpg", None))
+        self.assertNotIn("reply", t)
+        msg = pedidos.compose_again(e, "ainda\ntorto")
+        self.assertTrue(msg.startswith("Ainda não ficou, pelo Jarbas: ainda torto"))
+        for piece in ("Pedido anterior: alinha", "1) alinha — Elemento: button.add · Print de agora: /p/d1.jpg", "Print da tela agora: /p/td.jpg"):
+            self.assertIn(piece, msg)
+
+
+class RotaPedidoTest(unittest.TestCase):
+    """server.pedido: acha o servidor, a sessão, salva os prints e entrega (ou põe na fila)."""
+
+    def setUp(self):
+        fresh()
+        from jarbasd import server
+        self.server = server
+        self.sent = []
+        self.patches = [mock.patch.object(servers.sessions, "transcript_path", return_value=None),
+                        mock.patch.object(servers, "srv_list", return_value=[srv("feat-x.nectar-reloaded", "s-dono"), srv("solto", "", OTHER, 4300)]),
+                        mock.patch.object(server, "_deliver", side_effect=lambda a, t: self.sent.append((a["sessionId"], t)))]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def body(self, **kw):
+        return {"url": "http://feat-x.nectar-reloaded.localhost/#/boards", "text": "alinha o botão",
+                "element": {"selector": "button.x"}, "shots": {"ponto": PNG}, **kw}
+
+    def test_pela_url_vai_para_a_dona(self):
+        code, out = self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, "variacoes")])
+        self.assertEqual((code, out["session"]), (200, "variacoes"))
+        sid, text = self.sent[0]
+        self.assertEqual(sid, "s-dono")
+        self.assertIn("Tela: http://feat-x.nectar-reloaded.localhost/#/boards", text)
+        self.assertIn(out["prints"]["ponto"], text)
+        self.assertTrue(pedidos.recent()[0]["ok"])
+
+    def test_sessao_trabalhando_vai_para_a_fila(self):
+        code, out = self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, status="busy")])
+        self.assertTrue(out["queued"])
+        self.assertEqual(self.sent, [])
+        self.assertEqual(len(pedidos.queued()), 1)
+
+    def test_sem_sessao_pede_para_escolher_e_a_escolha_fica(self):
+        a = agent("s-eu", 20, WT, "eu")
+        code, out = self.server.pedido(self.body(server="solto", url="http://solto.localhost/"), [a])
+        self.assertEqual((code, out.get("choose")), (409, True))
+        code, out = self.server.pedido(self.body(server="solto", url="http://solto.localhost/", sessionId="s-eu"), [a])
+        self.assertEqual(code, 200)
+        code, out = self.server.pedido(self.body(server="solto", url="http://solto.localhost/"), [a])
+        self.assertEqual((code, len(self.sent)), (200, 2))
+
+    def test_url_de_outro_host_vira_a_do_servidor(self):
+        self.server.pedido(self.body(server="feat-x.nectar-reloaded", url="http://evil.example/x"), [agent("s-dono", 10, OTHER)])
+        self.assertIn("Tela: http://feat-x.nectar-reloaded.localhost |", self.sent[0][1])
+
+    def test_varios_pontos_com_erros_e_referencia_e_acompanha(self):
+        body = {"url": "http://feat-x.nectar-reloaded.localhost/#/boards", "errors": ["GET /api/v → 500"], "ref": {"image": PNG}, "tela": JPG,
+                "points": [{"text": "botão", "element": {"selector": "button.add"}, "ponto": PNG},
+                           {"text": "preço", "element": {"selector": "td.price", "frame": "http://x/f"}, "ponto": PNG}]}
+        code, out = self.server.pedido(body, [agent("s-dono", 10, OTHER, "variacoes")])
+        self.assertEqual(code, 200, out)
+        text = self.sent[0][1]
+        for piece in ("2 pontos", out["prints"]["ponto-1"], out["prints"]["ponto-2"], "Erros da página: GET /api/v → 500",
+                      "Deveria ficar assim (print de referência): " + out["prints"]["ref"]):
+            self.assertIn(piece, text)
+        [e] = pedidos.acomp()
+        self.assertEqual((e["status"], e["sessionId"], e["round"], e["tela"]), ("trabalhando", "s-dono", 1, out["prints"]["tela"]))
+        self.assertEqual([(p["selector"], p["frame"], p["antes"]) for p in e["points"]],
+                         [("button.add", False, out["prints"]["ponto-1"]), ("td.price", True, out["prints"]["ponto-2"])])
+        self.assertEqual(self.server.servers_view()["acomp"][0]["points"][0]["antes"], os.path.basename(out["prints"]["ponto-1"]))
+
+    def test_referencia_de_artefato_vai_pelo_html(self):
+        with mock.patch.object(self.server.artifacts, "_meta", return_value={"title": "Variações", "source": "/m/v.html"}):
+            self.server.pedido(self.body(ref={"artifact": "abc"}), [agent("s-dono", 10, OTHER)])
+        self.assertIn("Deveria ficar assim: o mockup “Variações” em /m/v.html", self.sent[0][1])
+
+    def test_na_fila_so_acompanha_quando_entra(self):
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, status="busy")])
+        self.assertEqual(pedidos.acomp(), [])
+        with mock.patch.object(self.server, "_agents", return_value=[agent("s-dono", 10, OTHER, "variacoes")]):
+            self.server._deliver_queue()
+        self.assertEqual([(e["status"], e["name"]) for e in pedidos.acomp()], [("trabalhando", "variacoes")])
+
+    def test_termina_tira_o_depois_e_avisa(self):
+        import time
+        from datetime import datetime, timezone
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, "variacoes")])
+        [e] = pedidos.acomp()
+        later = datetime.fromtimestamp(time.time() + 3, timezone.utc).isoformat()
+        after = {"points": [{**e["points"][0], "depois": "/p/d.jpg", "moved": False}], "telaDepois": "/p/td.jpg"}
+        with mock.patch.object(self.server, "_agents", return_value=[agent("s-dono", 10, OTHER, "variacoes")]), \
+                mock.patch.object(self.server.sessions, "transcript_path", return_value=Path("/x.jsonl")), \
+                mock.patch.object(self.server.sessions, "read_turn", return_value={"startedAt": later, "text": "Alinhei."}), \
+                mock.patch.object(self.server, "_after_shots", return_value=after), \
+                mock.patch.object(self.server.push, "send_all") as push:
+            self.server._check_done()
+        [e] = pedidos.acomp()
+        self.assertEqual((e["status"], e["reply"], e["points"][0]["depois"], e["telaDepois"]), ("conferir", "Alinhei.", "/p/d.jpg", "/p/td.jpg"))
+        self.assertEqual(push.call_args[0][0]["url"], f"/#/pedido/{e['id']}")
+
+    def test_conferir_nao_ficou_volta_para_a_sessao_e_ficou_bom_fecha(self):
+        a = [agent("s-dono", 10, OTHER, "variacoes")]
+        self.server.pedido(self.body(), a)
+        [e] = pedidos.acomp()
+        self.assertEqual(self.server.conferir({"id": e["id"], "ok": False, "text": "x"}, a)[0], 409)  # ainda com a sessão
+        pedidos.acomp_set(e["id"], status="conferir", points=[{**e["points"][0], "depois": "/p/d.jpg"}], telaDepois="/p/td.jpg")
+        code, out = self.server.conferir({"id": e["id"], "ok": False, "text": "ainda torto"}, a)
+        self.assertEqual(code, 200, out)
+        self.assertTrue(self.sent[-1][1].startswith("Ainda não ficou, pelo Jarbas: ainda torto"))
+        [e] = pedidos.acomp()
+        self.assertEqual((e["status"], e["round"], e["points"][0]["antes"], e["pedido"]), ("trabalhando", 2, "/p/d.jpg", "ainda torto"))
+        self.assertEqual(self.server.conferir({"id": e["id"], "ok": True}, a), (200, {"ok": True}))
+        self.assertEqual(pedidos.acomp()[0]["status"], "ok")
+        self.assertEqual(self.server.conferir({"id": "nao-existe", "ok": True}, a)[0], 404)
+
+    def test_tela_fora_do_srv(self):
+        code, out = self.server.pedido(self.body(url="http://outro.localhost/"), [agent("s-dono", 10, OTHER)])
+        self.assertEqual(code, 409)
+        self.assertEqual(self.sent, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+def git(*args, cwd):
+    import subprocess
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+class PortasTest(unittest.TestCase):
+    """Sem o srv: os servidores saem das portas abertas e a dona é a sessão de onde o processo descende."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.main = TMP / "loja"
+        cls.main.mkdir()
+        git("init", "-q", "-b", "main", cwd=cls.main)
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x", cwd=cls.main)
+        cls.wt = TMP / "loja-carrinho"
+        git("worktree", "add", "-q", "-b", "feat/Carrinho", str(cls.wt), cwd=cls.main)
+
+    def read(self, listen, cwds, parents=None, http=lambda port: True):
+        with mock.patch.object(servers, "_listening", return_value=listen), \
+             mock.patch.object(servers, "_cwds", side_effect=lambda pids: {p: cwds[p] for p in pids if p in cwds}), \
+             mock.patch.object(servers, "_parents", return_value=parents or {}), \
+             mock.patch.object(servers, "_answers_http", side_effect=http):
+            return servers._read_ports()
+
+    def test_nome_no_padrao_do_srv(self):
+        ss = self.read({10: ("node", {5173}), 11: ("java", {8080})}, {10: str(self.wt), 11: str(self.main / ".")})
+        self.assertEqual({s["name"]: s["url"] for s in ss}, {"feat-carrinho.loja": "http://localhost:5173", "loja": "http://localhost:8080"})
+
+    def test_segunda_porta_da_mesma_pasta_leva_a_porta_no_nome(self):
+        ss = self.read({10: ("node", {5173, 5174})}, {10: str(self.wt)})
+        self.assertEqual([s["name"] for s in ss], ["feat-carrinho.loja", "feat-carrinho.loja:5174"])
+
+    def test_ruido_fica_fora(self):
+        ss = self.read({1: ("claude", {50000}), 2: ("node", {80}), 3: ("Dropbox", {17600}), 4: ("node", {5000}), 5: ("node", {24678})},
+                       {1: str(self.main), 2: str(self.main), 3: "/", 4: str(OTHER), 5: str(self.wt)}, http=lambda port: port != 24678)
+        self.assertEqual(ss, [])  # o Claude, porta < 1024, pasta "/", pasta fora de git, hot reload que não é tela
+
+    def test_dona_pela_linhagem_do_processo(self):
+        ss = self.read({10: ("node", {5173})}, {10: str(self.wt)}, parents={10: 9, 9: 700, 700: 1})
+        r = servers.view([agent("s-dona", 700, OTHER), agent("s-outra", 800, self.wt)], ss)["servers"][0]
+        self.assertEqual((r["session"]["sessionId"], r["how"]), ("s-dona", "dono"))
+
+    def test_fora_da_linhagem_sugere_pela_pasta(self):
+        ss = self.read({10: ("node", {5173})}, {10: str(self.wt)}, parents={10: 1})
+        with mock.patch.object(servers.sessions, "transcript_path", return_value=None):
+            r = servers.view([agent("s-wt", 800, self.wt)], ss)["servers"][0]
+        self.assertIsNone(r["session"])
+        self.assertEqual([x["sessionId"] for x in r["suggest"]], ["s-wt"])
+
+    def test_url_casa_pela_porta(self):
+        ss = [{"name": "a", "url": "http://localhost:5173"}, {"name": "b", "url": "http://localhost:5174"}, srv("feat-x.nectarcrm")]
+        self.assertEqual(servers.by_url("http://127.0.0.1:5174/#/x", ss)["name"], "b")
+        self.assertEqual(servers.by_url("http://localhost:5173/", ss)["name"], "a")
+        self.assertIsNone(servers.by_url("http://localhost:9999/", ss))
+        self.assertEqual(servers.by_url("http://feat-x.nectarcrm.localhost/crm", ss)["name"], "feat-x.nectarcrm")
+
+
+class AbaReusadaTest(unittest.TestCase):
+    """browser_open de uma sessão reusa a aba do mesmo projeto no mesmo site em vez de abrir outra."""
+
+    def setUp(self):
+        from jarbasd import browser
+        self.browser = browser
+        if browser.OWNERS_FILE.exists():
+            browser.OWNERS_FILE.unlink()
+        self.tabs = []
+        self.calls = []
+
+        def call(op, args=None, **kw):
+            self.calls.append((op, args))
+            if op == "tabs":
+                return [dict(t) for t in self.tabs]
+            if op == "open":
+                tid = 100 + sum(1 for op_, _ in self.calls if op_ == "open")
+                self.tabs.append({"tab": tid, "url": args["url"], "active": False})
+                return {"tab": tid, "url": args["url"]}
+            if op == "navigate":
+                next(t for t in self.tabs if t["tab"] == args["tab"])["url"] = args["url"]
+                return {"tab": args["tab"], "url": args["url"]}
+        self.patch = mock.patch.object(browser, "call", side_effect=call)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+
+    def ops(self):
+        return [op for op, _ in self.calls if op != "tabs"]
+
+    def test_mesmo_projeto_mesmo_site_reusa(self):
+        a = self.browser.open_for("http://x.localhost/#/a", "/proj")
+        b = self.browser.open_for("http://x.localhost/#/b", "/proj")
+        self.assertEqual(a["tab"], b["tab"])
+        self.assertTrue(b["reused"])
+        self.assertEqual(self.ops(), ["open", "navigate"])
+
+    def test_outro_site_abre_outra(self):
+        a = self.browser.open_for("http://x.localhost/", "/proj")
+        b = self.browser.open_for("http://y.localhost/", "/proj")
+        self.assertNotEqual(a["tab"], b["tab"])
+
+    def test_aba_de_outro_projeto_nao_e_tocada(self):
+        a = self.browser.open_for("http://localhost:5173/", "/outro")
+        b = self.browser.open_for("http://localhost:5173/", "/proj")
+        self.assertNotEqual(a["tab"], b["tab"])
+
+    def test_aba_sem_dono_no_mesmo_site_e_adotada(self):
+        self.tabs.append({"tab": 7, "url": "http://x.localhost/#/velha", "active": False})
+        self.assertEqual(self.browser.open_for("http://x.localhost/#/nova", "/proj")["tab"], 7)
+
+    def test_aba_da_tela_ao_vivo_fica_de_fora(self):
+        tela = self.browser.open_for("http://x.localhost/", "tela:x")
+        self.assertNotEqual(self.browser.open_for("http://x.localhost/", "/proj")["tab"], tela["tab"])
+        self.assertEqual(self.browser.owned("tela:x"), tela["tab"])
+
+    def test_tela_reusa_a_dela_sem_sair_da_pagina(self):
+        a = self.browser.open_for("http://x.localhost/", "tela:x")
+        self.tabs[0]["url"] = "http://x.localhost/#/outra"
+        b = self.browser.open_for("http://x.localhost/", "tela:x", go=False)
+        self.assertEqual((b["tab"], b["url"]), (a["tab"], "http://x.localhost/#/outra"))
+        self.assertEqual(self.ops(), ["open"])
+
+    def test_sem_dono_reusa_sem_anotar(self):  # MCP de antes desta versão
+        self.tabs.append({"tab": 7, "url": "http://x.localhost/", "active": False})
+        self.assertEqual(self.browser.open_for("http://x.localhost/b", None)["tab"], 7)
+        self.assertFalse(self.browser.OWNERS_FILE.exists())
+
+    def test_duas_sessoes_na_mesma_pasta_nao_dividem(self):
+        a = self.browser.open_for("http://x.localhost/", f"/proj#{os.getpid()}")
+        b = self.browser.open_for("http://x.localhost/", f"/proj#{os.getppid()}")
+        self.assertNotEqual(a["tab"], b["tab"])
+        self.assertEqual(self.browser.open_for("http://x.localhost/b", f"/proj#{os.getpid()}")["tab"], a["tab"])
+
+    def test_aba_de_sessao_fechada_e_adotada(self):
+        morto = subprocess.Popen(["true"])
+        morto.wait()
+        a = self.browser.open_for("http://x.localhost/", f"/outro#{morto.pid}")
+        self.assertEqual(self.browser.open_for("http://x.localhost/", f"/proj#{os.getpid()}")["tab"], a["tab"])
+        self.assertEqual(self.browser.owned(f"/proj#{os.getpid()}"), a["tab"])
+
+    def test_aba_anotada_so_com_a_pasta_vai_para_a_sessao_da_mesma_pasta(self):
+        a = self.browser.open_for("http://x.localhost/", "/proj")
+        self.assertNotEqual(self.browser.open_for("http://x.localhost/", f"/outro#{os.getpid()}")["tab"], a["tab"])
+        self.assertEqual(self.browser.open_for("http://x.localhost/", f"/proj#{os.getpid()}")["tab"], a["tab"])
+
+    def test_aba_fechada_some_do_mapa(self):
+        a = self.browser.open_for("http://x.localhost/", "/proj")
+        self.tabs.clear()
+        b = self.browser.open_for("http://x.localhost/", "/proj")
+        self.assertEqual(self.ops(), ["open", "open"])
+        self.assertNotIn(str(a["tab"]), __import__("json").loads(self.browser.OWNERS_FILE.read_text()))
+        self.assertIn(str(b["tab"]), __import__("json").loads(self.browser.OWNERS_FILE.read_text()))

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Teste navegador</title>
+<style>
+  body { font: 15px system-ui, sans-serif; margin: 0; padding: 12px 16px; min-height: 3400px; }
+  h1#titulo { font-size: 56px; margin: 0 0 8px; color: #b00; }
+  #faixa { height: 40px; background: linear-gradient(90deg, #f0c, #0cf); margin: 8px 0; }
+  section { border-top: 1px solid #ccc; margin-top: 14px; padding-top: 8px; }
+  #hov { width: 160px; padding: 10px; background: #ddd; }
+  #hov:hover { background: green; color: #fff; }
+  #menu-trigger { display: inline-block; padding: 8px; background: #eee; position: relative; }
+  #submenu { display: none; position: absolute; top: 100%; left: 0; background: #fff; border: 1px solid #999; padding: 6px; white-space: nowrap; }
+  #menu-trigger:hover #submenu { display: block; }
+  #sortable { list-style: none; padding: 0; width: 200px; user-select: none; }
+  #sortable li { padding: 8px; margin: 2px 0; background: #cde; cursor: grab; }
+  #card { display: inline-block; padding: 8px; background: #fd8; }
+  #drop { width: 200px; min-height: 50px; border: 2px dashed #666; margin-top: 6px; padding: 4px; }
+  #panel { height: 200px; overflow: auto; border: 1px solid #333; }
+  #wrapper { width: 300px; overflow-x: auto; border: 1px solid #333; }
+  #wide { width: 2000px; background: linear-gradient(90deg, #eee, #99f); }
+  #mq { color: #b00; font-weight: bold; }
+  @media (max-width: 400px) { #mq { color: #00b; } }
+  #btn.on { background: #6c6; }
+  #log { background: #111; color: #9f9; padding: 8px; min-height: 40px; max-height: 160px; overflow: auto; }
+</style>
+</head>
+<body>
+<script>console.log('carregou')</script>
+<script>console.log('ola mundo'); console.warn('cuidado'); console.error('falhou 42');</script>
+<script>throw new Error('explodiu no carregamento');</script>
+<script>fetch('/api/ping?page=1&token=abc123').catch(function () {}); fetch('/teste-navegador2.html').catch(function () {});</script>
+<h1 id="titulo">TITULO DO TESTE</h1>
+<div id="faixa"></div>
+<p>Cargas: <b id="loads">0</b></p>
+<nav id="nav"><a href="#a1">Link um</a> <a href="#a2">Link dois</a> <a href="teste-navegador2.html">Link três</a></nav>
+<article id="post">
+  <p>Primeiro parágrafo do artigo de teste.</p>
+  <p>Segundo parágrafo do artigo de teste.</p>
+  <p>Terceiro parágrafo do artigo de teste.</p>
+</article>
+
+<section>
+  <h2>Cliques</h2>
+  <p id="word">banana</p>
+  <p id="line">linha inteira para triplo clique</p>
+  <div id="ctx" style="padding:8px;background:#eee;width:200px">clique direito aqui</div>
+  <button id="mod">cmd/shift clique</button>
+  <a href="teste-navegador2.html" target="_blank" id="blank">abrir em nova aba</a>
+</section>
+
+<section>
+  <h2>Hover</h2>
+  <div id="hov">passe o mouse</div>
+  <div id="menu-trigger">Menu<div id="submenu">Item do submenu</div></div>
+</section>
+
+<section>
+  <h2>Arrastar</h2>
+  <ul id="sortable"><li>A</li><li>B</li><li>C</li></ul>
+  <div id="dnd"><div id="card" draggable="true">card</div><div id="drop"></div></div>
+</section>
+
+<section>
+  <h2>Teclado</h2>
+  <input id="prev" value="anterior">
+  <input id="t" value="um dois três">
+  <select id="s" size="10"></select>
+  <input id="pw" type="password" autocomplete="new-password">
+</section>
+
+<section>
+  <h2>Rolagem</h2>
+  <div id="panel"></div>
+  <div id="wrapper"><div id="wide">largura 2000px</div></div>
+</section>
+
+<section>
+  <h2>Formulário</h2>
+  <form id="form" onsubmit="return false">
+    <label for="nome">Nome</label> <input id="nome" type="text">
+    <label><input id="agree" type="checkbox"> Concordo (Aceito os termos)</label>
+    <label><input id="r1" type="radio" name="r" checked> R1</label>
+    <label><input id="r2" type="radio" name="r"> R2</label>
+    <select id="pais"><option value="br">Brasil</option><option value="ar">Argentina</option></select>
+    <textarea id="obs"></textarea>
+    <input id="pw2" type="password" autocomplete="new-password">
+    <button id="off" disabled>Desabilitado</button>
+    <button id="enviar" type="button">Enviar</button>
+    <button id="cancelar" type="button">Cancelar</button>
+  </form>
+</section>
+
+<section>
+  <h2>Sprint 2</h2>
+  <input id="q" placeholder="Buscar">
+  <a href="#entrar" id="entrar">Entrar</a>
+  <div id="mq">mq</div>
+  <button id="btn" type="button">Alternar cor</button>
+  <button id="fillpw" type="button">Preencher senha</button>
+  <input id="arquivo" type="file">
+</section>
+
+<footer>rodapé-oculto-do-teste</footer>
+<pre id="log"></pre>
+
+<script>
+(function () {
+  var log = document.getElementById('log');
+  function w(msg) { log.textContent += msg + '\n'; log.scrollTop = log.scrollHeight; }
+  var $ = function (id) { return document.getElementById(id); };
+  // contador de cargas por sessionStorage
+  var n = 0;
+  try { n = (+sessionStorage.getItem('loads') || 0) + 1; sessionStorage.setItem('loads', n); } catch (e) { n = 1; }
+  $('loads').textContent = n;
+  // cliques
+  $('word').addEventListener('dblclick', function () { w('dblclick'); });
+  $('ctx').addEventListener('contextmenu', function (e) { e.preventDefault(); w('contextmenu'); });
+  $('mod').addEventListener('click', function (e) {
+    w('click meta=' + e.metaKey + ' shift=' + e.shiftKey + ' alt=' + e.altKey + ' ctrl=' + e.ctrlKey);
+  });
+  // hover
+  ['mouseover', 'mouseenter'].forEach(function (t) { $('hov').addEventListener(t, function () { w(t); }); });
+  // ordenar por mouse
+  var drag = null, list = $('sortable');
+  list.addEventListener('mousedown', function (e) { if (e.target.tagName === 'LI') { drag = e.target; w('mousedown ' + drag.textContent); } });
+  document.addEventListener('mousemove', function (e) {
+    if (!drag) return;
+    var over = document.elementFromPoint(e.clientX, e.clientY);
+    if (over && over !== drag && over.parentNode === list) {
+      var r = over.getBoundingClientRect();
+      list.insertBefore(drag, e.clientY > r.top + r.height / 2 ? over.nextSibling : over);
+    }
+  });
+  document.addEventListener('mouseup', function () { if (drag) { w('mouseup'); drag = null; } });
+  // HTML5 drag and drop
+  $('card').addEventListener('dragstart', function (e) { e.dataTransfer.setData('text/plain', 'card'); w('dragstart'); });
+  $('drop').addEventListener('dragover', function (e) { e.preventDefault(); });
+  $('drop').addEventListener('drop', function (e) { e.preventDefault(); $('drop').appendChild($('card')); w('drop'); });
+  // teclado
+  for (var i = 0; i < 12; i++) { var o = document.createElement('option'); o.value = 'o' + i; o.textContent = 'opção ' + i; $('s').appendChild(o); }
+  document.addEventListener('keydown', function (e) {
+    w('keydown key=' + e.key + ' code=' + e.code + ' meta=' + e.metaKey + ' shift=' + e.shiftKey + ' alt=' + e.altKey + ' ctrl=' + e.ctrlKey);
+  });
+  // rolagem
+  var p = $('panel');
+  for (var j = 1; j <= 60; j++) {
+    var row = document.createElement('div'); row.className = 'row';
+    if (j === 60) { row.innerHTML = 'linha 60 <button id="far">far</button>'; } else { row.textContent = 'linha ' + j; }
+    row.style.height = '24px';
+    p.appendChild(row);
+  }
+  // formulário
+  ['agree', 'pais', 'r1', 'r2', 'nome', 'obs'].forEach(function (id) {
+    ['input', 'change'].forEach(function (t) { $(id).addEventListener(t, function () { w(t + ' ' + id); }); });
+  });
+  // senha preenchida só por #fillpw (senão o eval recusa a página desde a carga)
+  $('fillpw').addEventListener('click', function () { $('pw2').value = 'segredo123'; w('fillpw'); });
+  $('btn').addEventListener('click', function () { $('btn').classList.toggle('on'); w('btn click'); });
+  $('arquivo').addEventListener('change', function () {
+    var f = $('arquivo').files; w('file ' + (f[0] ? f[0].name + ' ' + f[0].size + ' bytes' : 'nenhum') + ' (' + f.length + ')');
+  });
+  $('enviar').addEventListener('click', function () { w('click enviar'); });
+  $('cancelar').addEventListener('click', function () { w('click cancelar'); });
+  $('q').addEventListener('input', function () { w('input q'); });
+  $('entrar').addEventListener('click', function (e) { e.preventDefault(); w('click entrar'); });
+  $('pw').value = '';
+})();
+</script>
+</body>
+</html>
