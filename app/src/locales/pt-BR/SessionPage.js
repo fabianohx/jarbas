@@ -1,4 +1,5 @@
 export default {
+  'Ask Jarbas': 'Falar com o Jarbas',
   'waiting for you': 'espera você',
   'working': 'trabalhando',
   'stopped': 'parada',

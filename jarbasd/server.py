@@ -12,7 +12,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import ajustes, alive, i18n, answer, aprender, artifacts, public, browser, classify, decide, deperto, goals, login, pedidos, preview, push, quota, regras, scope, servers, sessions, sessionview, summary, terminal, validate
+from . import ajustes, alive, ask, i18n, answer, aprender, artifacts, public, browser, classify, decide, deperto, goals, login, pedidos, preview, push, quota, regras, scope, servers, sessions, sessionview, summary, terminal, validate
 from .state import build_state
 
 REFRESH_S = 10
@@ -635,7 +635,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._artifact_share(raw)
         if path not in {"/api/answer", "/api/push/subscribe", "/api/push/test", "/api/scope", "/api/ajustes", "/api/regras", "/api/reevaluate", "/api/goal", "/api/auto", "/api/deperto",
                         "/api/session", "/api/session/focus", "/api/session/keys", "/api/session/screen", "/api/nudge", "/api/validate", "/api/validation/shot",
-                        "/api/servers/bind", "/api/pedido", "/api/pedido/conferir", "/api/tela"}:
+                        "/api/servers/bind", "/api/pedido", "/api/pedido/conferir", "/api/tela", "/api/ask/plan", "/api/ask/do"}:
             return self._json(404, {"error": i18n.t("not found")})
         ok, why = self._may_answer()
         if not ok:
@@ -659,6 +659,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._servers_post(path, body)
         if path == "/api/tela":
             return self._tela(body)
+        if path in {"/api/ask/plan", "/api/ask/do"}:
+            return self._ask(path, body)
         if path == "/api/regras":
             return self._regras(body)
         if path == "/api/ajustes":  # {"reset": true} | {chave: valor, ...}
@@ -758,6 +760,23 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(409, {"error": str(exc)})
         _refresh_now.set()
         return self._json(200, {"ok": True})
+
+    def _ask(self, path, body):
+        """Ask Jarbas: /api/ask/plan {text, scope} devolve o plano; /api/ask/do {actions} executa as aprovadas."""
+        agents = _agents(fresh=True)
+        try:
+            if path == "/api/ask/plan":
+                try:
+                    return self._json(200, ask.plan(body.get("text"), body.get("scope"), agents))
+                except ValueError:
+                    raise
+                except Exception as exc:  # o Haiku não respondeu
+                    return self._json(502, {"error": i18n.t("Jarbas could not read it right now ({error}). Try again.", error=str(exc)[:120])})
+            out = ask.run(body.get("actions"), agents, _deliver)
+        except ValueError as exc:
+            return self._json(400, {"error": str(exc)})
+        _refresh_now.set()
+        return self._json(200, out)
 
     def _servers_post(self, path, body):
         """/api/servers/bind {server, sessionId|null} | /api/pedido {server|url, sessionId?, text, element, shots}."""
@@ -950,13 +969,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
-        if path == "/api/state":
-            i18n.seen(self.headers.get("Accept-Language"))
         if path != "/healthz" and self._who()[0] is None:  # nem local, nem tailnet com login (Funnel, DNS rebinding): nada
             return self._json(403, {"error": i18n.t("Refused.")})
         if self._guest() and path.startswith("/api/") and not (path == "/api/whoami" or path.startswith("/api/artifacts/")):  # a lista não: o link é o segredo
             return self._json(403, {"error": i18n.t("Refused: only the machine owner sees this.")})
         if path == "/api/state":
+            i18n.seen(self.headers.get("Accept-Language"))  # só depois de confirmar o dono: pedido sem autorização não muda o idioma
             with _cond:
                 return self._json(200, _snapshot)
         if path == "/api/events":

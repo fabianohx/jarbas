@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import AskJarbas from './AskJarbas.vue'
 import GoalPanel from './GoalPanel.vue'
 import InteractiveMode from './InteractiveMode.vue'
 import SessionPage from './SessionPage.vue'
@@ -417,7 +418,7 @@ function closeExplain() {
   other.value = false
 }
 function onKey(e) {
-  if (e.key !== 'Escape') return
+  if (e.key !== 'Escape' || askOpen.value) return // o diálogo do Ask Jarbas cuida do próprio Esc
   if (scopeOpen.value) scopeOpen.value = false
   else if (interactive.value) interactive.value = false
   else if (openId.value) closeExplain()
@@ -442,6 +443,13 @@ function go(name) {
 // a aba e a sessão aberta vão para o endereço (#/decidiu, #/sessoes, #/sessao/<id>): o refresh e o voltar respeitam
 const HASH = { pending: '', decided: 'decidiu', sessions: 'sessoes', servers: 'servidores' }
 const settingsOpen = ref(false)
+// Ask Jarbas: aberto pelo botão do topo, pelo ⌘K ou pela tela da sessão (que passa a sessão em askInitial)
+const askOpen = ref(false)
+const askInitial = ref('')
+function openAsk(sessionId = '') { askInitial.value = sessionId; askOpen.value = true }
+function onAskKey(e) {
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!askOpen.value) openAsk(sessionOpen.value ?? '') }
+}
 const serverOpen = ref(null) // #/servidores/<nome>: a tela ao vivo desse servidor
 const pedidoOpen = ref(null) // #/pedido/<id>: o antes e depois de um pedido de correção
 function fromHash() {
@@ -481,6 +489,7 @@ onMounted(async () => {
   connect()
   ticker = setInterval(() => (now.value = Date.now()), 30000)
   window.addEventListener('keydown', onKey)
+  window.addEventListener('keydown', onAskKey)
   document.addEventListener('visibilitychange', onVisible)
 })
 
@@ -511,6 +520,7 @@ onBeforeUnmount(() => {
   clearInterval(ticker)
   clearInterval(secTicker)
   window.removeEventListener('keydown', onKey)
+  window.removeEventListener('keydown', onAskKey)
   document.removeEventListener('visibilitychange', onVisible)
 })
 </script>
@@ -541,8 +551,12 @@ onBeforeUnmount(() => {
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>
       <span class="scope-word">{{ t('Settings') }}</span>
     </button>
+    <button type="button" class="scope-btn ask-btn" aria-haspopup="dialog" :aria-label="t('Ask Jarbas')" @click="openAsk(sessionOpen ?? '')">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" /></svg>
+      <span class="scope-word">{{ t('Ask Jarbas') }}</span><kbd class="ask-kbd mono">⌘K</kbd>
+    </button>
     <span class="mono live" :class="{ off: !live }">
-      <i></i>{{ state?.host ?? '…' }} · {{ live ? t('live') : t('reconnecting…') }}
+      <i></i><span class="live-host">{{ state?.host ?? '…' }} · </span>{{ live ? t('live') : t('reconnecting…') }}
     </span>
   </header>
 
@@ -874,7 +888,9 @@ onBeforeUnmount(() => {
   <SessionPage v-if="openSession" :session="openSession" :pending="pending.find((p) => p.sessionId === openSession.sessionId) ?? null"
                :decided="decided.filter((d) => d.sessionId === openSession.sessionId)" :can-answer="me.canAnswer" :ago="ago"
                :regras="state?.regras ?? []" :sessions="sessions"
-               @close="sessionOpen = null" @explain="(p) => { sessionOpen = null; explain(p) }" />
+               @close="sessionOpen = null" @ask="openAsk" @explain="(p) => { sessionOpen = null; explain(p) }" />
+
+  <AskJarbas v-if="askOpen" :sessions="sessions" :initial="askInitial" @close="askOpen = false" />
 
   <SettingsPage v-if="settingsOpen" :ajustes="state?.ajustes ?? null" :quota="state?.quota ?? null" :can-answer="me.canAnswer"
                 :ignored="scopeInfo.ignored" :paused="paused" :set-paused="setPaused" :default-level="defaultLevel" :set-default="setDefault"

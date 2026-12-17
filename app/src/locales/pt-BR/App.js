@@ -1,4 +1,5 @@
 export default {
+  'Ask Jarbas': 'Falar com o Jarbas',
   'Get a notification on this device when a session needs you.': 'Receba um aviso neste aparelho quando uma sessão precisar de você.',
   'To get notifications on iPhone, open Jarbas from the Home Screen: Share → Add to Home Screen.': 'Para receber avisos no iPhone, abra o Jarbas pela Tela de Início: Compartilhar → Adicionar à Tela de Início.',
   'Notifications are blocked in this browser. Allow them in the site settings and reload.': 'Os avisos estão bloqueados neste navegador. Libere nas configurações do site e recarregue.',

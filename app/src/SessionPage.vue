@@ -16,7 +16,7 @@ const props = defineProps({
   regras: { type: Array, default: () => [] },
   sessions: { type: Array, default: () => [] },
 })
-const emit = defineEmits(['close', 'explain'])
+const emit = defineEmits(['close', 'explain', 'ask'])
 const STATE_LABEL = computed(() => ({ espera: t('waiting for you'), trabalhando: t('working'), parada: t('stopped'), concluida: t('done') }))
 const ICON = { você: '❯', comando: '›_', edição: '✎', leitura: '≡', navegador: '◐', agente: '◇', web: '⌁', skill: '✦', pergunta: '?', plano: '☰', artifact: '▣', ferramenta: '·' }
 
@@ -244,6 +244,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
       <span class="sp-tools">
         <button type="button" class="btn text sm reeval-btn" :disabled="!canAnswer || reevalBusy" :aria-busy="reevalBusy" @click="reevaluate"><span v-if="reevalBusy" class="rl-spin" aria-hidden="true"></span>{{ reevalBusy ? t('Rereading…') : t('Reevaluate') }}</button>
         <button type="button" class="btn text sm" :disabled="!canAnswer" @click="focusTerm">{{ t('Open in terminal') }}</button>
+        <button type="button" class="btn text sm" @click="emit('ask', session.sessionId)">{{ t('Ask Jarbas') }}</button>
         <button v-if="!perto" type="button" class="btn rec sm" :disabled="!canAnswer || session.scope === 'ignorada'" :title="session.scope === 'ignorada' ? t('Ignored folder: Jarbas does not touch it.') : t('Jarbas answers every stop right away, toward the goal, for a while')" @click="pertoOpen = true">{{ t('Watch closely') }}</button>
       </span>
     </header>

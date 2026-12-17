@@ -292,6 +292,11 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
   .drawer-enter-active, .drawer-leave-active, .drawer-enter-active .drawer, .drawer-leave-active .drawer { transition: none; }
 }
 
+/* Ask Jarbas: botão ao lado dos Ajustes; a dica de teclado só onde há teclado e espaço */
+.ask-btn { margin-left: 0; }
+.ask-kbd { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
+@media (max-width: 1400px) { .ask-kbd, .ask-btn .scope-word { display: none; } } /* a 1280px o topo já está cheio: só o balão */
+
 /* Mac com janela estreita: o cabeçalho cede o rótulo e o "ao vivo" ao seletor */
 @media (max-width: 1180px) and (min-width: 721px) {
   .top { gap: 16px; padding: 0 24px; }
@@ -916,3 +921,4 @@ button.pill:hover { border-color: var(--quiet); }
 }
 
 .reeval-btn { display: inline-flex; align-items: center; gap: 8px; }
+@media (max-width: 1400px) { .live-host { display: none; } }
