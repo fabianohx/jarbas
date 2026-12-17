@@ -157,6 +157,26 @@ async function cancelAuto(p) {
 }
 // cards que o Jarbas abre sozinho (sessão parada sem pergunta): o botão manda a proposta
 const SEND_LABEL = computed(() => ({ regra: t('Send the rule'), proximo: t('Send the next step'), circulo: t('Ask for another approach'), contexto: t('Compact now'), fechamento: t('Check and close') }))
+// "Reavaliar" e "Dispensar" em qualquer card: relê a sessão do zero, ou esconde o card até a próxima parada
+const cardBusy = ref('')
+async function reevalCard(p) {
+  cardBusy.value = qkey(p)
+  try {
+    const r = await post('/api/reevaluate', { sessionId: p.sessionId })
+    feedback.value = { ...feedback.value, [qkey(p)]: { ok: true, text: r?.note || t('Rereading the session…') } }
+  } catch (e) {
+    feedback.value = { ...feedback.value, [qkey(p)]: { ok: false, text: e.message } }
+  } finally {
+    cardBusy.value = ''
+  }
+}
+async function dismissCard(p) {
+  try {
+    await post('/api/goal', { sessionId: p.sessionId, hideCard: p.since })
+  } catch (e) {
+    feedback.value = { ...feedback.value, [qkey(p)]: { ok: false, text: e.message } }
+  }
+}
 async function hideClose(p) {
   try {
     await post('/api/goal', { sessionId: p.sessionId, hideClose: p.goal?.text || '' })
@@ -636,7 +656,11 @@ onBeforeUnmount(() => {
           <button v-if="SEND_LABEL[p.source]" type="button" class="btn rec" :disabled="!!blocked(p) || busy(p)" :title="blocked(p)" @click="reply(p, { text: p.proposal })">{{ p.yours ? t('Send this answer') : SEND_LABEL[p.source] }}</button>
           <button v-if="p.source === 'fechamento'" type="button" class="btn alt" :disabled="!me.canAnswer" @click="hideClose(p)">{{ t('Dismiss') }}</button>
           <button v-if="choices(p)" type="button" class="btn rec" :disabled="!!blocked(p) || busy(p)" :title="blocked(p)" @click="reply(p, { label: cardPick(p) })">{{ t('Send') }}<span class="send-what">: {{ cardPick(p) }}</span></button>
-          <button type="button" class="link-btn" @click="explain(p)">{{ t('Explain') }}</button>
+          <span class="card-links">
+            <button type="button" class="link-btn" :disabled="!me.canAnswer || cardBusy === qkey(p)" @click="reevalCard(p)">{{ cardBusy === qkey(p) ? t('Rereading…') : t('Reevaluate') }}</button>
+            <button v-if="p.source !== 'fechamento'" type="button" class="link-btn" :disabled="!me.canAnswer" :title="t('Hides this card until the session stops again')" @click="dismissCard(p)">{{ t('Dismiss') }}</button>
+            <button type="button" class="link-btn" @click="explain(p)">{{ t('Explain') }}</button>
+          </span>
         </div>
         <p v-if="sending === qkey(p)" class="mono note">{{ t('Sending to the session…') }}</p>
         <p v-else-if="feedback[qkey(p)]" class="mono note" :class="feedback[qkey(p)].ok ? 'ok' : 'err'" role="status">{{ feedback[qkey(p)].text }}</p>

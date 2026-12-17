@@ -174,6 +174,20 @@ def hide_close(agent, text):
         _save(data)
 
 
+def hide_card(agent, since):
+    """"Dispensar" em qualquer card: some até a sessão parar de novo (o since muda a cada turno)."""
+    with _lock:
+        data = _load()
+        _entry(data, agent)["cardHidden"] = str(since or "")[:64]
+        _save(data)
+
+
+def hidden_cards():
+    """{sessionId: since} dos cards dispensados."""
+    with _lock:
+        return {e["sessionId"]: e["cardHidden"] for e in _load().get("sessions", []) if e.get("cardHidden")}
+
+
 def view(agent, sig):
     """O que o app mostra: objetivo, de onde veio, feito, falta, próximo passo e a sugestão de troca."""
     e = get(agent)

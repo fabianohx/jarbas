@@ -434,6 +434,8 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
     _conflicts(listed + pending, roots)
     order = {"espera": 0, "trabalhando": 1, "parada": 2, "concluida": 3}
     listed.sort(key=lambda s: (order.get(s["state"], 9), s["name"].lower()))
+    hidden = goals_mod.hidden_cards()  # "Dispensar": o card some até a sessão parar de novo
+    pending = [p for p in pending if not p.get("since") or hidden.get(p["sessionId"]) != p["since"]]
     for p in pending:  # o app só liga os botões onde o envio vai passar
         p["canSend"] = bool(p.get("answerable"))  # só sessões no escopo chegam aqui
     pending.sort(key=lambda p: p.get("since") or "")

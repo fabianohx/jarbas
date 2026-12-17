@@ -1427,6 +1427,18 @@ class WatchTest(unittest.TestCase):
         goals.hide_close(agent, "Agenda entregue")
         self.assertEqual(self.build(r, {}), [])
 
+    def test_dispensar_card_some_ate_a_proxima_parada(self):
+        from jarbasd import goals
+        agent = {"sessionId": "k1", "pid": 9, "cwd": "/p", "name": "flow"}
+        r = {**fake_result("parada"), "proposta": "Roda os testes.", "proximo": "rodar os testes", "atingido": False,
+             "objetivo": "Agenda entregue", "progresso": [], "falta": [{"item": "testes", "de_quem": "sessao"}]}
+        card = self.build(r, {})
+        self.assertEqual(len(card), 1)
+        goals.hide_card(agent, card[0]["since"])
+        self.assertEqual(self.build(r, {}), [])
+        goals.hide_card(agent, "2000-01-01T00:00:00Z")  # outra parada: o card volta
+        self.assertEqual(len(self.build(r, {})), 1)
+
     def test_so_compact_passa_pela_barra(self):
         from jarbasd import answer
         self.assertEqual(answer.clean("/compact mantém x", slash=True), "/compact mantém x")

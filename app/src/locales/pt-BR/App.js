@@ -143,6 +143,8 @@ export default {
   'I will not send it on my own: {reason}.': 'Não vou mandar sozinho: {reason}.',
   'Send this answer': 'Mandar essa resposta',
   'Dismiss': 'Dispensar',
+  'Hides this card until the session stops again': 'Esconde este card até a sessão parar de novo',
+  'Rereading the session…': 'Relendo a sessão…',
   'Send': 'Mandar',
   'Explain': 'Entender',
   'Sending to the session…': 'Enviando para a sessão…',

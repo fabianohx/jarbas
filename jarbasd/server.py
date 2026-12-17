@@ -929,6 +929,8 @@ class Handler(BaseHTTPRequestHandler):
             scope.set_auto(agent, body.get("on") is True)
         elif "keep" in body:
             goals.dismiss(agent, str(body.get("keep") or ""))
+        elif "hideCard" in body:
+            goals.hide_card(agent, body.get("hideCard"))
         elif "hideClose" in body:
             goals.hide_close(agent, str(body.get("hideClose") or ""))
         else:

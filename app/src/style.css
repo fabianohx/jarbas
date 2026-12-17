@@ -150,6 +150,9 @@ h1 { margin: 0 0 24px; font-size: 64px; line-height: 64px; font-weight: 400; let
 .choice-select select:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 .link-btn { margin-left: auto; min-height: 44px; padding: 0 4px; background: none; border: 0; font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
 .link-btn:hover { color: var(--err); }
+.link-btn:disabled { opacity: .45; cursor: default; }
+.card-links { margin-left: auto; display: flex; gap: 16px; }
+.card-links .link-btn { margin-left: 0; }
 .link-btn:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; border-radius: 4px; }
 .btn.rec { color: var(--ink); font-weight: 500; }
 .btn:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
@@ -345,6 +348,8 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
   .btn.explain { flex-basis: 100%; margin-left: 0; justify-content: center; }
   .more-word, .send-what { display: none; }
   .link-btn { flex-basis: 100%; margin: 0; }
+  .card-links { flex-basis: 100%; margin: 0; justify-content: space-between; }
+  .card-links .link-btn { flex-basis: auto; }
   .choice .e { font-size: 13px; }
   .drawer { top: calc(env(safe-area-inset-top) + 48px); left: 0; width: auto; border-radius: 20px 20px 0 0; box-shadow: 0 -12px 40px rgba(8, 8, 8, 0.14); }
   .grabber { display: block; width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 8px auto 0; }
