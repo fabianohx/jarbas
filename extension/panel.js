@@ -29,11 +29,16 @@ function h(tag, attrs, ...kids) {
   return el
 }
 
+// como t(), mas {nome} vira um nó (negrito etc.); devolve a lista de pedaços
+function tn(en, nodes) {
+  return t(en).split(/(\{\w+\})/).map((p) => { const m = /^\{(\w+)\}$/.exec(p); return m && nodes[m[1]] ? nodes[m[1]] : p })
+}
+
 async function api(path, body) {
   const r = await fetch(JARBAS + path, { method: 'POST', headers: HEADERS, body: JSON.stringify(body || {}) })
   let d = {}
-  try { d = await r.json() } catch (e) { d = { error: 'O Jarbas respondeu algo inesperado.' } }
-  if (!r.ok) { const e = new Error(d.error || `Erro ${r.status}`); e.data = d; throw e }
+  try { d = await r.json() } catch (e) { d = { error: t('Jarbas sent an unexpected response.') } }
+  if (!r.ok) { const e = new Error(d.error || t('Error {status}', { status: r.status })); e.data = d; throw e }
   return d
 }
 const hostOf = (u) => { try { return new URL(u).host.toLowerCase() } catch (e) { return '' } }
@@ -44,7 +49,7 @@ async function load() {
     S.data = await api('/api/ext/servers')
     S.err = ''
   } catch (e) {
-    S.err = 'O Jarbas está fora do ar. Suba com: jarbas up (ou srv up na pasta do jarbas).'
+    S.err = t('Jarbas is not running. Start it with: jarbas up (or srv up in the jarbas folder).')
   }
   render()
 }
@@ -58,7 +63,7 @@ const current = () => (S.data && S.tab ? S.data.servers.find((s) => hostOf(s.url
 // ---- ações ----
 async function startPick() {
   if (!S.tab) return
-  if (S.points.length >= MAX) { S.msg = { err: true, text: `No máximo ${MAX} pontos por pedido.` }; return render() }
+  if (S.points.length >= MAX) { S.msg = { err: true, text: t('At most {max} points per request.', { max: MAX }) }; return render() }
   S.msg = null
   const r = await chrome.runtime.sendMessage({ jarbas: 'pick-start', tabId: S.tab.id })
   if (r && r.error) { S.msg = { err: true, text: r.error }; S.picking = false } else S.picking = true
@@ -66,15 +71,15 @@ async function startPick() {
 }
 async function wholePage() {
   if (!S.tab) return
-  if (S.points.length >= MAX) { S.msg = { err: true, text: `No máximo ${MAX} pontos por pedido.` }; return render() }
+  if (S.points.length >= MAX) { S.msg = { err: true, text: t('At most {max} points per request.', { max: MAX }) }; return render() }
   S.msg = null
   const r = await chrome.runtime.sendMessage({ jarbas: 'shot-page', tabId: S.tab.id })
-  if (!r || r.error) { S.msg = { err: true, text: (r && r.error) || 'Não consegui tirar o print.' }; return render() }
+  if (!r || r.error) { S.msg = { err: true, text: (r && r.error) || t('Could not take the screenshot.') }; return render() }
   addPoint(r)
 }
 // um ponto novo no pedido: o número vai para o pino na página; os erros da aba entram uma vez, no primeiro
 function addPoint(m) {
-  if (S.points.length >= MAX) { S.msg = { err: true, text: `No máximo ${MAX} pontos por pedido.` }; return render() }
+  if (S.points.length >= MAX) { S.msg = { err: true, text: t('At most {max} points per request.', { max: MAX }) }; return render() }
   if (!S.points.length) { S.sid = ''; S.swap = false; S.errors = null; S.errOn = true; S.ref = null }
   S.points.push({ pick: m, text: '', strokes: [] })
   S.open = S.points.length - 1
@@ -109,7 +114,7 @@ async function send() {
       server: srv ? srv.name : '', url: last.url, sessionId: S.sid || undefined, points, tela: last.shots.tela,
       errors: S.errOn ? S.errors || [] : [], ref,
     })
-    S.msg = { text: r.queued ? `A sessão ${r.session} está trabalhando: mando quando ela parar.` : `Mandei para a sessão ${r.session}. Quando ela terminar, o antes e depois aparece em Para conferir.` }
+    S.msg = { text: r.queued ? t('Session {session} is working: I will send it when it stops.', { session: r.session }) : t('Sent to session {session}. When it finishes, the before and after shows up in To review.', { session: r.session }) }
     chrome.runtime.sendMessage({ jarbas: 'pick-clear' })
     S.points = []; S.open = 0; S.sid = ''; S.swap = false; S.errors = null; S.ref = null; S.refMenu = false
     load()
@@ -157,29 +162,30 @@ function sessionRows(list) {
   return { groups: [...groups.values()].sort((a, b) => a.who.name.localeCompare(b.who.name)), loose }
 }
 const kind = (repo) => (/^nectar-reloaded/.test(repo) ? 'vue' : /^nectarcrm/.test(repo) ? 'crm' : repo.replace(/^nectar-?/, '') || repo)
-const STATUS = { busy: 'trabalhando', idle: 'parada', waiting: 'espera você' }
+const STATUS = { busy: t('working'), idle: t('idle'), waiting: t('waiting for you') }
+const SRV_STATE = { 'no ar': t('up'), subindo: t('starting') } // o valor vem do srv e não muda; só o texto na tela
 function srvRow(s, cur) {
   const dot = s.state === 'no ar' ? 'dot' : s.state === 'subindo' ? 'dot mid' : 'dot off'
   return h('button', { type: 'button', class: 'srv' + (cur && cur.name === s.name ? ' on' : ''), title: s.url, onclick: () => openServer(s) },
-    h('span', { class: dot }), h('span', { class: 'u' }, s.name), h('span', { class: 'k' }, s.state === 'no ar' ? kind(s.repo) : s.state),
-    cur && cur.name === s.name ? null : h('span', { class: 'a' }, 'abrir'))
+    h('span', { class: dot }), h('span', { class: 'u' }, s.name), h('span', { class: 'k' }, s.state === 'no ar' ? kind(s.repo) : SRV_STATE[s.state] || s.state),
+    cur && cur.name === s.name ? null : h('span', { class: 'a' }, t('open')))
 }
 function looseNote(s) {
   const sessions = S.data.sessions
   const sug = s.suggest[0]
   const sel = h('select', { onchange: (e) => e.target.value && bind(s.name, e.target.value) },
-    h('option', { value: '' }, 'Escolher a sessão…'), sessions.map((x) => h('option', { value: x.sessionId }, x.name)))
+    h('option', { value: '' }, t('Choose a session…')), sessions.map((x) => h('option', { value: x.sessionId }, x.name)))
   return h('div', { class: 'note' },
-    s.owner && s.owner !== 'terminal' ? [h('b', {}, s.ownerOpen ? `A sessão que subiu este servidor (${s.owner}) não recebe pedidos pelo Jarbas.` : `A sessão que subiu este servidor (${s.owner}) foi fechada.`), ' '] : [h('b', {}, 'Servidor subido no terminal.'), ' '],
-    sug ? ['Parece ser da sessão ', h('b', {}, sug.name), '. Mando os pedidos para ela?'] : 'Escolha a sessão que recebe os pedidos dele.',
-    h('div', { class: 'row' }, sug ? h('button', { type: 'button', class: 'btn p s', onclick: () => bind(s.name, sug.sessionId) }, 'Sim, vincular') : null, sel))
+    s.owner && s.owner !== 'terminal' ? [h('b', {}, s.ownerOpen ? t('The session that started this server ({owner}) does not receive requests through Jarbas.', { owner: s.owner }) : t('The session that started this server ({owner}) was closed.', { owner: s.owner })), ' '] : [h('b', {}, t('Server started in the terminal.')), ' '],
+    sug ? tn('Looks like it belongs to session {name}. Send the requests to it?', { name: h('b', {}, sug.name) }) : t('Choose the session that receives its requests.'),
+    h('div', { class: 'row' }, sug ? h('button', { type: 'button', class: 'btn p s', onclick: () => bind(s.name, sug.sessionId) }, t('Yes, link it')) : null, sel))
 }
-const TOOLS = [['arrow', '↗', 'Seta'], ['circle', '◯', 'Círculo'], ['pen', '✎', 'Caneta']]
+const TOOLS = [['arrow', '↗', t('Arrow')], ['circle', '◯', t('Circle')], ['pen', '✎', t('Pen')]]
 // o print do ponto com seta, círculo e caneta; os riscos ficam em p.strokes, em pixels da imagem
 function drawer(p) {
-  const img = h('img', { src: p.pick.shots.ponto || p.pick.shots.tela, alt: 'Print do ponto', draggable: 'false' })
-  const cv = h('canvas', { 'aria-label': 'Riscar no print' })
-  const count = h('small', {}), undo = h('button', { type: 'button', class: 'tool', title: 'Desfazer', 'aria-label': 'Desfazer o último risco' }, '↶')
+  const img = h('img', { src: p.pick.shots.ponto || p.pick.shots.tela, alt: t('Screenshot of the point'), draggable: 'false' })
+  const cv = h('canvas', { 'aria-label': t('Draw on the screenshot') })
+  const count = h('small', {}), undo = h('button', { type: 'button', class: 'tool', title: t('Undo'), 'aria-label': t('Undo the last stroke') }, '↶')
   let cur = null
   const redraw = () => {
     if (!img.naturalWidth) return
@@ -187,7 +193,7 @@ function drawer(p) {
     const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, cv.width, cv.height)
     JD.paint(ctx, cur ? [...p.strokes, cur] : p.strokes, cv.width)
   }
-  const sync = () => { const n = p.strokes.length; count.textContent = n ? `${n} risco${n > 1 ? 's' : ''}` : 'risque no print'; undo.disabled = !n }
+  const sync = () => { const n = p.strokes.length; count.textContent = n ? t(n > 1 ? '{n} strokes' : '{n} stroke', { n }) : t('draw on the screenshot'); undo.disabled = !n }
   const at = (e) => { const r = cv.getBoundingClientRect(); return [Math.round(((e.clientX - r.left) / r.width) * cv.width), Math.round(((e.clientY - r.top) / r.height) * cv.height)] }
   const up = () => { if (cur && cur.pts.length > 1) p.strokes.push(cur); cur = null; redraw(); sync() }
   img.addEventListener('load', redraw)
@@ -198,44 +204,44 @@ function drawer(p) {
   undo.addEventListener('click', () => { p.strokes.pop(); redraw(); sync() })
   sync()
   return [h('div', { class: 'draw' }, h('div', { class: 'din' }, img, cv)),
-    h('div', { class: 'tools', role: 'toolbar', 'aria-label': 'Riscar no print' },
+    h('div', { class: 'tools', role: 'toolbar', 'aria-label': t('Draw on the screenshot') },
       TOOLS.map(([k, ic, nm]) => h('button', { type: 'button', class: 'tool' + (S.tool === k ? ' on' : ''), title: nm, 'aria-label': nm, 'aria-pressed': String(S.tool === k), onclick: () => { S.tool = k; render() } }, ic)),
       h('span', { class: 'sep' }), undo, count)]
 }
-const where = (d) => d ? [d.selector.split(' > ').pop(), d.vue ? d.vue.split('/').pop() : d.component ? `<${d.component}>` : null].filter(Boolean).join(' · ') : 'tela inteira'
+const where = (d) => d ? [d.selector.split(' > ').pop(), d.vue ? d.vue.split('/').pop() : d.component ? `<${d.component}>` : null].filter(Boolean).join(' · ') : t('whole screen')
 function pointRow(p, i) {
   const open = i === S.open
   return h('div', { class: 'pt' + (open ? ' open' : '') },
     h('span', { class: 'pin' }, i + 1),
     h('div', { class: 'c' },
       h('button', { type: 'button', class: 's', title: p.pick.desc ? p.pick.desc.selector : '', onclick: () => { S.open = i; render(); focusText() } }, where(p.pick.desc)),
-      open ? [drawer(p), h('textarea', { placeholder: `O que corrigir no ponto ${i + 1}?`, value: p.text, oninput: (e) => { p.text = e.target.value; syncSend() },
+      open ? [drawer(p), h('textarea', { placeholder: t('What to fix at point {n}?', { n: i + 1 }), value: p.text, oninput: (e) => { p.text = e.target.value; syncSend() },
         onkeydown: (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send() } })]
-        : h('button', { type: 'button', class: 'tx' + (p.text.trim() ? '' : ' none'), onclick: () => { S.open = i; render(); focusText() } }, p.text.trim() || `Nota do ponto ${i + 1}…`)),
-    h('button', { type: 'button', class: 'rm', title: 'Tirar este ponto', 'aria-label': `Tirar o ponto ${i + 1}`, onclick: () => removePoint(i) }, '×'))
+        : h('button', { type: 'button', class: 'tx' + (p.text.trim() ? '' : ' none'), onclick: () => { S.open = i; render(); focusText() } }, p.text.trim() || t('Note for point {n}…', { n: i + 1 }))),
+    h('button', { type: 'button', class: 'rm', title: t('Remove this point'), 'aria-label': t('Remove point {n}', { n: i + 1 }), onclick: () => removePoint(i) }, '×'))
 }
 function extras() {
   const out = []
   const errs = S.errors || []
   if (errs.length && S.errOn) {
     const net = errs.filter((e) => / → /.test(e)).length, con = errs.length - net
-    const what = [con ? `${con} erro${con > 1 ? 's' : ''}` : null, net ? `${net} requisiç${net > 1 ? 'ões' : 'ão'} com falha` : null].filter(Boolean).join(' · ')
+    const what = [con ? t(con > 1 ? '{n} errors' : '{n} error', { n: con }) : null, net ? t(net > 1 ? '{n} failed requests' : '{n} failed request', { n: net }) : null].filter(Boolean).join(' · ')
     out.push(h('div', { class: 'ex' }, h('span', { class: 'ic e' }, '!'), h('div', { class: 'c' }, h('b', {}, what), h('small', { title: errs.join('\n') }, errs[errs.length - 1])),
-      h('button', { type: 'button', class: 'rm', title: 'Não mandar os erros', 'aria-label': 'Não mandar os erros', onclick: () => { S.errOn = false; render() } }, '×')))
+      h('button', { type: 'button', class: 'rm', title: t('Do not send the errors'), 'aria-label': t('Do not send the errors'), onclick: () => { S.errOn = false; render() } }, '×')))
   }
   if (S.ref) {
     out.push(h('div', { class: 'ex' }, S.ref.image ? h('img', { class: 'ic th', src: S.ref.image, alt: '' }) : h('span', { class: 'ic r' }, '◫'),
-      h('div', { class: 'c' }, h('b', {}, 'Deveria ficar assim'), h('small', {}, S.ref.artifact ? `mockup “${S.ref.title}”` : 'print de referência')),
-      h('button', { type: 'button', class: 'rm', title: 'Tirar a referência', 'aria-label': 'Tirar a referência', onclick: () => { S.ref = null; render() } }, '×')))
+      h('div', { class: 'c' }, h('b', {}, t('Should look like this')), h('small', {}, S.ref.artifact ? t('mockup “{title}”', { title: S.ref.title }) : t('reference screenshot'))),
+      h('button', { type: 'button', class: 'rm', title: t('Remove the reference'), 'aria-label': t('Remove the reference'), onclick: () => { S.ref = null; render() } }, '×')))
   } else {
     out.push(h('button', { type: 'button', class: 'ex add', 'aria-expanded': String(S.refMenu), onclick: toggleRefMenu }, h('span', { class: 'ic r' }, '+'),
-      h('div', { class: 'c' }, 'Deveria ficar assim', h('small', {}, 'mockup ou print'))))
+      h('div', { class: 'c' }, t('Should look like this'), h('small', {}, t('mockup or screenshot')))))
     if (S.refMenu) {
       const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: (e) => refFile(e.target.files[0]) })
       out.push(h('div', { class: 'refm' },
-        S.arts === null ? h('p', {}, 'Carregando os mockups…') : S.arts.length ? S.arts.map((a) => h('button', { type: 'button', onclick: () => { S.ref = { artifact: a.id, title: a.title }; S.refMenu = false; render() } }, h('span', {}, '◫'), a.title))
-          : h('p', {}, 'Nenhum mockup no Jarbas.'),
-        h('label', {}, h('span', {}, '⇪'), 'Um print (ou cole com ⌘V)', file)))
+        S.arts === null ? h('p', {}, t('Loading mockups…')) : S.arts.length ? S.arts.map((a) => h('button', { type: 'button', onclick: () => { S.ref = { artifact: a.id, title: a.title }; S.refMenu = false; render() } }, h('span', {}, '◫'), a.title))
+          : h('p', {}, t('No mockups in Jarbas.')),
+        h('label', {}, h('span', {}, '⇪'), t('A screenshot (or paste with ⌘V)'), file)))
     }
   }
   return out
@@ -245,20 +251,20 @@ function composer(cur) {
   const sessions = (S.data && S.data.sessions) || []
   const n = S.points.length
   return h('div', { class: 'compose' },
-    h('div', { class: 'ch' }, h('b', {}, 'Pedido'), h('span', {}, `${n} ponto${n > 1 ? 's' : ''}`),
+    h('div', { class: 'ch' }, h('b', {}, t('Request')), h('span', {}, t(n > 1 ? '{n} points' : '{n} point', { n })),
       h('span', { class: 'ch-a' },
-        h('button', { type: 'button', class: 'btn s', onclick: startPick, disabled: !S.tab || n >= MAX }, S.picking ? 'Selecionando…' : '+ ponto'),
-        h('button', { type: 'button', class: 'btn s', onclick: wholePage, disabled: !S.tab || n >= MAX, title: 'Um ponto com a tela inteira' }, 'Tela'))),
+        h('button', { type: 'button', class: 'btn s', onclick: startPick, disabled: !S.tab || n >= MAX }, S.picking ? t('Selecting…') : t('+ point')),
+        h('button', { type: 'button', class: 'btn s', onclick: wholePage, disabled: !S.tab || n >= MAX, title: t('A point with the whole screen') }, t('Screen')))),
     S.points.map(pointRow),
     h('div', { class: 'extras' }, extras()),
-    h('div', { class: 'to' }, 'Vai para ',
+    h('div', { class: 'to' }, t('Goes to') + ' ',
       target && !S.sid && !S.swap ? h('span', { class: 'chip' }, h('span', { class: 'dot' }), target.name)
-        : h('select', { onchange: (e) => { S.sid = e.target.value; syncSend() } }, h('option', { value: '' }, cur ? 'Escolher a sessão…' : 'Esta aba não é de um dos servidores'),
+        : h('select', { onchange: (e) => { S.sid = e.target.value; syncSend() } }, h('option', { value: '' }, cur ? t('Choose a session…') : t('This tab is not one of the servers')),
           sessions.map((x) => h('option', { value: x.sessionId, selected: x.sessionId === S.sid }, x.name))),
-      target && !S.sid && !S.swap ? h('button', { type: 'button', class: 'btn s', title: 'Mandar para outra sessão', onclick: () => { S.swap = true; render() } }, 'trocar') : null),
-    h('div', { class: 'cf' }, h('span', { class: 'hint' }, h('kbd', {}, '⌘↵'), ' manda'),
-      h('span', {}, h('button', { type: 'button', class: 'btn s', onclick: cancel }, 'Cancelar'), ' ',
-        h('button', { type: 'button', class: 'btn p s', id: 'send', onclick: send }, S.sending ? 'Mandando…' : n > 1 ? `Mandar ${n}` : 'Mandar'))))
+      target && !S.sid && !S.swap ? h('button', { type: 'button', class: 'btn s', title: t('Send to another session'), onclick: () => { S.swap = true; render() } }, t('change')) : null),
+    h('div', { class: 'cf' }, h('span', { class: 'hint' }, h('kbd', {}, '⌘↵'), ' ' + t('sends')),
+      h('span', {}, h('button', { type: 'button', class: 'btn s', onclick: cancel }, t('Cancel')), ' ',
+        h('button', { type: 'button', class: 'btn p s', id: 'send', onclick: send }, S.sending ? t('Sending…') : n > 1 ? t('Send {n}', { n }) : t('Send')))))
 }
 function canSend() {
   const cur = current()
@@ -270,13 +276,13 @@ function syncSend() {
   if (b) b.disabled = !canSend() || S.sending
 }
 // ---- para conferir: o antes e depois de cada pedido que a sessão terminou (o comparativo abre no app) ----
-const ST = { trabalhando: 'trabalhando', conferindo: 'tirando o print', conferir: 'conferir', fila: 'na fila', ok: 'ficou bom', fechou: 'sessão fechou' }
-const ago = (t) => { const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60)); return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : `há ${Math.round(m / 60)} h` }
+const ST = { trabalhando: t('working'), conferindo: t('taking the screenshot'), conferir: t('review'), fila: t('queued'), ok: t('looks good'), fechou: t('session closed') }
+const ago = (t) => { const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60)); return m < 1 ? t('now') : m < 60 ? t('{m} min ago', { m }) : t('{h} h ago', { h: Math.round(m / 60) }) }
 const printSrc = (name) => JARBAS + '/api/pedidos/print/' + encodeURIComponent(name)
 function checkRow(e) {
   const p0 = (e.points || [])[0] || {}
   const thumb = p0.depois || e.telaDepois || p0.antes || e.tela
-  return h('button', { type: 'button', class: 'chk', title: 'Abrir o antes e depois no app', onclick: () => chrome.tabs.create({ url: JARBAS + '/#/pedido/' + encodeURIComponent(e.id), index: S.tab ? S.tab.index + 1 : undefined }) },
+  return h('button', { type: 'button', class: 'chk', title: t('Open the before and after in the app'), onclick: () => chrome.tabs.create({ url: JARBAS + '/#/pedido/' + encodeURIComponent(e.id), index: S.tab ? S.tab.index + 1 : undefined }) },
     h('span', { class: 'th' }, thumb ? h('img', { src: printSrc(thumb), alt: '' }) : null),
     h('span', { class: 'tx' }, h('p', {}, e.pedido), h('small', {}, `${e.name} · ${ago(e.doneAt || e.sentAt || 0)}`)),
     h('span', { class: 'st ' + e.status }, ST[e.status] || e.status))
@@ -286,53 +292,53 @@ function renderServers() {
   const cur = current()
   const out = []
   if (S.err) return [h('div', { class: 'msg err' }, S.err)]
-  if (!S.data) return [h('div', { class: 'empty' }, 'Carregando…')]
+  if (!S.data) return [h('div', { class: 'empty' }, t('Loading…'))]
   if (S.points.length) out.push(composer(cur))
   else {
     out.push(h('div', { class: 'acts' },
-      h('button', { type: 'button', class: 'btn p', onclick: startPick, disabled: !S.tab }, h('span', { class: 'cur' }), S.picking ? 'Selecionando…' : 'Selecionar'),
-      h('button', { type: 'button', class: 'btn', onclick: wholePage, disabled: !S.tab }, 'Tela inteira')))
-    out.push(S.picking ? h('div', { class: 'hint' }, 'Clique no elemento · ', h('kbd', {}, 'Esc'), ' sai · ', h('kbd', {}, '↑'), ' sobe para o pai · ', h('kbd', {}, '↓'), ' volta')
-      : h('div', { class: 'here' }, cur ? ['Esta aba: ', h('b', {}, cur.name), cur.session ? ` → ${cur.session.name}` : ' (sem sessão)'] : 'Esta aba não é de um dos servidores.'))
+      h('button', { type: 'button', class: 'btn p', onclick: startPick, disabled: !S.tab }, h('span', { class: 'cur' }), S.picking ? t('Selecting…') : t('Select')),
+      h('button', { type: 'button', class: 'btn', onclick: wholePage, disabled: !S.tab }, t('Whole screen'))))
+    out.push(S.picking ? h('div', { class: 'hint' }, t('Click the element') + ' · ', h('kbd', {}, 'Esc'), ' ' + t('exits') + ' · ', h('kbd', {}, '↑'), ' ' + t('goes up to the parent') + ' · ', h('kbd', {}, '↓'), ' ' + t('goes back'))
+      : h('div', { class: 'here' }, cur ? [...tn('This tab: {name}', { name: h('b', {}, cur.name) }), cur.session ? ` → ${cur.session.name}` : ' ' + t('(no session)')] : t('This tab is not one of the servers.')))
   }
   if (S.msg) out.push(h('div', { class: 'msg ' + (S.msg.err ? 'err' : 'ok') }, S.msg.text))
   const chk = waiting().slice(0, 4)
-  if (chk.length) out.push(h('h6', {}, 'Para conferir'), ...chk.map(checkRow))
+  if (chk.length) out.push(h('h6', {}, t('To review')), ...chk.map(checkRow))
   const { groups, loose } = sessionRows(S.data.servers)
   for (const g of groups) {
     out.push(h('div', { class: 'grp' }, h('span', { class: 'nm' }, g.who.name), h('span', { class: 'st' }, '● ' + (STATUS[g.who.status] || g.who.status))))
     for (const s of g.items) out.push(srvRow(s, cur))
   }
   if (loose.length) {
-    out.push(h('div', { class: 'grp' }, h('span', { class: 'nm' }, 'sem sessão aberta')))
+    out.push(h('div', { class: 'grp' }, h('span', { class: 'nm' }, t('no open session'))))
     for (const s of loose) {
       out.push(srvRow(s, cur))
       if (s.state === 'no ar' && S.data.sessions.length) out.push(looseNote(s))
     }
   }
-  if (!S.data.servers.length) out.push(h('div', { class: 'empty' }, 'Nenhum servidor no srv. Suba um com srv up na pasta do projeto.'))
+  if (!S.data.servers.length) out.push(h('div', { class: 'empty' }, t('No servers in srv. Start one with srv up in the project folder.')))
   return out
 }
 function renderPedidos() {
-  if (!S.data) return [h('div', { class: 'empty' }, 'Carregando…')]
+  if (!S.data) return [h('div', { class: 'empty' }, t('Loading…'))]
   const out = []
   const acomp = S.data.acomp || []
   for (const q of S.data.fila || []) {
-    out.push(h('div', { class: 'req' }, h('div', { class: 'tx' }, h('p', {}, q.pedido), h('small', {}, `${q.server} → ${q.name}`)), h('span', { class: 'st q' }, 'na fila')))
+    out.push(h('div', { class: 'req' }, h('div', { class: 'tx' }, h('p', {}, q.pedido), h('small', {}, `${q.server} → ${q.name}`)), h('span', { class: 'st q' }, t('queued'))))
   }
   for (const p of S.data.pedidos || []) {
-    const when = p.at ? new Date(p.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''
+    const when = p.at ? new Date(p.at).toLocaleTimeString(lang(), { hour: '2-digit', minute: '2-digit' }) : ''
     out.push(h('div', { class: 'req' }, h('div', { class: 'tx' }, h('p', {}, p.pedido), h('small', {}, `${when} · ${p.server} → ${p.name}`),
-      p.error ? h('small', {}, p.error) : null), h('span', { class: 'st ' + (p.ok ? 'ok' : 'err') }, p.ok ? 'foi' : 'não foi')))
+      p.error ? h('small', {}, p.error) : null), h('span', { class: 'st ' + (p.ok ? 'ok' : 'err') }, p.ok ? t('sent') : t('not sent'))))
   }
-  if (acomp.length) out.unshift(h('h6', {}, 'Acompanhando'), ...acomp.slice(0, 12).map(checkRow), ...(out.length ? [h('h6', {}, 'Enviados')] : []))
-  if (!out.length) out.push(h('div', { class: 'empty' }, 'Nenhum pedido ainda. Selecione um elemento na aba e escreva o que corrigir.'))
+  if (acomp.length) out.unshift(h('h6', {}, t('Tracking')), ...acomp.slice(0, 12).map(checkRow), ...(out.length ? [h('h6', {}, t('Sent'))] : []))
+  if (!out.length) out.push(h('div', { class: 'empty' }, t('No requests yet. Select an element in the tab and write what to fix.')))
   return out
 }
 function render() {
   const n = S.data ? (S.data.fila || []).length + waiting().filter((e) => e.status === 'conferir').length : 0
   const tp = document.getElementById('tab-ped')
-  tp.textContent = 'Pedidos'
+  tp.textContent = t('Requests')
   if (n) tp.append(h('span', { class: 'n' }, n))
   document.getElementById('tab-srv').className = S.view === 'srv' ? 'on' : ''
   tp.className = S.view === 'ped' ? 'on' : ''
@@ -344,6 +350,8 @@ function render() {
   if (keep) focusText()
 }
 
+document.documentElement.lang = lang()
+document.getElementById('tab-srv').textContent = t('Servers')
 document.getElementById('tab-srv').addEventListener('click', () => { S.view = 'srv'; render() })
 document.getElementById('tab-ped').addEventListener('click', () => { S.view = 'ped'; render() })
 chrome.runtime.onMessage.addListener((m) => {

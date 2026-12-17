@@ -2,7 +2,7 @@
 // e faz pelo protocolo de depuração do Chrome, como o Claude in Chrome: sem mexer no mouse nem no foco.
 // Só abas do grupo "Jarbas". Telas locais (localhost, 127.0.0.1, *.localhost) para o Jarbas/Age/login; as sessões (job.web)
 // podem usar qualquer site http(s), com filtro de segredo fora do local. Nunca digita em campo sensível nem devolve o valor.
-importScripts('describe.js') // pgDescribe: o mesmo do painel, para a tela ao vivo do app
+importScripts('i18n.js', 'describe.js') // pgDescribe: o mesmo do painel, para a tela ao vivo do app
 const ADDRS = ['http://jarbas.localhost', 'http://127.0.0.1:4790'] // srv/portless ou o plugin (jarbas up)
 let JARBAS = ADDRS[0]
 async function findJarbas() {
@@ -323,8 +323,8 @@ function ovMain() { // roda no mundo isolado da aba; devolve o controlador (uma 
     svg.appendChild(path); st.cu.appendChild(svg)
     st.lb = mkEl('span', 'lb'); st.lb.setAttribute('data-t', 'Jarbas'); st.cu.appendChild(st.lb)
     st.pl = mkEl('div', 'pl')
-    const txt = mkEl('span'); txt.setAttribute('data-t', 'Jarbas está usando esta aba') // texto por attr(): window.find da página não o acha
-    st.stop = mkEl('button', 'st'); st.stop.setAttribute('type', 'button'); st.stop.setAttribute('data-t', 'Parar'); st.stop.setAttribute('aria-label', 'Parar')
+    const txt = mkEl('span'); txt.setAttribute('data-t', OV_T.using) // texto por attr(): window.find da página não o acha
+    st.stop = mkEl('button', 'st'); st.stop.setAttribute('type', 'button'); st.stop.setAttribute('data-t', OV_T.stop); st.stop.setAttribute('aria-label', OV_T.stop)
     st.pl.append(mkEl('i'), txt, st.stop)
     st.trail = Array.from({ length: 8 }, () => mkEl('div', 'tr'))
     w.append(st.bd, ...st.trail, st.cu, st.pl)
@@ -457,7 +457,8 @@ function ovMain() { // roda no mundo isolado da aba; devolve o controlador (uma 
   globalThis.__jo = api
   return api
 }
-const OV_SRC = `(${ovMain.toString().replace(/OV_FADE_MS/g, OV_FADE_MS).replace(/OV_GONE_MS/g, OV_GONE_MS)})()`
+const OV_TEXT = JSON.stringify({ using: t('Jarbas is using this tab'), stop: t('Stop') }) // o overlay roda na página: os textos entram no código
+const OV_SRC = `(${ovMain.toString().replace(/\bOV_T\b/g, () => OV_TEXT).replace(/OV_FADE_MS/g, OV_FADE_MS).replace(/OV_GONE_MS/g, OV_GONE_MS)})()`
 async function ovPrep(tabId, a) { // script de novo documento + mundo isolado do quadro principal
   const ov = a.ov || (a.ov = { ctx: null, ready: null, script: null, frame: null, last: 0, shown: false, x: null, y: null, force: false })
   if (!ov.ready) {
@@ -1825,7 +1826,7 @@ async function pickStart(tabId) {
     await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['describe.js', 'picker.js'] })
     return { ok: true }
   } catch (e) {
-    return { error: 'Não dá para selecionar nesta aba (página do Chrome, loja ou arquivo local).' }
+    return { error: t('Cannot select in this tab (Chrome page, store or local file).') }
   }
 }
 const toB64 = (buf) => {

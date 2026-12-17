@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -11,6 +11,10 @@
       var m = matchMedia('(prefers-color-scheme: dark)');
       var set = function () { if (m.matches) document.documentElement.dataset.tema = 'escuro'; else delete document.documentElement.dataset.tema; };
       set(); m.addEventListener('change', set);
+      // idioma do documento: a escolha guardada, ou o do navegador
+      var l; try { l = localStorage.getItem('jarbas.idioma'); } catch (e) {}
+      if (!l || l === 'auto') l = (navigator.language || 'en').toLowerCase().indexOf('pt') === 0 ? 'pt-BR' : 'en';
+      document.documentElement.lang = l;
     })();
   </script>
   <title>jarbas</title>

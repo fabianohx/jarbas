@@ -1,3 +1,5 @@
+import { t } from './i18n.js'
+
 // Riscos no print do ponto: seta, círculo e caneta, em pixels da imagem. O painel da extensão tem a mesma lógica (extension/draw.js).
 export const INK = '#ff5900'
 
@@ -44,7 +46,7 @@ export function flatten(src, strokes) {
       paint(ctx, strokes, c.width)
       resolve(c.toDataURL('image/jpeg', 0.9))
     }
-    im.onerror = () => reject(new Error('Não consegui ler o print para riscar.'))
+    im.onerror = () => reject(new Error(t("Couldn't read the screenshot to draw on it.")))
     im.src = src
   })
 }
@@ -63,7 +65,7 @@ export function shrink(file, max = 1600) {
       URL.revokeObjectURL(url)
       resolve(c.toDataURL('image/jpeg', 0.85))
     }
-    im.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Esse arquivo não é uma imagem.')) }
+    im.onerror = () => { URL.revokeObjectURL(url); reject(new Error(t('That file is not an image.'))) }
     im.src = url
   })
 }

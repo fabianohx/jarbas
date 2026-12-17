@@ -45,7 +45,7 @@ function flatten(src, strokes) {
       paint(ctx, strokes, c.width)
       resolve(c.toDataURL('image/jpeg', 0.9))
     }
-    im.onerror = () => reject(new Error('Não consegui ler o print para riscar.'))
+    im.onerror = () => reject(new Error(t('Could not read the screenshot to draw on.')))
     im.src = src
   })
 }
@@ -64,7 +64,7 @@ function shrink(file, max = 1600) {
       URL.revokeObjectURL(url)
       resolve(c.toDataURL('image/jpeg', 0.85))
     }
-    im.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Esse arquivo não é uma imagem.')) }
+    im.onerror = () => { URL.revokeObjectURL(url); reject(new Error(t('This file is not an image.'))) }
     im.src = url
   })
 }

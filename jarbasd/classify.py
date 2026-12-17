@@ -96,6 +96,15 @@ def ask_text(ask):
     return "\n".join(lines)
 
 
+def language_note():
+    """Idioma do que o usuário lê (muda o hash do cache quando ele troca de idioma)."""
+    from . import i18n  # aqui dentro: i18n → ajustes → classify, import no topo faria ciclo
+    return (f"IDIOMA: escreva em {i18n.name()} os campos que o usuário lê (pergunta, porque_seu, contexto, feito, efeito de cada opção, "
+            f"jarbas.porque, outras, resumo, objetivo, progresso, falta, proximo), em vez do idioma indicado acima. Os rótulos das opcoes, "
+            f"jarbas.escolha, trecho, regra e login seguem o texto original. Os campos proposta e parcial são mensagens para a sessão: "
+            f"escreva no idioma da conversa da sessão.")
+
+
 def compose(session_name, turn, context=None):
     """O documento que o modelo lê: objetivo, pedido, trabalho do turno, última mensagem e pergunta aberta."""
     work = "\n\n---\n\n".join(turn.get("work") or [])
@@ -116,6 +125,7 @@ def compose(session_name, turn, context=None):
              f"ÚLTIMA MENSAGEM DO CLAUDE:\n<<<\n{(turn.get('text') or '')[-MAX_CHARS:]}\n>>>"]
     if turn.get("ask"):
         parts.append(f"PERGUNTA ABERTA (diálogo de opções, ainda sem resposta):\n<<<\n{ask_text(turn['ask'])}\n>>>")
+    parts.append(language_note())
     return "\n\n".join(parts)
 
 

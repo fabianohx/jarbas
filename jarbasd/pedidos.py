@@ -13,6 +13,7 @@ import secrets
 import time
 from datetime import datetime, timezone
 
+from . import i18n
 from .classify import HOME
 
 DIR = HOME / "pedidos"
@@ -34,9 +35,9 @@ def _decode(data):
     try:
         raw = base64.b64decode(data, validate=True)
     except ValueError:
-        raise ValueError("Print inválido.")
+        raise ValueError(i18n.t("Invalid screenshot."))
     if len(raw) > MAX_SHOT:
-        raise ValueError("Print grande demais.")
+        raise ValueError(i18n.t("Screenshot too large."))
     ext = next((e for m, e in MAGIC.items() if raw.startswith(m)), None)
     if not ext:
         raise ValueError("O print precisa ser PNG ou JPEG.")
@@ -86,7 +87,7 @@ def _rect(el):
     except (KeyError, TypeError, ValueError):
         return ""
     if v.get("w") and v.get("h"):
-        pos += f" · janela {round(v['w'])}×{round(v['h'])}"
+        pos += i18n.t(" · window {w}×{h}", w=round(v["w"]), h=round(v["h"]))
     return pos
 
 
@@ -96,13 +97,13 @@ def _element(el, sel_n=200):
     sel = _one(el.get("selector"), sel_n)
     if sel:
         label = _one(el.get("text"), 60)
-        out.append(f"Elemento: {sel}" + (f" “{label}”" if label else ""))
+        out.append(i18n.t("Element: {sel}", sel=sel) + (f" “{label}”" if label else ""))
     if el.get("vue"):
-        out.append(f"Componente: {_one(el['vue'], 200)}")
+        out.append(i18n.t("Component: {name}", name=_one(el["vue"], 200)))
     elif el.get("component"):
-        out.append(f"Componente: <{_one(el['component'], 80)}>")
+        out.append(i18n.t("Component: {name}", name=f"<{_one(el['component'], 80)}>"))
     if el.get("frame"):
-        out.append(f"Dentro do iframe: {_one(el['frame'], 200)}")
+        out.append(i18n.t("Inside the iframe: {name}", name=_one(el["frame"], 200)))
     return out
 
 
@@ -119,17 +120,19 @@ def clean_errors(errors):
 def _extras(paths, errors, ref):
     out = []
     if paths.get("tela"):
-        out.append(f"Print da tela: {paths['tela']}")
+        out.append(i18n.t("Screen screenshot: {path}", path=paths["tela"]))
     errs = clean_errors(errors)
     if errs:
-        out.append("Erros da página: " + " ; ".join(errs))
+        out.append(i18n.t("Page errors: {errors}", errors=" ; ".join(errs)))
     if ref and ref.get("path"):
         title = _one(ref.get("title"), 80)
-        out.append(f"Deveria ficar assim: o mockup “{title}” em {ref['path']}" if title else f"Deveria ficar assim (print de referência): {ref['path']}")
+        out.append(i18n.t("Should look like this: the mockup “{title}” at {path}", title=title, path=ref["path"]) if title
+                   else i18n.t("Should look like this (reference screenshot): {path}", path=ref["path"]))
     return out
 
 
-DONE = "Abra os prints com Read (risco laranja marca o problema), corrija e confira na tela antes de dizer que acabou."
+DONE = "Open the screenshots with Read (the orange mark shows the problem), fix it and check the screen before saying you are done."
+DONE_MANY = "Open the screenshots with Read (the orange mark shows the problem), fix each point and check the screen before saying you are done."
 
 
 def compose(text, url, el, paths, errors=None, ref=None):
@@ -137,17 +140,17 @@ def compose(text, url, el, paths, errors=None, ref=None):
     el = el or {}
     pedido = _one(text, 900)
     if not pedido:
-        raise ValueError("Escreva o que corrigir.")
-    head = [f"Pedido de correção na tela, pelo Jarbas: {pedido}", f"Tela: {_one(url, 300)}", *_element(el)]
+        raise ValueError(i18n.t("Write what to fix."))
+    head = [i18n.t("Fix request on screen, via Jarbas: {request}", request=pedido), i18n.t("Screen: {url}", url=_one(url, 300)), *_element(el)]
     pos = _rect(el)
     if pos:
-        head.append(f"Posição: {pos}")
+        head.append(i18n.t("Position: {pos}", pos=pos))
     tail = []
     if paths.get("ponto"):
-        tail.append(f"Print do elemento: {paths['ponto']}")
+        tail.append(i18n.t("Element screenshot: {path}", path=paths["ponto"]))
     tail += _extras(paths, errors, ref)
-    tail.append(DONE)
-    extra = [("Caminho", el.get("path"), 300), ("HTML", el.get("html"), 400)]
+    tail.append(i18n.t(DONE))
+    extra = [(i18n.t("Path"), el.get("path"), 300), ("HTML", el.get("html"), 400)]
     msg = " | ".join(head + tail)
     for label, val, n in extra:  # entram enquanto couber
         piece = f"{label}: {_one(val, n)}"
@@ -160,22 +163,22 @@ def compose(text, url, el, paths, errors=None, ref=None):
 def compose_many(points, url, paths, errors=None, ref=None):
     """Vários pontos numa mensagem só: 1) nota — elemento · componente · print | 2) … Cada nota é obrigatória."""
     if not points:
-        raise ValueError("Aponte pelo menos um ponto.")
+        raise ValueError(i18n.t("Point at least one spot."))
     if len(points) > 12:
-        raise ValueError("No máximo 12 pontos por pedido.")
+        raise ValueError(i18n.t("At most 12 points per request."))
     each = max(120, (LIMIT - 700) // len(points))
-    parts = [f"Pedido de correção na tela, pelo Jarbas: {len(points)} pontos", f"Tela: {_one(url, 300)}"]
+    parts = [i18n.t("Fix request on screen, via Jarbas: {n} points", n=len(points)), i18n.t("Screen: {url}", url=_one(url, 300))]
     for i, p in enumerate(points, 1):
         note = _one(p.get("text"), each // 2)
         if not note:
-            raise ValueError(f"Escreva o que corrigir no ponto {i}.")
+            raise ValueError(i18n.t("Write what to fix in point {i}.", i=i))
         bits = _element(p.get("element") or {}, 120)
         shot = paths.get(f"ponto-{i}")
         if shot:
-            bits.append(f"Print: {shot}")
+            bits.append(i18n.t("Screenshot: {path}", path=shot))
         parts.append(_one(f"{i}) {note}" + (" — " + " · ".join(bits) if bits else ""), each))
     parts += _extras(paths, errors, ref)
-    parts.append(DONE.replace("corrija e", "corrija cada ponto e"))
+    parts.append(i18n.t(DONE_MANY))
     return re.sub(r"^[!/#]+", "", " | ".join(parts))[:LIMIT]
 
 
@@ -183,17 +186,18 @@ def compose_again(e, text):
     """"Não ficou": o que ainda falta, com o pedido anterior e os prints de agora."""
     falta = _one(text, 700)
     if not falta:
-        raise ValueError("Escreva o que ainda falta.")
-    parts = [f"Ainda não ficou, pelo Jarbas: {falta}", f"Pedido anterior: {_one(e.get('pedido'), 300)}", f"Tela: {_one(e.get('url'), 300)}"]
+        raise ValueError(i18n.t("Write what is still missing."))
+    parts = [i18n.t("Still not right, via Jarbas: {missing}", missing=falta), i18n.t("Previous request: {request}", request=_one(e.get("pedido"), 300)),
+             i18n.t("Screen: {url}", url=_one(e.get("url"), 300))]
     for i, p in enumerate(e.get("points") or [], 1):
-        bits = [f"Elemento: {_one(p['selector'], 120)}"] if p.get("selector") else []
+        bits = [i18n.t("Element: {sel}", sel=_one(p["selector"], 120))] if p.get("selector") else []
         if p.get("depois"):
-            bits.append(f"Print de agora: {p['depois']}" + (" (o elemento não foi achado; é a tela inteira)" if p.get("moved") else ""))
+            bits.append(i18n.t("Screenshot now: {path}", path=p["depois"]) + (i18n.t(" (the element was not found; this is the whole screen)") if p.get("moved") else ""))
         if bits:
             parts.append(f"{i}) {_one(p.get('text'), 120)} — " + " · ".join(bits))
     if e.get("telaDepois"):
-        parts.append(f"Print da tela agora: {e['telaDepois']}")
-    parts.append(DONE)
+        parts.append(i18n.t("Screen screenshot now: {path}", path=e["telaDepois"]))
+    parts.append(i18n.t(DONE))
     return re.sub(r"^[!/#]+", "", " | ".join(parts))[:LIMIT]
 
 
@@ -279,7 +283,7 @@ def queued(now=None):
     keep = [e for e in q if now - e.get("queuedAt", 0) <= QUEUE_TTL]
     for e in q:
         if e not in keep:
-            log({**{k: v for k, v in e.items() if k != "queuedAt"}, "ok": False, "error": "A sessão não parou em 3 horas; o pedido não foi."})
+            log({**{k: v for k, v in e.items() if k != "queuedAt"}, "ok": False, "error": i18n.t("The session did not stop within 3 hours; the request was not sent.")})
     if len(keep) != len(q):
         _write_queue(keep)
     return keep

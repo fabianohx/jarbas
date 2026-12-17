@@ -96,7 +96,7 @@ button { font: inherit; }
 .tab .n { font-family: var(--mono); font-size: 13px; color: var(--muted); }
 .tab.on { background: var(--ink); color: var(--paper); }
 .tab.on .n { background: var(--orange); color: var(--ink); border-radius: 20px; padding: 1px 8px; }
-.live { display: inline-flex; align-items: center; gap: 8px; }
+.live { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .live i { width: 8px; height: 8px; border-radius: 4px; background: var(--ink); }
 .live.off i { background: var(--quiet); }
 .tab .short { display: none; }

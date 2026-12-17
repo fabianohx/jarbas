@@ -2,7 +2,7 @@
 import os
 import re
 
-from . import ajustes, sessions
+from . import ajustes, i18n, sessions
 
 _cache = {}             # path -> (tamanho, resultado)
 EDITS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
@@ -86,17 +86,18 @@ def full(context):
 
 
 def circle_text(c):
-    return (f"Você rodou “{c['what'][:80]}” {c['times']} vezes e deu o mesmo erro ({c['error'][:80]}). Para de tentar igual: "
-            "volta um passo, me explica a causa provável e propõe outra abordagem antes de tentar de novo.")
+    return i18n.t("You ran “{what}” {times} times and got the same error ({error}). Stop trying the same way: "
+                  "go back a step, explain the probable cause and propose another approach before trying again.",
+                  what=c["what"][:80], times=c["times"], error=c["error"][:80])
 
 
 def compact_text(goal):
     """O /compact com o que manter, a partir do objetivo e do que falta."""
     keep = []
     if goal and goal.get("text"):
-        keep.append(f"objetivo: {goal['text']}")
+        keep.append(i18n.t("goal: {goal}", goal=goal["text"]))
         left = [l["item"] for l in goal.get("left") or []][:4]
         if left:
-            keep.append("falta: " + "; ".join(left))
-    keep.append("arquivos mexidos, decisões tomadas e o próximo passo")
-    return ("/compact mantém " + " | ".join(keep))[:400]
+            keep.append(i18n.t("left: ") + "; ".join(left))
+    keep.append(i18n.t("files touched, decisions made and the next step"))
+    return i18n.t("/compact keeps {keep}", keep=" | ".join(keep))[:400]

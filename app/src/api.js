@@ -1,3 +1,5 @@
+import { locale, t, tn } from './i18n.js'
+
 // pedidos que mudam algo: mesma origem, cabeçalho do app e JSON (o servidor confere os três)
 export const appHeaders = { 'Content-Type': 'application/json', 'X-Jarbas': '1' }
 
@@ -9,15 +11,15 @@ export async function post(url, body, { retry = false } = {}) {
     r = await fetch(url, { method: 'POST', headers: appHeaders, body: JSON.stringify(body) })
   } catch {
     if (retry) return post(url, body)
-    throw new Error('Sem conexão com o Jarbas. Tente de novo.')
+    throw new Error(t('No connection to Jarbas. Try again.'))
   }
   const data = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(data.error || 'Não deu certo. Tente de novo.')
+  if (!r.ok) throw new Error(data.error || t("That didn't work. Try again."))
   return data
 }
 
-export const clock = (iso) => (iso ? new Date(iso) : new Date()).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+export const clock = (iso) => (iso ? new Date(iso) : new Date()).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 // o link da prévia no card: artefato do Jarbas (/a/<id>) abre aqui, com os comentários abertos; senão, o Claude Artifacts
 export const previewLabel = (pv) =>
-  pv.url.startsWith('/a/') ? ['Abrir no Jarbas', pv.comments ? `${pv.comments} comentário${pv.comments > 1 ? 's' : ''}` : 'sem comentários'] : ['Abrir o protótipo', pv.url.replace('https://', '')]
+  pv.url.startsWith('/a/') ? [t('Open in Jarbas'), pv.comments ? tn(pv.comments, '{n} comment', '{n} comments') : t('no comments')] : [t('Open the prototype'), pv.url.replace('https://', '')]

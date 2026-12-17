@@ -1,535 +1,539 @@
-# Guia do Jarbas
+# Jarbas guide
 
-Este guia mostra como instalar e usar o Jarbas. Cada número de limite e cada mensagem citada aqui sai do código do repositório. Onde o guia diz "padrão", o valor é o de fábrica; o app e o código mudam só o que a seção explica.
+Português: [guia.pt-BR.md](guia.pt-BR.md)
 
-Neste guia:
+This guide shows how to install and use Jarbas. Every limit and every message quoted here comes from the repository code. Where the guide says "default", the value is the factory one; the app and the code change only what the section explains.
 
-1. [O que é e requisitos](#1-o-que-é-e-requisitos)
-2. [Instalar](#2-instalar)
-3. [Uso diário](#3-uso-diário)
-4. [O que o Jarbas nunca faz sozinho](#4-o-que-o-jarbas-nunca-faz-sozinho)
-5. [Navegador para as sessões](#5-navegador-para-as-sessões)
-6. [Artefatos](#6-artefatos)
-7. [Segurança](#7-segurança)
-8. [Onde ficam os dados e comandos úteis](#8-onde-ficam-os-dados-e-comandos-úteis)
-9. [Problemas comuns](#9-problemas-comuns)
+In this guide:
 
-## 1. O que é e requisitos
+1. [What it is and requirements](#1-what-it-is-and-requirements)
+2. [Install](#2-install)
+3. [Daily use](#3-daily-use)
+4. [What Jarbas never does on its own](#4-what-jarbas-never-does-on-its-own)
+5. [Browser for the sessions](#5-browser-for-the-sessions)
+6. [Artifacts](#6-artifacts)
+7. [Security](#7-security)
+8. [Where data lives and useful commands](#8-where-data-lives-and-useful-commands)
+9. [Common problems](#9-common-problems)
 
-- O Jarbas é um servidor local para Mac. Ele lê as sessões abertas do Claude Code e mostra, num app (Mac e iPhone), o que está parado esperando você.
-- Para cada sessão você escolhe o nível: **Fora** (não lê), **Avisa** (mostra e anota o que faria) ou **Age** (responde sozinho o que é seguro).
-- Commit, push, deploy, apagar e o que toca em produção ou em mensagens ficam sempre com você (seção 4).
-- Um navegador próprio, feito por uma extensão do Chrome, serve ao login automático e às sessões do Claude Code.
-- Os mockups que as sessões fazem abrem no Jarbas, em quadros num canvas, com comentários que voltam para a sessão.
+## 1. What it is and requirements
 
-Requisitos:
+- Jarbas is a local server for the Mac. It reads your open Claude Code sessions and shows, in an app (Mac and iPhone), which ones are stuck waiting for you.
+- For each session you choose the level: **Off** (does not read), **Notify** (shows it and notes what it would do) or **Act** (answers on its own whatever is safe).
+- Commit, push, deploy, delete, and anything that touches production or messages always stay with you (section 4).
+- Its own browser, built on a Chrome extension, serves auto login and the Claude Code sessions.
+- The mockups the sessions make open in Jarbas, as boards on a canvas, with comments that go back to the session.
 
-| Item | Para quê |
+Requirements:
+
+| Item | What it is for |
 | --- | --- |
-| macOS | O Jarbas lê as sessões e abre o Chrome pelo Mac. |
-| `claude` (Claude Code) no PATH | Lista as sessões (`claude agents --json --all`) e lê cada pendência com `claude -p --model haiku`. |
-| Sessões do Claude Code no Rex ou no tmux | É por eles que o Jarbas lê a tela e digita a resposta. |
-| Python 3 com `cryptography` | O servidor importa `cryptography` ao subir (aviso no celular). Instale com `pip3 install cryptography`. Testado com Python 3.13. |
-| Node (testado com 22) | Compila o app na primeira subida de cada versão (`npm ci` e `npm run build`). |
-| Google Chrome (opcional) | Extensão, login automático, navegador das sessões e exportar PNG (`/Applications/Google Chrome.app`). |
-| Tailscale (opcional) | Abrir no iPhone e compartilhar artefatos. |
+| macOS | Jarbas reads the sessions and opens Chrome through the Mac. |
+| `claude` (Claude Code) on the PATH | Lists the sessions (`claude agents --json --all`) and reads each pending item with `claude -p --model haiku`. |
+| Claude Code sessions in Rex or tmux | Jarbas reads the screen and types the answer through them. |
+| Python 3 with `cryptography` | The server imports `cryptography` on startup (phone notifications). Install it with `pip3 install cryptography`. Tested with Python 3.13. |
+| Node (tested with 22) | Builds the app on the first start of each version (`npm ci` and `npm run build`). |
+| Google Chrome (optional) | Extension, auto login, the sessions' browser and PNG export (`/Applications/Google Chrome.app`). |
+| Tailscale (optional) | Open it on the iPhone and share artifacts. |
 
-## 2. Instalar
+## 2. Install
 
-### 2.1 Plugin do Claude Code
+### 2.1 Claude Code plugin
 
 ```bash
 claude plugin marketplace add fabianohx/jarbas
 claude plugin install jarbas@jarbas
 ```
 
-O primeiro comando busca `fabianohx/jarbas` no GitHub. Para instalar de um clone local, adicione a pasta:
+The first command fetches `fabianohx/jarbas` from GitHub. To install from a local clone, add the folder:
 
 ```bash
-claude plugin marketplace add /caminho/do/clone/jarbas
+claude plugin marketplace add /path/to/clone/jarbas
 claude plugin install jarbas@jarbas
 ```
 
-Depois de instalado, o plugin:
+Once installed, the plugin:
 
-- sobe o servidor em segundo plano ao abrir ou retomar uma sessão (hook `SessionStart`, que roda `jarbas up --quiet`), se nada estiver no ar;
-- na primeira subida de cada versão, compila o app (`npm ci` e `npm run build`, em `app/`; o log fica em `~/.jarbas/server.log`);
-- entrega às sessões o navegador (`mcp__plugin_jarbas_browser__*`) e a publicação de artefatos (`mcp__plugin_jarbas_artifacts__artifact_publish`), sem `claude mcp add`;
-- copia a extensão do Chrome para `~/.jarbas/extension`.
+- starts the server in the background when you open or resume a session (`SessionStart` hook, which runs `jarbas up --quiet`), if nothing is running;
+- on the first start of each version, builds the app (`npm ci` and `npm run build`, in `app/`; the log goes to `~/.jarbas/server.log`);
+- gives the sessions the browser (`mcp__plugin_jarbas_browser__*`) and artifact publishing (`mcp__plugin_jarbas_artifacts__artifact_publish`), with no `claude mcp add`;
+- copies the Chrome extension to `~/.jarbas/extension`.
 
-O servidor responde em `http://127.0.0.1:4790` (porta do ambiente `PORT`). Há um servidor só por máquina (`~/.jarbas/server.lock`): se o `srv` já serve o Jarbas em `http://jarbas.localhost`, o plugin usa esse.
+The server answers at `http://127.0.0.1:4790` (the `PORT` environment variable sets the port). There is one server per machine (`~/.jarbas/server.lock`): if `srv` already serves Jarbas at `http://jarbas.localhost`, the plugin uses that one.
 
-O plugin põe o comando `jarbas` no PATH das sessões do Claude Code. Num terminal comum o comando não existe: use o caminho do plugin (`~/.claude/plugins/cache/jarbas/jarbas/<versão>/bin/jarbas`) ou o `bin/jarbas` do clone.
+The plugin puts the `jarbas` command on the PATH of Claude Code sessions. In a regular terminal the command does not exist: use the plugin path (`~/.claude/plugins/cache/jarbas/jarbas/<version>/bin/jarbas`) or `bin/jarbas` from the clone.
 
-| Comando | O que faz |
+| Command | What it does |
 | --- | --- |
-| `jarbas up [--quiet]` | Sobe o servidor se nada responde (não repete) e imprime o endereço. |
-| `jarbas down` | Derruba o que o `jarbas up` subiu. Se o `srv` subiu, use `srv down jarbas`. |
-| `jarbas status` | Diz se está no ar e onde. Sai com código 1 se estiver fora. |
-| `jarbas logs [-n N]` | Mostra o fim de `~/.jarbas/server.log` (50 linhas por padrão). O arquivo só existe se o `jarbas up` subiu o servidor; com o `srv`, use `srv logs jarbas`. |
-| `jarbas open` | Abre o app no navegador. |
-| `jarbas extensao` | Copia a extensão para `~/.jarbas/extension` e diz como carregá-la. |
+| `jarbas up [--quiet]` | Starts the server if nothing answers (it does not start a second one) and prints the address. |
+| `jarbas down` | Stops what `jarbas up` started. If `srv` started it, use `srv down jarbas`. |
+| `jarbas status` | Says whether it is running and where. Exits with code 1 if it is down. |
+| `jarbas logs [-n N]` | Shows the end of `~/.jarbas/server.log` (50 lines by default). The file only exists if `jarbas up` started the server; with `srv`, use `srv logs jarbas`. |
+| `jarbas open` | Opens the app in the browser. |
+| `jarbas extensao` | Copies the extension to `~/.jarbas/extension` and says how to load it. |
 
-Sem argumento, `-h`, `--help` ou `help`, o comando imprime o uso; um subcomando que não existe imprime o uso e sai com código 2. A instalação sem plugin (pela pasta do repositório) está no [README](../README.md#rodar-sem-o-plugin).
+With no argument, `-h`, `--help` or `help`, the command prints usage; a subcommand that does not exist prints usage and exits with code 2. Installing without the plugin (from the repository folder) is in the [README](../README.md#run-without-the-plugin).
 
-### 2.2 Extensão do Chrome
+### 2.2 Chrome extension
 
 ```bash
 jarbas extensao
 ```
 
-1. Abra `chrome://extensions`.
-2. Ligue o **Modo do desenvolvedor**.
-3. Clique em **Carregar sem compactação** e escolha `~/.jarbas/extension`.
+1. Open `chrome://extensions`.
+2. Turn on **Developer mode**.
+3. Click **Load unpacked** and choose `~/.jarbas/extension`.
 
-A extensão acompanha o plugin: quando a versão muda, `jarbas up` copia a nova e pede à extensão conectada que recarregue. Atalhos:
+The extension follows the plugin: when the version changes, `jarbas up` copies the new one and asks the connected extension to reload. Shortcuts:
 
-| Atalho | O que abre |
+| Shortcut | What it opens |
 | --- | --- |
-| `⌥⇧J` | O painel lateral do Jarbas (servidores e pedido de correção). |
-| `⌥⇧E` | O mesmo painel, já selecionando um elemento da tela para pedir correção. |
+| `⌥⇧J` | The Jarbas side panel (servers and fix requests). |
+| `⌥⇧E` | The same panel, already selecting an element on the page to request a fix. |
 
-### 2.3 iPhone, pelo Tailscale
+### 2.3 iPhone, through Tailscale
 
-O servidor escuta só em `127.0.0.1`. O iPhone alcança o app por um endereço `https://<seu-mac>.<tailnet>.ts.net`, que o Tailscale Serve publica dentro da sua tailnet:
+The server listens only on `127.0.0.1`. The iPhone reaches the app through an `https://<your-mac>.<tailnet>.ts.net` address, which Tailscale Serve publishes inside your tailnet:
 
 ```bash
 tailscale serve --bg --https=443 http://127.0.0.1:4790
 ```
 
-Se você usa o `srv` (ferramenta local de servidores, não vem neste repositório), `srv up -e PORTLESS_TAILSCALE=1` faz o mesmo.
+If you use `srv` (a local servers tool, not part of this repository), `srv up -e PORTLESS_TAILSCALE=1` does the same.
 
-Depois:
+Then:
 
-1. No Safari, abra o endereço, toque em Compartilhar e escolha **Adicionar à Tela de Início**.
-2. Abra o app pela tela de início.
-3. Em **Ajustes → Vigia e avisos → Avisos no celular**, toque em **Ativar** e depois em **Testar**.
+1. In Safari, open the address, tap Share and choose **Add to Home Screen**.
+2. Open the app from the Home Screen.
+3. In **Settings → Watch and notifications → Phone notifications**, tap **Turn on** and then **Test**.
 
-Quem está na tailnet e não é o dono só vê e comenta artefatos; só o dono responde. O dono é o login do Tailscale desta máquina. Para fixar outro, defina `JARBAS_OWNER` (o login) no ambiente do servidor. As chaves do aviso ficam em `~/.jarbas/vapid.json`.
+Anyone on the tailnet who is not the owner can only see and comment on artifacts; only the owner answers. The owner is the Tailscale login of this machine. To pin another one, set `JARBAS_OWNER` (the login) in the server environment. The notification keys live in `~/.jarbas/vapid.json`.
 
-### 2.4 Conferir que funcionou
+### 2.4 Check that it works
 
-| Passo | Resultado esperado |
+| Step | Expected result |
 | --- | --- |
-| `jarbas status` | `no ar: http://...`. Se disser `fora do ar (jarbas up)`, rode `jarbas up` e, se falhar, `jarbas logs`. |
-| `jarbas open` | O app abre. No canto, aparece `<máquina> · ao vivo`. |
-| Aba **Sessões** | Lista as sessões abertas do Claude Code. |
-| Numa sessão com o plugin, peça `browser_list_browsers` | Lista o Chrome conectado. Sem extensão, as ferramentas respondem `A extensão do Jarbas não está conectada no Chrome.` |
-| **Ajustes → Artefatos** | A chave **Mockups das sessões no Jarbas** precisa estar ligada para a publicação funcionar (seção 6.1). |
+| `jarbas status` | `no ar: http://...`. If it says `fora do ar (jarbas up)`, run `jarbas up` and, if that fails, `jarbas logs`. |
+| `jarbas open` | The app opens. In the corner, it shows `<machine> · live`. |
+| **Sessions** tab | Lists the open Claude Code sessions. |
+| In a session with the plugin, ask for `browser_list_browsers` | Lists the connected Chrome. Without the extension, the tools answer `The Jarbas extension is not connected in Chrome.` |
+| **Settings → Artifacts** | The **Session mockups in Jarbas** switch must be on for publishing to work (section 6.1). |
 
-## 3. Uso diário
+## 3. Daily use
 
-O app tem quatro abas e dois botões no topo:
+The app has four tabs and two buttons at the top:
 
-| Aba (tela larga / estreita) | O que mostra |
+| Tab (wide / narrow screen) | What it shows |
 | --- | --- |
-| **Precisa de você** / **Para você** | As pendências que esperam uma decisão sua. |
-| **Jarbas decidiu** / **Decidiu** | Tudo o que ele fez ou teria feito hoje. |
-| **Sessões** | Cada sessão aberta, com estado, objetivo e histórico. |
-| **Servidores** | Os servidores de dev e as correções de tela. |
+| **Needs you** / **For you** | The pending items waiting for a decision from you. |
+| **Jarbas decided** / **Decided** | Everything it did or would have done today. |
+| **Sessions** | Each open session, with state, goal and history. |
+| **Servers** | The dev servers and the screen fixes. |
 
-No topo: **Atua em** (botão com o resumo dos níveis; abre **Quanto o Jarbas faz**) e **Ajustes**. A linha de baixo do título mostra quantas sessões estão em Age, Avisa e Fora, e o botão **Mudar**.
+At the top: **Acts on** (a button with the summary of the levels; it opens **How much Jarbas does**) and **Settings**. The line under the title shows how many sessions are on Act, Notify and Off, and the **Change** button.
 
-### 3.1 Para você: o cartão
+### 3.1 For you: the card
 
-Cada cartão é uma sessão parada. Mostra o nome da sessão, há quanto tempo ela espera, a pergunta e, quando há, o contexto, as opções e a prévia do protótipo que ela publicou.
+Each card is a stuck session. It shows the session name, how long it has been waiting, the question and, when there is one, the context, the options and the preview of the prototype it published.
 
-| Elemento | Significado |
+| Element | Meaning |
 | --- | --- |
-| Opções com **Jarbas recomenda** | A opção que o Jarbas escolheria. **Mandar: opção** envia a escolhida (a recomendada vem marcada). |
-| **Mandar a instrução**, **Mandar o próximo passo**, **Pedir outra abordagem**, **Compactar agora**, **Conferir e fechar** | O botão muda conforme o tipo da pendência. |
-| **Jarbas propõe** | Uma resposta em texto que o Jarbas escreveu. Com **Instrução sua**, a resposta vem de uma instrução sua (seção 3.5). |
-| Barra com segundos e **Cancelar** | O Jarbas vai responder sozinho em Age. Ele avisa antes (padrão: 60 s) e você cancela. |
-| `+N pendências` | A sessão tem outras pendências que dependem de você. |
-| **Entender** | Abre o detalhe (abaixo). |
+| Options with **Jarbas recommends** | The option Jarbas would pick. **Send: option** sends the chosen one (the recommended one comes selected). |
+| **Send the instruction**, **Send the next step**, **Ask for another approach**, **Compact now**, **Check and close** | The button changes with the type of the pending item. |
+| **Jarbas proposes** | A text answer Jarbas wrote. With **Your rule**, the answer comes from a rule of yours (section 3.5). |
+| Bar with seconds and **Cancel** | Jarbas is going to answer on its own, on Act. It warns you first (default: 60 s) and you cancel. |
+| `+N pending` | The session has other pending items that depend on you. |
+| **Understand** | Opens the detail (below). |
 
-**Entender** abre uma folha com a pergunta, o contexto, o que cada resposta faz, a recomendação do Jarbas com o motivo, o objetivo da sessão, o que já foi feito e o que mais depende de você. Dali você:
+**Understand** opens a sheet with the question, the context, what each answer does, Jarbas's recommendation with the reason, the session goal, what has been done and what else depends on you. From there you:
 
-- manda a opção escolhida ou **Outra resposta…** (até 2000 caracteres);
-- usa **Mandar essa resposta** ou **Editar antes** na proposta do Jarbas;
-- abre a sessão (**Ver sessão**);
-- usa **Reavaliar**, que relê a sessão do zero, olha a tela e retoma se ela caiu por erro de conexão.
+- send the chosen option or **Other answer…** (up to 2000 characters);
+- use **Send this answer** or **Edit first** on Jarbas's proposal;
+- open the session (**View session**);
+- use **Re-evaluate**, which rereads the session from scratch, looks at the screen and resumes it if it dropped from a connection error.
 
-Com duas ou mais pendências, **Responder em sequência** abre uma por vez, em tela cheia.
+With two or more pending items, **Answer in sequence** opens one at a time, full screen.
 
-Quando a sessão espera algo no terminal (uma permissão, por exemplo), o cartão mostra `Responda no terminal.` e o Jarbas não digita.
+When the session is waiting for something in the terminal (a permission, for example), the card shows `Answer in the terminal.` and Jarbas does not type.
 
-### 3.2 Níveis por sessão
+### 3.2 Levels per session
 
-Em **Atua em** (ou em **Mudar**), a janela **Quanto o Jarbas faz** lista as sessões abertas, cada uma com três botões:
+In **Acts on** (or **Change**), the **How much Jarbas does** window lists the open sessions, each with three buttons:
 
-| Nível | O que acontece |
+| Level | What happens |
 | --- | --- |
-| **Fora** | O Jarbas não lê nem avisa. |
-| **Avisa** | Mostra os cartões e os avisos e anota o que responderia (sombra). Você decide. |
-| **Age** | Responde e segue sozinho no que é simples. Commit, push, deploy e apagar continuam com você. |
+| **Off** | Jarbas does not read or notify. |
+| **Notify** | Shows the cards and the notifications and notes what it would answer (Shadow). You decide. |
+| **Act** | Answers and moves on by itself when it is simple. Commit, push, deploy and delete stay with you. |
 
-- **Sessão nova entra em**: o nível das sessões que abrirem depois. O padrão é **Fora**. As sessões já abertas guardam o nível que têm.
-- **Jarbas ligado**: a chave geral. Desligada, ele só mostra as pendências: não lê a fundo, não avisa, não registra sombra e não digita em nenhuma sessão. Os níveis ficam guardados.
-- **Pastas ignoradas** (em **Ajustes → Geral**): o Jarbas nunca lê essas pastas, em nenhum nível.
-- O nível vale pela sessão e sobrevive a `/clear` (o Jarbas segue o processo na mesma pasta).
+- **New sessions start at**: the level of sessions that open later. The default is **Off**. Sessions that are already open keep the level they have.
+- **Jarbas on**: the master switch. When off, it only shows the pending items: it does not read in depth, notify, record Shadow or type in any session. The levels are kept.
+- **Ignored folders** (in **Settings → General**): Jarbas never reads these folders, at any level.
+- The level belongs to the session and survives `/clear` (Jarbas follows the process in the same folder).
 
-**Sombra.** Em Avisa, o Jarbas anota o que responderia. Quando você responde, ele compara e marca `igual a você` ou `diferente de você`. Com 5 casos ou mais e 90% ou mais iguais, aparece o botão **Deixar agir**, que passa a sessão para Age. Em **Age**, o Jarbas responde só quando escolhe a opção que o próprio Claude recomendou e nenhuma trava da seção 4 dispara.
+**Shadow.** On Notify, Jarbas notes what it would answer. When you answer, it compares and marks `same as you` or `different from you`. With 5 or more cases and 90% or more the same, the **Let it act** button appears and moves the session to Act. On **Act**, Jarbas answers only when it picks the option Claude itself recommended and no lock from section 4 fires.
 
-### 3.3 Jarbas decidiu
+### 3.3 Jarbas decided
 
-Uma linha por decisão do dia. Os símbolos:
+One line per decision of the day. The symbols:
 
-| Símbolo | Significado |
+| Symbol | Meaning |
 | --- | --- |
-| `✓` | Fez (respondeu, mandou o próximo passo ou entrou numa tela). |
-| `↻` | Retomou (mandou `continua` depois de um erro de conexão), seguiu uma instrução sua ou agiu numa sessão de perto. |
-| `◌` | Sombra: teria respondido, e não respondeu. |
-| `✕` | Falhou ou desistiu. |
+| `✓` | Did it (answered, sent the next step or got into a page). |
+| `↻` | Resumed (sent `continua` after a connection error), followed a rule of yours or acted in a Watch closely session. |
+| `◌` | Shadow: would have answered, and did not. |
+| `✕` | Failed or gave up. |
 
-Clique numa linha para ver o pedido e a regra que valeu. O porquê de cada pendência que ficou com você vai para `~/.jarbas/recusas.jsonl`. O mesmo conteúdo, por sessão, aparece na aba **Sessões**.
+Click a line to see the request and the rule that applied. The reason for each pending item that stayed with you goes to `~/.jarbas/recusas.jsonl`. The same content, per session, appears in the **Sessions** tab.
 
-### 3.4 De perto
+### 3.4 Watch closely
 
-Para uma sessão que você quer ver terminar, abra a sessão e clique em **Acompanhar de perto**. A janela é uma frase:
+For a session you want to see finished, open the session and click **Watch closely**. The window is one sentence:
 
-> Olhar de perto por **[30 min | 1 hora | 2 horas | 4 horas | até concluir]** e insistir até **[o objetivo mapeado | outro objetivo…]**. Em cada parada, **[seguir sem perguntar | mandar uma instrução minha…]**. No fim, pedir: …
+> Watch closely for **[30 min | 1 hour | 2 hours | 4 hours | until done]** and keep pushing until **[the mapped goal | another goal…]**. At each stop, **[continue without asking | send an instruction of mine…]**. At the end, ask for: …
 
-- **Seguir sem perguntar** manda: `Siga para o próximo passo do objetivo sem me perguntar. Só pare para commit, push, apagar ou produção.` Com **mandar uma instrução minha…**, o Jarbas manda o seu texto (até 400 caracteres) mais o próximo passo.
-- O padrão é 2 horas. **Até concluir** tem teto de 8 horas.
-- Os pedidos do fim são marcas: **Testes**, **Loop de validação** (ciclos limpos e máximo ajustáveis; padrão 2 e 5, máximo 20), **Design · frontend-design** e **Clareza · product-designer**. Testes, Loop e Clareza vêm marcados; Design vem desligado. A janela mostra o texto exato que vai no fim.
-- Só falta o que é seu? O Jarbas manda os pedidos do fim e para de insistir.
-- A faixa **DE PERTO** na sessão mostra o que falta, até quando e quantas respostas ele deu. **Ajustar** muda a janela e **Parar** devolve a sessão ao nível de antes.
-- Acabou o tempo: o Jarbas volta ao nível de antes e avisa no celular.
-- De perto, a sessão segue mesmo com a cota semanal acima do limite, até 95%.
-- A trava de commit, push, deploy e apagar continua valendo.
+- **Continue without asking** sends: `Go to the next step of the goal without asking me. Only stop for commit, push, delete or production.` With **send an instruction of mine…**, Jarbas sends your text (up to 400 characters) plus the next step.
+- The default is 2 hours. **Until done** has a cap of 8 hours.
+- The end requests are checkboxes: **Tests**, **Validation loop** (clean cycles and maximum are adjustable; default 2 and 5, maximum 20), **Design · frontend-design** and **Clarity · product-designer**. Tests, Loop and Clarity come checked; Design comes off. The window shows the exact text that goes at the end.
+- Only your part is left? Jarbas sends the end requests and stops pushing.
+- The **WATCH CLOSELY** banner in the session shows what is left, until when and how many answers it gave. **Adjust** changes the window and **Stop** returns the session to its previous level.
+- Time is up: Jarbas goes back to the previous level and notifies your phone.
+- Under Watch closely, the session keeps going even with the weekly quota above the limit, up to 95%.
+- The lock on commit, push, deploy and delete still applies.
 
-### 3.5 Instruções e Aprender com você
+### 3.5 Rules and Learn from you
 
-**Ajustes → Instruções** guarda ordens suas, do jeito que você falaria. Cada instrução tem:
+**Settings → Rules** stores orders from you, the way you would say them. Each rule has:
 
-- **Quando**: a situação, do ponto de vista da sessão parada (até 200 caracteres);
-- **Faça**: o texto que o Jarbas manda (até 400 caracteres);
-- **Onde**: todas as sessões, um projeto (os worktrees entram juntos) ou uma sessão. Vale primeiro a de sessão, depois a de projeto, depois a de todas.
+- **When**: the situation, from the point of view of the stuck session (up to 200 characters);
+- **Do**: the text Jarbas sends (up to 400 characters);
+- **Where**: all sessions, one project (worktrees count together) or one session. The session rule wins first, then the project rule, then the all-sessions rule.
 
-Para criar: escreva a instrução (até 600 caracteres) e clique em **Entender**. O Haiku separa Quando e Faça para você conferir. Depois:
+To create one: write the rule (up to 600 characters) and click **Understand**. Haiku splits When and Do for you to check. Then:
 
-- **Guardar · começa em sombra**: o Jarbas só anota o que faria até acertar 3 vezes, iguais ao que você fez. Aí ela passa a valer sozinha.
-- **Ligar direto**: vale desde já. Também existe **Ligar sem sombra** numa instrução que ainda está em sombra.
+- **Save · starts in Shadow**: Jarbas only notes what it would do until it gets it right 3 times, matching what you did. Then it starts applying on its own.
+- **Turn on directly**: applies right away. There is also **Turn on without Shadow** on a rule that is still in Shadow.
 
-Editar o texto de uma instrução volta ela para a sombra. O Jarbas não repete a mesma instrução em duas paradas seguidas, não passa do limite de mensagens por hora (**Empurrões**) e não manda uma instrução que toque em algo da seção 4.
+Editing a rule's text puts it back in Shadow. Jarbas does not repeat the same rule at two stops in a row, does not exceed the hourly message limit (**Nudges**) and does not send a rule that touches anything from section 4.
 
-**Aprender com você** (botão no mesmo painel) lê o que você respondeu às sessões nos últimos 7, 14 ou 30 dias e sugere instruções:
+**Learn from you** (a button in the same panel) reads what you answered to the sessions in the last 7, 14 or 30 days and suggests rules:
 
-1. O script `scripts/minerar.py` junta as paradas em `~/.jarbas/aprendizado/paradas.jsonl`.
-2. O Sonnet aponta padrões pelos números das paradas. Quem confere é o código: só passa sugestão com 3 ocorrências ou mais, do projeto certo, sem palavra da trava e que ainda não exista.
-3. As sugestões (até 8, as mais repetidas primeiro) ficam em `~/.jarbas/sugestoes.json`. **Adicionar · em sombra** cria a instrução; **Descartar** tira a sugestão e ela não volta nas próximas leituras.
+1. The `scripts/minerar.py` script gathers the stops into `~/.jarbas/aprendizado/paradas.jsonl`.
+2. Sonnet points out patterns by stop number. The code does the checking: a suggestion only passes with 3 or more occurrences, from the right project, with no lock word and not already existing.
+3. The suggestions (up to 8, most repeated first) are kept in `~/.jarbas/sugestoes.json`. **Add · in Shadow** creates the rule; **Dismiss** removes the suggestion and it does not come back in later reads.
 
-### 3.6 Servidores
+### 3.6 Servers
 
-A aba **Servidores** mostra os servidores de dev e a sessão do Claude dona de cada um. A dona é a sessão que rodou `srv up`; você pode escolher outra (**Vincular**). Sem o `srv` na máquina, o Jarbas lista os processos de pastas com repositório git que respondem HTTP em portas abertas (`JARBAS_SERVERS=portas`).
+The **Servers** tab shows the dev servers and the Claude session that owns each one. The owner is the session that ran `srv up`; you can pick another (**Link**). Without `srv` on the machine, Jarbas lists the processes in folders with a git repository that answer HTTP on open ports (`JARBAS_SERVERS=portas`).
 
-Na tela de um servidor:
+On a server's screen:
 
-- Você vê uma aba real do Chrome do Mac, no grupo "Jarbas" (no iPhone, ela ganha o tamanho da tela). Os botões **‹**, **↻** e **Aa** (digitar no campo em foco, nunca senha) agem nela. **Entrar com a senha salva** usa o login da seção 3.9.
-- **Selecionar** deixa você apontar elementos (até 12 pontos), escrever o que mudar e mandar para a sessão. Dá para anexar **+ Deveria ficar assim** (um artefato do Jarbas ou um print). **Ver o que vai** mostra o que a sessão receberá.
-- Quando a sessão responde, o pedido fica em **Conferir**: **Ficou bom** fecha; ou escreva o que falta e **Reenviar**.
+- You see a real Chrome tab on the Mac, in the "Jarbas" group (on the iPhone, it gets the size of the screen). The **‹**, **↻** and **Aa** buttons (type in the focused field, never a password) act on it. **Sign in with the saved password** uses the login from section 3.9.
+- **Select** lets you point at elements (up to 12 points), write what to change and send it to the session. You can attach **+ It should look like this** (a Jarbas artifact or a screenshot). **See what will be sent** shows what the session will receive.
+- When the session answers, the request stays in **Check**: **Looks good** closes it; or write what is missing and **Send again**.
 
-O painel lateral da extensão (`⌥⇧J`, `⌥⇧E`) faz o mesmo pelo Chrome, sem abrir o app.
+The extension's side panel (`⌥⇧J`, `⌥⇧E`) does the same from Chrome, without opening the app.
 
-### 3.7 Ajustes
+### 3.7 Settings
 
-Cada mudança salva na hora, em `~/.jarbas/ajustes.json` (a chave de `continua` e **Jarbas ligado** ficam em `escopo.json`). Vale para todas as sessões. Faixas e padrões:
+Each change saves right away, in `~/.jarbas/ajustes.json` (the `continua` switch and **Jarbas on** live in `escopo.json`). It applies to all sessions. Ranges and defaults:
 
-| Ajuste (seção) | Padrão | Faixa |
+| Setting (section) | Default | Range |
 | --- | --- | --- |
-| Segura tudo com a cota semanal acima de (Quando age sozinho) | 80% | 50 a 100 |
-| Aviso antes de digitar (Quando age sozinho) | 60 s | 0 a 600 |
-| Espera depois da sua última tecla (Quando age sozinho) | 90 s | 0 a 600 |
-| Empurrar sessão que parou antes do objetivo (Empurrões) | ligado | ligado ou desligado |
-| Máximo por sessão, por hora (Empurrões) | 5 | 0 a 30 |
-| Chama você depois de (Empurrões) | 2 | 1 a 10 |
-| Mandar `continua` sozinho (Erro de conexão) | desligado | chave separada, em Avisa e Age |
-| Espera antes de cada tentativa (Erro de conexão) | 30, 120, 300 s | 5 a 3600 |
-| Erro mais velho que isso fica com você (Erro de conexão) | 60 min | 5 a 1440 |
-| Entrar sozinho em telas locais (Login automático) | ligado | ligado ou desligado |
-| Tentativas quando falha (Login automático) | 3 | 1 a 10 |
-| Intervalo entre tentativas (Login automático) | 10 min | 1 a 240 |
-| Mockups das sessões no Jarbas (Artefatos) | desligado | ligado ou desligado |
-| Propor `/compact` com o contexto em (Vigia e avisos) | 50% | 10 a 95 |
-| "Andando em círculos" com o mesmo erro (Vigia e avisos) | 3 vezes | 2 a 20 |
-| Resumo do dia às (Vigia e avisos) | 18 h | 0 a 23 |
+| Hold everything with the weekly quota above (When it acts on its own) | 80% | 50 to 100 |
+| Notice before typing (When it acts on its own) | 60 s | 0 to 600 |
+| Wait after your last keystroke (When it acts on its own) | 90 s | 0 to 600 |
+| Nudge a session that stopped before the goal (Nudges) | on | on or off |
+| Maximum per session, per hour (Nudges) | 5 | 0 to 30 |
+| Calls you after (Nudges) | 2 | 1 to 10 |
+| Send `continua` on its own (Connection error) | off | separate switch, on Notify and Act |
+| Wait before each attempt (Connection error) | 30, 120, 300 s | 5 to 3600 |
+| An error older than this stays with you (Connection error) | 60 min | 5 to 1440 |
+| Sign in on its own to local pages (Auto login) | on | on or off |
+| Attempts when it fails (Auto login) | 3 | 1 to 10 |
+| Interval between attempts (Auto login) | 10 min | 1 to 240 |
+| Session mockups in Jarbas (Artifacts) | off | on or off |
+| Suggest `/compact` with context at (Watch and notifications) | 50% | 10 to 95 |
+| "Going in circles" with the same error (Watch and notifications) | 3 times | 2 to 20 |
+| Daily summary at (Watch and notifications) | 6 pm | 0 to 23 |
 
-Valor fora da faixa volta ao padrão. **Voltar tudo ao padrão** (no fim da página) não mexe nos níveis das sessões, nas pastas ignoradas, na chave de `continua` nem em **Jarbas ligado**. A seção **Sempre com você** lista o que nenhum ajuste libera (seção 4).
+A value outside the range goes back to the default. **Reset everything to default** (at the end of the page) does not touch the session levels, the ignored folders, the `continua` switch or **Jarbas on**. The **Always yours** section lists what no setting unlocks (section 4).
 
-Cota: acima do limite, o Jarbas segura o que faria sozinho e avisa no celular. Quem está de perto segue até 95%.
+**Language** (**Settings → Language**): **Automatic**, **English** or **Português (Brasil)**. **Automatic** follows the browser language. The choice applies to the app, the phone notifications and the messages Jarbas sends to the sessions.
 
-### 3.8 Avisos no iPhone
+Quota: above the limit, Jarbas holds what it would do on its own and notifies your phone. Sessions under Watch closely keep going up to 95%.
 
-Com os avisos ativos (seção 2.3), o celular recebe:
+### 3.8 iPhone notifications
 
-- uma pendência nova que depende de você (próximo passo, contexto e fechamento não avisam; travou e círculos avisam);
-- o resumo do dia, às 18 h por padrão, uma vez por dia;
-- a cota semanal acima do limite;
-- um erro de conexão que ele não conseguiu retomar, ou um login que não funcionou;
-- o fim do tempo de uma sessão acompanhada de perto;
-- um pedido de correção pronto para conferir;
-- uma pendência que ele não conseguiu responder sozinho;
-- de perto, quando só falta o que é seu (ele manda os pedidos do fim);
-- a queda do Jarbas, na volta: `Caí às HH:MM e voltei às HH:MM (N min fora)`. O aviso só sai se ele ficou fora por mais de 90 s sem ser desligado de propósito.
+With notifications on (section 2.3), the phone receives:
 
-No iPhone, o aviso só chega com o app aberto pela Tela de Início. Se o navegador bloqueou, libere nas configurações do site.
+- a new pending item that depends on you (next step, context and closing do not notify; stuck and circles do);
+- the daily summary, at 6 pm by default, once a day;
+- the weekly quota above the limit;
+- a connection error it could not resume, or a login that did not work;
+- the end of the time of a session under Watch closely;
+- a fix request ready to check;
+- a pending item it could not answer on its own;
+- under Watch closely, when only your part is left (it sends the end requests);
+- Jarbas going down, when it comes back: `I went down at HH:MM and came back at HH:MM (N min out)`. The notification only goes out if it was down for more than 90 s without being turned off on purpose.
 
-### 3.9 Login automático
+On the iPhone, the notification only arrives with the app opened from the Home Screen. If the browser blocked it, allow it in the site settings.
 
-Quando uma sessão para pedindo login numa tela local (`localhost`, `127.0.0.1` ou `*.localhost`), o Jarbas entra por você pela extensão, numa aba própria em segundo plano. O login vem de um destes lugares:
+### 3.9 Auto login
 
-- `~/.jarbas/.env`, que vale para toda tela local e todo worktree:
+When a session stops asking for a login on a local page (`localhost`, `127.0.0.1` or `*.localhost`), Jarbas signs in for you through the extension, in its own background tab. The login comes from one of these places:
+
+- `~/.jarbas/.env`, which applies to every local page and every worktree:
 
   ```bash
-  JARBAS_LOGIN_EMAIL=seu-email
-  JARBAS_LOGIN_SENHA=sua-senha
+  JARBAS_LOGIN_EMAIL=your-email
+  JARBAS_LOGIN_SENHA=your-password
   ```
 
-  Deixe o arquivo só para você: `chmod 600 ~/.jarbas/.env`. O Jarbas não confere as permissões do arquivo.
-- A senha salva no Chrome, quando não há `.env`. Só funciona no host exato em que a senha foi salva.
+  Keep the file readable only by you: `chmod 600 ~/.jarbas/.env`. Jarbas does not check the file permissions.
+- The password saved in Chrome, when there is no `.env`. It only works on the exact host where the password was saved.
 
-Condições: extensão conectada, **Entrar sozinho em telas locais** ligado, sessão em Avisa ou Age (ou de perto). Ele tenta uma vez por parada; se falhar, repete até o limite de tentativas, com o intervalo do ajuste. Quando entra, avisa a sessão: `Loguei em <host> no Chrome.` A tela de **Ajustes → Login automático** mostra `~/.jarbas/.env · configurado` ou `sem .env · senha salva no Chrome`; ela nunca mostra a senha.
+Conditions: extension connected, **Sign in on its own to local pages** on, session on Notify or Act (or under Watch closely). It tries once per stop; if it fails, it repeats up to the attempts limit, with the interval from the setting. When it signs in, it tells the session: `Logged in to <host> in Chrome.` The **Settings → Auto login** screen shows `~/.jarbas/.env · configured` or `no .env · password saved in Chrome`; it never shows the password.
 
-A senha nunca passa pelo Haiku, pelo app nem pelo log.
+The password never goes through Haiku, the app or the log.
 
-### 3.10 Sempre no ar (opcional)
+### 3.10 Always on (optional)
 
-`scripts/manter-no-ar.sh` sobe o Jarbas de novo quando ele cai (`srv up` não repete se já está no ar). Agende no launchd: crie `~/Library/LaunchAgents/com.jarbas.manter-no-ar.plist` com `RunAtLoad` e `StartInterval` de 300 segundos. Antes, ajuste no script o `PATH`, o `PY` (o Python que tem `cryptography`) e o `cd` para a pasta do repositório. O script usa `srv up -e PORTLESS_TAILSCALE=1`; sem o `srv`, troque essa linha por `bin/jarbas up --quiet`.
+`scripts/manter-no-ar.sh` starts Jarbas again when it goes down (`srv up` does not start a second one if it is already running). Schedule it with launchd: create `~/Library/LaunchAgents/com.jarbas.manter-no-ar.plist` with `RunAtLoad` and a `StartInterval` of 300 seconds. First, adjust in the script the `PATH`, the `PY` (the Python that has `cryptography`) and the `cd` to the repository folder. The script uses `srv up -e PORTLESS_TAILSCALE=1`; without `srv`, replace that line with `bin/jarbas up --quiet`.
 
-## 4. O que o Jarbas nunca faz sozinho
+## 4. What Jarbas never does on its own
 
-Estas travas valem em Age, na sombra, nas instruções suas e de perto. Dependem do código, não do Haiku.
+These locks apply on Act, in Shadow, in your rules and under Watch closely. They depend on the code, not on Haiku.
 
-1. **Palavras da trava.** Se a pergunta, a opção ou o efeito da opção contém uma destas (sem diferença entre maiúsculas e minúsculas), a pendência fica com você. Vem de `NEVER` em `jarbasd/decide.py`:
+1. **Lock words.** If the question, the option or the effect of the option contains one of these (case-insensitive), the pending item stays with you. They come from `NEVER` in `jarbasd/decide.py`. The list is matched against the text of the session, so it includes Portuguese terms:
 
    `commit`, `push`, `deploy`, `merge`, `rebase`, `apag…`, `delet…`, `remov…`, `drop`, `produç…` / `produc…`, `prod`, `force`, `publica…`, `envia ` / `envio `, `e-mail`, `whatsapp`, `mensage…`, `pagar`, `pagamento`, `cobr…`, `senha`, `login`, `logar`, `token`, `migra…`.
 
-   Menções negadas (`sem commit`, `não vai fazer push`, `nada de deploy`, `nenhum merge`, `antes de qualquer commit`) saem da conta antes da trava.
-2. **Só a opção que o Claude recomendou.** Se o Jarbas escolheria outra, ele não responde.
-3. **Respostas que dependem de você.** Opções como `não sei`, `depois eu vejo`, `vou ver`, `preciso ver` ou `outro…` nunca vão para Age.
-4. **Ampliar um limite fixado por você** (teto, limite, máximo, ciclos, tentativas, rodadas, orçamento): ele amplia no máximo uma vez por sessão; a próxima é sua.
-5. **Sessão esperando algo no terminal** (uma permissão, por exemplo): ele não digita.
-6. **Você digitando.** Ele espera 90 s (padrão) depois da sua última tecla na sessão.
-7. **Cota semanal acima do limite** (padrão 80%): ele segura tudo. Quem está de perto segue até 95%.
-8. **Fora e pastas ignoradas.** Não lê, não avisa, não digita.
-9. **Jarbas desligado.** Só mostra as pendências: não avisa, não registra sombra e não digita.
-10. **Instruções suas.** A mesma trava das palavras vale para a pergunta e para o texto da instrução; a mesma instrução não vale em duas paradas seguidas; o teto por hora dos **Empurrões** vale.
-11. **Pergunta que mistura decisões com algo seu** (de perto): ele responde só as decisões e avisa que o resto fica com você.
+   Negated mentions (`sem commit`, `não vai fazer push`, `nada de deploy`, `nenhum merge`, `antes de qualquer commit`) are removed from the count before the lock.
+2. **Only the option Claude recommended.** If Jarbas would pick another one, it does not answer.
+3. **Answers that depend on you.** Options such as `não sei`, `depois eu vejo`, `vou ver`, `preciso ver` or `outro…` never go to Act.
+4. **Raising a limit you set** (cap, limit, maximum, cycles, attempts, rounds, budget): it raises it at most once per session; the next one is yours.
+5. **A session waiting for something in the terminal** (a permission, for example): it does not type.
+6. **You typing.** It waits 90 s (default) after your last keystroke in the session.
+7. **Weekly quota above the limit** (default 80%): it holds everything. Sessions under Watch closely keep going up to 95%.
+8. **Off and ignored folders.** It does not read, notify or type.
+9. **Jarbas off.** It only shows the pending items: it does not notify, record Shadow or type.
+10. **Your rules.** The same word lock applies to the question and to the rule text; the same rule does not apply at two stops in a row; the hourly cap from **Nudges** applies.
+11. **A question that mixes decisions with something that is yours** (Watch closely): it answers only the decisions and says the rest stays with you.
 
-A lista que o app mostra em **Ajustes → Sempre com você** é mais curta (`commit`, `push`, `deploy`, `merge`, `rebase`, `apagar`, `produção`, `publicar`). A trava do código é a da lista acima.
+The list the app shows in **Settings → Always yours** is shorter (`commit`, `push`, `deploy`, `merge`, `rebase`, `delete`, `production`, `publish`). The lock in the code is the one in the list above.
 
-## 5. Navegador para as sessões
+## 5. Browser for the sessions
 
-As sessões com o plugin usam o Chrome do Mac pelo navegador do Jarbas. A extensão abre as páginas em abas do grupo **Jarbas** (cor laranja), em segundo plano e sem mexer no seu mouse nem no foco. O usuário vê o cursor do Jarbas indo até o alvo.
+Sessions with the plugin use the Mac's Chrome through Jarbas's browser. The extension opens pages in tabs of the **Jarbas** group (orange), in the background, without touching your mouse or focus. You see the Jarbas cursor moving to the target.
 
-Fluxo:
+Flow:
 
 ```text
 browser_open → browser_snapshot → browser_click / browser_type → browser_snapshot
 ```
 
-1. `browser_open` abre uma URL. Ele reusa a aba do mesmo projeto no mesmo site; `new: true` força uma aba nova.
-2. `browser_snapshot` lista os elementos da página, cada um com um `ref`.
-3. `browser_click`, `browser_type` e `browser_form_input` agem pelo `ref`.
-4. Um novo `browser_snapshot` mostra o resultado.
+1. `browser_open` opens a URL. It reuses the tab of the same project on the same site; `new: true` forces a new tab.
+2. `browser_snapshot` lists the elements on the page, each with a `ref`.
+3. `browser_click`, `browser_type` and `browser_form_input` act by `ref`.
+4. A new `browser_snapshot` shows the result.
 
-Ferramentas, por tipo:
+Tools, by type:
 
-| Tipo | Ferramentas |
+| Type | Tools |
 | --- | --- |
-| Abas | `browser_tabs`, `browser_open`, `browser_navigate`, `browser_history`, `browser_close` |
-| Ler | `browser_snapshot`, `browser_read_page`, `browser_page_text`, `browser_find`, `browser_screenshot`, `browser_console`, `browser_network`, `browser_performance` |
-| Agir | `browser_click`, `browser_hover`, `browser_drag`, `browser_type`, `browser_key`, `browser_keys`, `browser_form_input`, `browser_scroll`, `browser_scroll_to`, `browser_resize` |
-| Esperar | `browser_wait`, `browser_wait_for` |
-| Arquivos | `browser_file_upload`, `browser_upload_image`, `browser_gif` |
-| Avançado | `browser_eval` (ler e conferir), `browser_batch` |
-| Vários Chromes | `browser_list_browsers`, `browser_select_browser` |
+| Tabs | `browser_tabs`, `browser_open`, `browser_navigate`, `browser_history`, `browser_close` |
+| Read | `browser_snapshot`, `browser_read_page`, `browser_page_text`, `browser_find`, `browser_screenshot`, `browser_console`, `browser_network`, `browser_performance` |
+| Act | `browser_click`, `browser_hover`, `browser_drag`, `browser_type`, `browser_key`, `browser_keys`, `browser_form_input`, `browser_scroll`, `browser_scroll_to`, `browser_resize` |
+| Wait | `browser_wait`, `browser_wait_for` |
+| Files | `browser_file_upload`, `browser_upload_image`, `browser_gif` |
+| Advanced | `browser_eval` (read and check), `browser_batch` |
+| Several Chromes | `browser_list_browsers`, `browser_select_browser` |
 
-O que o navegador não faz:
+What the browser does not do:
 
-- Só abre `http` e `https` de sites comuns. Nunca `chrome://`, `file://`, a Chrome Web Store nem `usuário:senha@host`.
-- Só age nas abas do grupo "Jarbas", nunca nas suas. O login automático e o painel de servidores só abrem telas locais (`localhost`, `127.0.0.1`, `*.localhost`).
-- Não digita em campo de senha. O login com senha salva só vale em telas locais.
-- Bloqueia downloads (vêm em `downloads`); só baixa com `browser_click` com `download: true`, depois de pedir a você.
-- Não envia arquivo que pareça segredo (`.env`, chave, credencial) em `browser_file_upload`.
-- Fecha sozinho `alert` e `confirm` do navegador (o `confirm` é cancelado) e informa em `dialogs`. Um popup na frente do alvo é fechado pelo `browser_click` (vem em `closedPopup`).
-- Com mais de um Chrome conectado, escolha com `browser_list_browsers` e `browser_select_browser`.
+- It only opens `http` and `https` on regular sites. Never `chrome://`, `file://`, the Chrome Web Store or `user:password@host`.
+- It only acts on tabs of the "Jarbas" group, never yours. Auto login and the servers panel only open local pages (`localhost`, `127.0.0.1`, `*.localhost`).
+- It does not type in password fields. Login with a saved password only works on local pages.
+- It blocks downloads (they come back in `downloads`); it only downloads with `browser_click` and `download: true`, after asking you.
+- It does not upload a file that looks like a secret (`.env`, key, credential) in `browser_file_upload`.
+- It closes browser `alert` and `confirm` on its own (`confirm` is cancelled) and reports them in `dialogs`. A popup in front of the target is closed by `browser_click` (it comes back in `closedPopup`).
+- With more than one Chrome connected, choose with `browser_list_browsers` and `browser_select_browser`.
 
-Quando o Jarbas está fora do ar, as ferramentas respondem `O Jarbas não está no ar. Suba com: jarbas up (ou srv up na pasta do Jarbas).` Sem extensão: `A extensão do Jarbas não está conectada no Chrome.`
+When Jarbas is down, the tools answer `Jarbas is not running. Start it with: jarbas up (or srv up in the Jarbas folder).` Without the extension: `The Jarbas extension is not connected in Chrome.`
 
-## 6. Artefatos
+## 6. Artifacts
 
-Os mockups HTML que as sessões fazem abrem no Jarbas, em `/a/<id>`, no Mac e no iPhone. A lista fica em `/a`.
+The HTML mockups the sessions make open in Jarbas, at `/a/<id>`, on the Mac and the iPhone. The list lives at `/a`.
 
-### 6.1 Ligar
+### 6.1 Turn it on
 
-1. Abra **Ajustes → Artefatos** e ligue **Mockups das sessões no Jarbas**. O padrão é desligado.
-2. Pronto: com o plugin, a ferramenta `mcp__plugin_jarbas_artifacts__artifact_publish` já está nas sessões.
+1. Open **Settings → Artifacts** and turn on **Session mockups in Jarbas**. The default is off.
+2. Done: with the plugin, the `mcp__plugin_jarbas_artifacts__artifact_publish` tool is already in the sessions.
 
-Desligado, a ferramenta responde `DESLIGADO: Artefatos no Jarbas está desligado em Ajustes. Publique no Claude Artifacts.` e a sessão publica no Claude Artifacts. Os artefatos já publicados continuam abrindo.
+When off, the tool answers `OFF: Artifacts in Jarbas is turned off in Settings. Publish to Claude Artifacts.` and the session publishes to Claude Artifacts. Artifacts already published keep opening.
 
-### 6.2 Publicar um .html
+### 6.2 Publish a .html
 
-A sessão chama `artifact_publish` com `path` (o `.html`, dentro da sua pasta pessoal ou do rascunho das sessões, `/private/tmp/claude-<uid>`; até 5 MB) e, se quiser, `title` (até 120 caracteres).
+The session calls `artifact_publish` with `path` (the `.html`, inside your home folder or the sessions' scratch folder, `/private/tmp/claude-<uid>`; up to 5 MB) and, optionally, `title` (up to 120 characters).
 
-- A resposta traz `Publicado como v1. Link: http://jarbas.localhost/a/<id>` e, com Tailscale, o link do iPhone.
-- Publicar o mesmo arquivo de novo cria a próxima versão (v2, v3…) no mesmo link. Sem mudança, responde `Sem mudança desde a v<N>.`
-- Se a sessão só edita o `.html` sem republicar, o Jarbas percebe e cria a versão sozinho, depois de o arquivo ficar parado 2 s. A página aberta troca em segundos.
-- Um `.html` único abre em dois quadros: **Desktop · 1280** (1280 x 800) e **Mobile · 390** (390 x 844), lado a lado. Cada versão fica em `v<N>.html` e todas ficam guardadas.
+- The answer brings `Published as v1. Link: http://jarbas.localhost/a/<id>` and, with Tailscale, the iPhone link.
+- Publishing the same file again creates the next version (v2, v3…) at the same link. With no change, it answers `No change since v<N>.`
+- If the session only edits the `.html` without republishing, Jarbas notices and creates the version on its own, after the file stays still for 2 s. The open page updates within seconds.
+- A single `.html` opens in two boards: **Desktop · 1280** (1280 x 800) and **Mobile · 390** (390 x 844), side by side. Each version is kept as `v<N>.html` and all of them are stored.
 
-### 6.3 Publicar uma pasta
+### 6.3 Publish a folder
 
-Para várias telas, propostas A/B/C ou mobile, a sessão publica uma pasta (como no Claude Design):
+For several screens, A/B/C proposals or mobile, the session publishes a folder (as in Claude Design):
 
-- um `.html` comum por quadro (nunca `.dc.html`, que o Jarbas recusa);
-- um `canvas.json` na raiz, que diz onde cada quadro fica;
-- opcionalmente, imagens, fontes, CSS e JS que os quadros usam.
+- one regular `.html` per board (never `.dc.html`, which Jarbas refuses);
+- a `canvas.json` at the root, saying where each board goes;
+- optionally, images, fonts, CSS and JS that the boards use.
 
-A mesma pasta publicada de novo vira a próxima versão do mesmo link. Cada quadro é uma tela só; a explicação vai na resposta da sessão, não no quadro. Mobile é um quadro próprio de 390 x 844.
+Publishing the same folder again becomes the next version of the same link. Each board is a single screen; the explanation goes in the session's reply, not in the board. Mobile is its own 390 x 844 board.
 
-Sem `canvas.json` (ou sem nenhum quadro nele), cada `.html` da raiz vira um quadro de 1280 x 800, em linha, em ordem alfabética, com 80 px entre eles.
+Without `canvas.json` (or with no board in it), each `.html` at the root becomes a 1280 x 800 board, in a row, in alphabetical order, with 80 px between them.
 
-### 6.4 Referência do `canvas.json`
+### 6.4 `canvas.json` reference
 
-O formato é o do Claude Design, só com o que o Jarbas mostra. Campo desconhecido some; número fora do limite vira o limite; texto perde controles e quebras e é cortado no tamanho máximo.
+The format is the Claude Design one, with only what Jarbas shows. Unknown fields are dropped; a number outside the limit becomes the limit; text loses control characters and line breaks and is cut at the maximum length.
 
-Raiz:
+Root:
 
-| Campo | Tipo | Padrão | Limite |
+| Field | Type | Default | Limit |
 | --- | --- | --- | --- |
-| `title` | texto | título da publicação, `<title>` do quadro principal ou o nome da pasta | 120 caracteres |
-| `boards` | objeto: arquivo → quadro | nenhum | 64 quadros |
-| `order` | lista de arquivos | os quadros em ordem alfabética | só vale quem está em `boards`; o resto entra no fim, em ordem alfabética |
-| `notes` | objeto: id → nota | nenhuma | 100 notas |
-| `pages` | lista de `{id, name}` | sem páginas | 40 páginas; `id` de 1 a 40 caracteres em `[A-Za-z0-9_-]`; `name` até 60 |
-| `launch` | `{view, file, page}` | abre o canvas inteiro | `view`: `canvas` ou `focused`; `focused` exige `file` que seja um quadro |
+| `title` | text | the publication title, the `<title>` of the main board or the folder name | 120 characters |
+| `boards` | object: file → board | none | 64 boards |
+| `order` | list of files | the boards in alphabetical order | only entries in `boards` count; the rest go at the end, in alphabetical order |
+| `notes` | object: id → note | none | 100 notes |
+| `pages` | list of `{id, name}` | no pages | 40 pages; `id` from 1 to 40 characters in `[A-Za-z0-9_-]`; `name` up to 60 |
+| `launch` | `{view, file, page}` | opens the whole canvas | `view`: `canvas` or `focused`; `focused` requires a `file` that is a board |
 
-Cada quadro em `boards` (a chave é o caminho do `.html` na pasta):
+Each board in `boards` (the key is the path of the `.html` in the folder):
 
-| Campo | Tipo | Padrão | Limite |
+| Field | Type | Default | Limit |
 | --- | --- | --- | --- |
-| `x`, `y` | número | 0 | de -1.000.000 a 1.000.000 (uma casa decimal) |
-| `w`, `h` | número | 800 e 600 | de 40 a 8000 |
-| `title` | texto | `<title>` do HTML ou o nome do arquivo | 120 caracteres |
-| `is_interactive` | `true` | `false` | só `true` vale. Marca o quadro com cliques ou animação: ganha **Reproduzir** e **Recomeçar** |
-| `expand` | `"fill"` | nenhum | só `"fill"` vale. No modo focado abre em **Preencher** (no celular abre em **Ajustar**) |
-| `page` | id de uma página de `pages` | primeira página | id que não existe vira nenhuma |
+| `x`, `y` | number | 0 | from -1,000,000 to 1,000,000 (one decimal place) |
+| `w`, `h` | number | 800 and 600 | from 40 to 8000 |
+| `title` | text | the HTML `<title>` or the file name | 120 characters |
+| `is_interactive` | `true` | `false` | only `true` counts. Marks the board as having clicks or animation: it gets **Play** and **Restart** |
+| `expand` | `"fill"` | none | only `"fill"` counts. In focused mode it opens on **Fill** (on the phone it opens on **Fit**) |
+| `page` | id of a page in `pages` | first page | an id that does not exist becomes none |
 
-Cada nota em `notes` (a chave é o id, de 1 a 40 caracteres em `[A-Za-z0-9_-]`):
+Each note in `notes` (the key is the id, 1 to 40 characters in `[A-Za-z0-9_-]`):
 
-| Campo | Tipo | Padrão | Limite |
+| Field | Type | Default | Limit |
 | --- | --- | --- | --- |
-| `kind` | `"title1"` | obrigatório | só `title1` entra; sticky e formas do editor do Claude somem |
-| `text` | texto | obrigatório | 200 caracteres; nota sem texto some |
-| `x`, `y` | número | 0 | de -1.000.000 a 1.000.000 |
-| `maxW` | número | sem largura máxima | de 40 a 40.000. O título tem uma linha de 72 px e encolhe para caber em `maxW`, até 12 px |
-| `maxH` | número | nenhum | de 20 a 4000. O Jarbas guarda, mas o app não usa |
-| `page` | id de página | primeira página | como nos quadros |
+| `kind` | `"title1"` | required | only `title1` is accepted; stickies and shapes from the Claude editor are dropped |
+| `text` | text | required | 200 characters; a note with no text is dropped |
+| `x`, `y` | number | 0 | from -1,000,000 to 1,000,000 |
+| `maxW` | number | no maximum width | from 40 to 40,000. The title has one 72 px line and shrinks to fit `maxW`, down to 12 px |
+| `maxH` | number | none | from 20 to 4000. Jarbas keeps it, but the app does not use it |
+| `page` | page id | first page | as in the boards |
 
-Regras de convivência:
+Rules that apply together:
 
-- O quadro vem do `.html` que existe na pasta. Entrada em `boards` sem arquivo some, sem aviso.
-- Um `.html` que não está em `boards` não aparece no canvas quando `boards` tem algum quadro.
-- O padrão do Claude é 80 px entre quadros na mesma linha e 120 px entre linhas.
-- O `canvas.json` acima de 1 MB é ignorado sem aviso; com JSON quebrado, a publicação falha com `canvas.json inválido: …`.
+- The board comes from the `.html` that exists in the folder. An entry in `boards` without a file is dropped, with no warning.
+- An `.html` that is not in `boards` does not appear on the canvas when `boards` has any board.
+- Claude's default is 80 px between boards in the same row and 120 px between rows.
+- A `canvas.json` above 1 MB is ignored with no warning; with broken JSON, publishing fails with `canvas.json invalid: …`.
 
-### 6.5 Exemplo completo
+### 6.5 Full example
 
-Uma pasta com dois quadros desktop (1280 x 800) e um mobile (390 x 844), um título de grupo, um link entre os quadros, um CSS e uma imagem. O guia foi verificado publicando exatamente esta pasta.
+A folder with two desktop boards (1280 x 800) and one mobile (390 x 844), a group title, a link between boards, a CSS file and an image. The guide was verified by publishing exactly this folder.
 
-Estrutura:
+Structure:
 
 ```text
-pedidos/
+orders/
   canvas.json
-  lista.html
-  detalhe.html
-  lista-mobile.html
-  estilo.css
-  marca.svg
+  list.html
+  detail.html
+  list-mobile.html
+  style.css
+  brand.svg
 ```
 
-O primeiro quadro começa em `x: 0`; o segundo em `1360` (1280 + 80); o terceiro em `2720` (1360 + 1280 + 80). O título fica acima, em `y: -160`.
+The first board starts at `x: 0`; the second at `1360` (1280 + 80); the third at `2720` (1360 + 1280 + 80). The title sits above, at `y: -160`.
 
 ```json canvas.json
 {
-  "title": "Pedidos",
+  "title": "Orders",
   "boards": {
-    "lista.html": {"x": 0, "y": 0, "w": 1280, "h": 800, "title": "Lista · Desktop", "is_interactive": true},
-    "detalhe.html": {"x": 1360, "y": 0, "w": 1280, "h": 800, "title": "Detalhe · Desktop", "is_interactive": true},
-    "lista-mobile.html": {"x": 2720, "y": 0, "w": 390, "h": 844, "title": "Lista · Mobile", "expand": "fill"}
+    "list.html": {"x": 0, "y": 0, "w": 1280, "h": 800, "title": "List · Desktop", "is_interactive": true},
+    "detail.html": {"x": 1360, "y": 0, "w": 1280, "h": 800, "title": "Detail · Desktop", "is_interactive": true},
+    "list-mobile.html": {"x": 2720, "y": 0, "w": 390, "h": 844, "title": "List · Mobile", "expand": "fill"}
   },
-  "order": ["lista.html", "detalhe.html", "lista-mobile.html"],
+  "order": ["list.html", "detail.html", "list-mobile.html"],
   "notes": {
-    "t1": {"x": 0, "y": -160, "text": "Pedidos: lista e detalhe", "kind": "title1", "maxW": 3110}
+    "t1": {"x": 0, "y": -160, "text": "Orders: list and detail", "kind": "title1", "maxW": 3110}
   }
 }
 ```
 
-```html lista.html
+```html list.html
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Pedidos · Lista</title>
-  <link rel="stylesheet" href="estilo.css">
+  <title>Orders · List</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header><img src="marca.svg" alt="" width="28" height="28"><h1>Pedidos</h1></header>
+  <header><img src="brand.svg" alt="" width="28" height="28"><h1>Orders</h1></header>
   <main>
-    <p>3 pedidos esperando conferência.</p>
+    <p>3 orders waiting for review.</p>
     <ul>
-      <li><a href="detalhe.html">Pedido 1042 · Maria Souza</a></li>
-      <li>Pedido 1041 · Caio Lima</li>
-      <li>Pedido 1039 · Ana Prado</li>
+      <li><a href="detail.html">Order 1042 · Maria Souza</a></li>
+      <li>Order 1041 · Caio Lima</li>
+      <li>Order 1039 · Ana Prado</li>
     </ul>
   </main>
 </body>
 </html>
 ```
 
-```html detalhe.html
+```html detail.html
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Pedidos · Detalhe</title>
-  <link rel="stylesheet" href="estilo.css">
+  <title>Orders · Detail</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header><img src="marca.svg" alt="" width="28" height="28"><h1>Pedido 1042</h1></header>
+  <header><img src="brand.svg" alt="" width="28" height="28"><h1>Order 1042</h1></header>
   <main>
-    <p>Maria Souza · 2 itens · aguardando conferência.</p>
-    <p><a href="lista.html">Voltar para a lista</a></p>
+    <p>Maria Souza · 2 items · waiting for review.</p>
+    <p><a href="list.html">Back to the list</a></p>
   </main>
 </body>
 </html>
 ```
 
-```html lista-mobile.html
+```html list-mobile.html
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Pedidos · Lista mobile</title>
-  <link rel="stylesheet" href="estilo.css">
+  <title>Orders · Mobile list</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body class="mobile">
-  <header><img src="marca.svg" alt="" width="28" height="28"><h1>Pedidos</h1></header>
+  <header><img src="brand.svg" alt="" width="28" height="28"><h1>Orders</h1></header>
   <main>
-    <p>3 pedidos esperando conferência.</p>
+    <p>3 orders waiting for review.</p>
     <ul>
-      <li>Pedido 1042 · Maria Souza</li>
-      <li>Pedido 1041 · Caio Lima</li>
-      <li>Pedido 1039 · Ana Prado</li>
+      <li>Order 1042 · Maria Souza</li>
+      <li>Order 1041 · Caio Lima</li>
+      <li>Order 1039 · Ana Prado</li>
     </ul>
   </main>
 </body>
 </html>
 ```
 
-```css estilo.css
+```css style.css
 body { font: 16px/1.4 system-ui, sans-serif; margin: 0; background: #fffaf5; color: #1a1a1a; }
 header { display: flex; align-items: center; gap: 12px; padding: 24px 48px; background: #ff5900; color: #fff; }
 h1 { margin: 0; font-size: 24px; }
@@ -538,234 +542,234 @@ a { color: #c24300; }
 .mobile header, .mobile main { padding: 16px; }
 ```
 
-```svg marca.svg
+```svg brand.svg
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#fff"/><path d="M16 7c3 4.5 5 7.6 5 10.2a5 5 0 0 1-10 0C11 14.6 13 11.5 16 7z" fill="#ff5900"/></svg>
 ```
 
-A sessão publica com `artifact_publish` e `path` igual à pasta (caminho absoluto). A resposta lista os quadros:
+The session publishes with `artifact_publish` and `path` set to the folder (absolute path). The answer lists the boards:
 
 ```text
-Publicado como v1. Link: http://jarbas.localhost/a/<id>
-Título: Pedidos
-Quadros: Lista · Desktop (lista.html, 1280x800); Detalhe · Desktop (detalhe.html, 1280x800); Lista · Mobile (lista-mobile.html, 390x844)
+Published as v1. Link: http://jarbas.localhost/a/<id>
+Title: Orders
+Boards: List · Desktop (list.html, 1280x800); Detail · Desktop (detail.html, 1280x800); List · Mobile (list-mobile.html, 390x844)
 ```
 
-Linhas `Ignorado: <arquivo> (<motivo>)` e `Aviso: …` só aparecem quando há o que dizer (seções 6.6 e 6.7).
+`Ignored: <file> (<reason>)` and `Warning: …` lines only appear when there is something to say (sections 6.6 and 6.7).
 
-### 6.6 O que entra no quadro e o que fica de fora
+### 6.6 What goes into the board and what stays out
 
-O quadro roda sem rede. Por isso o Jarbas embute os arquivos da pasta no HTML na hora de servir:
+The board runs with no network. So Jarbas inlines the folder's files into the HTML when it serves it:
 
-| No HTML do quadro | O que o Jarbas faz |
+| In the board HTML | What Jarbas does |
 | --- | --- |
-| `<link rel="stylesheet" href="x.css">` | Vira `<style>` com o CSS, inclusive `@import` de outro `.css` da pasta (até 3 níveis). |
-| `<script src="x.js">` | Vira script inline com o conteúdo. |
-| `<img src>`, `poster`, `srcset`, `url(...)` em CSS | Viram `data:` quando o arquivo é `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.woff2`, `.woff`, `.ttf` ou `.otf`. |
-| `<a href="outro.html">` | Fica como está: no Play, o clique abre o outro quadro (seção 6.9). |
+| `<link rel="stylesheet" href="x.css">` | Becomes `<style>` with the CSS, including `@import` of another `.css` in the folder (up to 3 levels). |
+| `<script src="x.js">` | Becomes an inline script with the content. |
+| `<img src>`, `poster`, `srcset`, `url(...)` in CSS | Become `data:` when the file is `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.woff2`, `.woff`, `.ttf` or `.otf`. |
+| `<a href="other.html">` | Stays as is: in Play, the click opens the other board (section 6.9). |
 
-O que fica de fora:
+What stays out:
 
-- Cada arquivo embutido tem de ter até 1,5 MB. Maior que isso, a referência fica como está e o recurso não carrega.
-- Se o HTML final passa de 8 MB, o Jarbas serve o HTML sem embutir nada.
-- Referência a arquivo que não está na pasta (ou fora dela) fica como está.
-- Imagem de outro site não carrega: o quadro só aceita `data:` e `blob:` em imagens.
-- Scripts só dos CDNs `cdnjs.cloudflare.com`, `cdn.jsdelivr.net/npm/`, `unpkg.com`, `cdn.tailwindcss.com` e `code.jquery.com`; estilos de `fonts.googleapis.com` e fontes de `fonts.gstatic.com`. Nenhuma outra rede (`fetch` e `XMLHttpRequest` são bloqueados).
+- Each inlined file must be up to 1.5 MB. Larger than that, the reference stays as is and the resource does not load.
+- If the final HTML goes over 8 MB, Jarbas serves the HTML without inlining anything.
+- A reference to a file that is not in the folder (or is outside it) stays as is.
+- An image from another site does not load: the board only accepts `data:` and `blob:` in images.
+- Scripts only from the CDNs `cdnjs.cloudflare.com`, `cdn.jsdelivr.net/npm/`, `unpkg.com`, `cdn.tailwindcss.com` and `code.jquery.com`; styles from `fonts.googleapis.com` and fonts from `fonts.gstatic.com`. No other network (`fetch` and `XMLHttpRequest` are blocked).
 
-Só entram na pasta estes tipos: `.html`, `.htm`, `.css`, `.js`, `.json` e as mídias acima. O que sobra vai para o relatório da publicação como `Ignorado: <caminho> (<motivo>)`:
+Only these types go into the folder: `.html`, `.htm`, `.css`, `.js`, `.json` and the media above. What is left goes into the publication report as `Ignored: <path> (<reason>)`:
 
-| Motivo | Quando |
+| Reason | When |
 | --- | --- |
-| `link simbólico` | O arquivo ou a pasta é um link simbólico. |
-| `não é arquivo comum` | Não é arquivo regular, ou tem mais de um link físico. |
-| `tipo de arquivo que o quadro não usa` | A extensão não está na lista acima. |
-| `nome com caractere fora de [A-Za-z0-9._-] ou repetido` | O nome tem espaço, acento ou outro caractere, ou repete outro arquivo (sem diferenciar maiúsculas). Nomes válidos têm até 100 caracteres e começam por letra, número ou `_`. |
-| `passa de 5 MB` | O arquivo passa de 5 MB. |
+| `symbolic link` | The file or the folder is a symbolic link. |
+| `not a regular file` | It is not a regular file, or it has more than one hard link. |
+| `file type the board does not use` | The extension is not in the list above. |
+| `name with a character outside [A-Za-z0-9._-] or duplicate` | The name has a space, an accent or another character, or repeats another file (case-insensitive). Valid names are up to 100 characters and start with a letter, number or `_`. |
+| `over 5 MB` | The file is over 5 MB. |
 
-Sem relatório, o Jarbas pula em silêncio: arquivos e pastas que começam com `.`, `node_modules`, `__pycache__`, subpastas com nome inválido e subpastas além de 3 níveis.
+With no report, Jarbas skips silently: files and folders that start with `.`, `node_modules`, `__pycache__`, subfolders with an invalid name and subfolders deeper than 3 levels.
 
-### 6.7 Limites e versões
+### 6.7 Limits and versions
 
-| Limite | Valor |
+| Limit | Value |
 | --- | --- |
-| Arquivos por pasta | 64 (acima, a publicação falha) |
-| Tamanho total da pasta | 20 MB (acima, a publicação falha) |
-| Cada arquivo | 5 MB |
-| Quadros por canvas | 64; acima de 12, vem `Aviso:` de página pesada no celular |
-| Subpastas | até 3 níveis |
-| Versões de pasta guardadas | as últimas 30. O número das versões não muda (a v31 existe, a v1 saiu); o menu mostra as 12 últimas |
-| Versões de `.html` único | todas ficam guardadas |
-| Espaço dos artefatos | acima de 500 MB, vem `Aviso:` com o tamanho e a pasta `~/.jarbas/artifacts` |
+| Files per folder | 64 (above that, publishing fails) |
+| Total folder size | 20 MB (above that, publishing fails) |
+| Each file | 5 MB |
+| Boards per canvas | 64; above 12, a `Warning:` about a heavy page on the phone comes back |
+| Subfolders | up to 3 levels |
+| Folder versions kept | the last 30. Version numbers do not change (v31 exists, v1 is gone); the menu shows the last 12 |
+| Single `.html` versions | all are kept |
+| Artifacts space | above 500 MB, a `Warning:` comes back with the size and the `~/.jarbas/artifacts` folder |
 
-Onde a pasta pode estar: dentro da sua pasta pessoal ou do rascunho das sessões (`/private/tmp/claude-<uid>`), nunca numa pasta escondida (nome que começa com `.`) nem em `~/Library`. Fora disso a publicação falha com `Só publico uma pasta dentro da sua pasta pessoal ou do rascunho das sessões (nem escondida, nem ~/Library).`
+Where the folder can be: inside your home folder or the sessions' scratch folder (`/private/tmp/claude-<uid>`), never in a hidden folder (a name that starts with `.`) or in `~/Library`. Outside that, publishing fails with `I only publish a folder inside your home folder or the sessions' scratch folder (not hidden, not ~/Library).`
 
-Outros avisos de publicação:
+Other publishing warnings:
 
-- `<arquivo>: <meta viewport> com largura fixa; o quadro já tem a largura dele (N px).`
-- Pasta sem nenhum `.html`: `A pasta não tem nenhum .html para virar quadro.`
-- Arquivo `.dc.html`: a publicação falha com `<arquivo> está no formato do editor do Claude (.dc.html), que o Jarbas não roda. Publique cada quadro como .html comum.`
+- `<file>: <meta viewport> with a fixed width; the board already has its own width (N px).`
+- A folder with no `.html`: `The folder has no .html to become a board.`
+- A `.dc.html` file: publishing fails with `<file> is in the Claude editor format (.dc.html), which Jarbas does not run. Publish each board as a regular .html.`
 
-Depois de publicar, não mexa na pasta sem querer uma versão nova: o Jarbas cria a próxima versão sozinho quando o conteúdo muda.
+After publishing, do not touch the folder unless you want a new version: Jarbas creates the next version on its own when the content changes.
 
-### 6.8 Ver, comentar e mandar para a sessão
+### 6.8 View, comment and send to the session
 
-A tela do artefato é sempre escura. O canvas mostra os quadros lado a lado, com o título de cada um em cima. No Mac, abre com tudo enquadrado; em tela estreita (até 820 px, como o iPhone), abre no primeiro quadro, pela largura.
+The artifact screen is always dark. The canvas shows the boards side by side, with each one's title on top. On the Mac, it opens with everything framed; on a narrow screen (up to 820 px, like the iPhone), it opens on the first board, fit to width.
 
-- Você vê no máximo 6 quadros vivos ao mesmo tempo (3 no celular, tela até 820 px); os outros viram uma etiqueta com o título.
-- A vista (posição e zoom) fica lembrada por artefato e por largura de tela.
-- O menu **Mais opções** (três pontos) mostra a última atualização, **Copiar link**, **Exportar**, as **Versões** e, para o dono, **Publicar também no Claude** (pede à sessão que republique no Claude Artifacts).
-- Quadro com erro de script mostra uma faixa `Erro no script: …` e, para o dono, **Pedir ao Claude para corrigir**.
+- You see at most 6 live boards at the same time (3 on the phone, screen up to 820 px); the others become a label with the title.
+- The view (position and zoom) is remembered per artifact and per screen width.
+- The **More options** menu (three dots) shows the last update, **Copy link**, **Export**, the **Versions** and, for the owner, **Also publish to Claude** (asks the session to republish to Claude Artifacts).
+- A board with a script error shows a `Script error: …` banner and, for the owner, **Ask Claude to fix**.
 
-**Comentar.** Abra o menu **Comentários** e escolha **Comentar** (ou tecle `C`, ou use a ferramenta na barra de baixo, que só aparece no Mac do dono). Clique num item ou em qualquer ponto de um quadro: abre um balão ali.
+**Comment.** Open the **Comments** menu and choose **Comment** (or press `C`, or use the tool in the bottom bar, which only appears on the owner's Mac). Click an item or any point of a board: a bubble opens there.
 
-- O comentário nasce com `@Claude` marcado e pode ter até 1000 caracteres. `⌘↵` (ou `Ctrl+Enter`) envia.
-- Com `@Claude` marcado, o comentário vai para a sessão que fez o mockup. Sem `@Claude`, fica só como comentário, para quem abrir o link. O botão `+ @Claude` e o `@Claude ×` do balão alternam.
-- Cada comentário guarda a versão em que foi feito. Se o item some numa versão nova, o número vira `?` e o comentário fica "solto".
-- O dono resolve, reabre e apaga qualquer comentário; quem comentou só apaga o próprio.
+- The comment starts with `@Claude` tagged and can have up to 1000 characters. `⌘↵` (or `Ctrl+Enter`) sends.
+- With `@Claude` tagged, the comment goes to the session that made the mockup. Without `@Claude`, it stays as a comment only, for whoever opens the link. The `+ @Claude` button and the `@Claude ×` in the bubble toggle it.
+- Each comment keeps the version it was made on. If the item disappears in a new version, the number becomes `?` and the comment is "loose".
+- The owner resolves, reopens and deletes any comment; the author only deletes their own.
 
-**Mandar para a sessão.** Os dois primeiros ficam no menu **Conversar** (topo); o terceiro, na faixa de erro do quadro. Há ainda **Mandar N para a sessão**, no painel de comentários, e **Publicar também no Claude**, em **Mais opções**. Todos mostram o texto exato antes de digitar na sessão:
+**Send to the session.** The first two are in the **Chat** menu (top); the third is in the board's error banner. There are also **Send N to the session**, in the comments panel, and **Also publish to Claude**, in **More options**. All of them show the exact text before typing in the session:
 
-| Botão | O que manda |
+| Button | What it sends |
 | --- | --- |
-| **Mandar N comentário(s) com @Claude** | Os comentários com `@Claude` que ainda não foram mandados, com a versão, o quadro e o item, mais o pedido de corrigir e publicar de novo a mesma pasta (vira a próxima versão). |
-| **Continuar** (campo "O que a sessão deve mudar?") | O seu texto sobre o artefato. |
-| **Pedir ao Claude para corrigir** | O erro de script do quadro. |
+| **Send N comment(s) with @Claude** | The comments with `@Claude` that have not been sent yet, with the version, the board and the item, plus the request to fix and publish the same folder again (it becomes the next version). |
+| **Continue** (field "What should the session change?") | Your text about the artifact. |
+| **Ask Claude to fix** | The board's script error. |
 
-Depois de conferir, **Mandar** digita na sessão (até 2000 caracteres por envio; o que não couber vai no próximo). Se a sessão que fez o artefato não está aberta, o painel oferece **Copiar comentários**. Comentários marcados `pelo link` (de quem abriu o link público) nunca vão para a sessão.
+After checking, **Send** types in the session (up to 2000 characters per send; whatever does not fit goes in the next one). If the session that made the artifact is not open, the panel offers **Copy comments**. Comments marked `via link` (from whoever opened the public link) never go to the session.
 
-Quem do seu tailnet abre o link vê e comenta, mas não enxerga as sessões nem o resto do Jarbas.
+Anyone on your tailnet who opens the link sees and comments, but does not see the sessions or the rest of Jarbas.
 
-### 6.9 Play, tela cheia e exportar
+### 6.9 Play, full screen and export
 
-- **Reproduzir** (menu da segunda barra, `⌘↵`) abre o primeiro quadro animado, ou o primeiro quadro, em play. O menu separa **Pranchetas estáticas** e **Animadas**. Nos quadros com `is_interactive`, o rótulo ganha **Reproduzir/Pausar** e **Recomeçar** (que remonta o quadro do zero).
-- No play, e no quadro aberto em tela cheia, o quadro recebe cliques. Fora disso, o canvas só arrasta e dá zoom. Um clique em `<a href="outro.html">` abre o outro quadro, já em play (só para `.html` da própria pasta). Com o modo **Comentar** ligado, o link não navega.
-- **Abrir em tela cheia** (ou duplo clique no título do quadro) abre o quadro sozinho, dentro da própria página, sem tela cheia do navegador. **Preencher** ocupa a área e rola por dentro; **Ajustar** encolhe para caber. **Voltar ao canvas** (ou `Esc`) fecha; `←` e `→` passam para o quadro anterior ou seguinte. No quadro aberto, o botão **Tela cheia** da segunda barra usa a tela cheia do navegador.
-- A URL guarda o quadro aberto: `#artboard-<arquivo>` ou `#play-<arquivo>`; `#page-<id>` abre uma página. Para um `.html` único, o quadro é `#artboard-index.html-desktop` ou `...-mobile`.
-- **Exportar** (menu **Mais opções** ou o ícone de download no rótulo do quadro) baixa o quadro como **PNG** (**1x** ou **2x**) ou **HTML**. O arquivo leva o nome `<título do artefato>-<título do quadro>.png`, sem acento, com `-` no lugar do que não for letra, número, `.`, `_` ou `-` (até 80 caracteres).
-- O PNG sai de um Chrome sem interface. O Jarbas faz um por vez, e quadro com área acima de 16.777.216 px (largura x altura x escala x escala, o mesmo que 4096 x 4096) não vira PNG (seção 9).
+- **Play** (menu in the second bar, `⌘↵`) opens the first animated board, or the first board, in play. The menu separates **Static boards** and **Animated**. On boards with `is_interactive`, the label gets **Play/Pause** and **Restart** (which remounts the board from scratch).
+- In play, and in a board opened full screen, the board receives clicks. Outside that, the canvas only drags and zooms. A click on `<a href="other.html">` opens the other board, already in play (only for `.html` files in the same folder). With **Comment** mode on, the link does not navigate.
+- **Open full screen** (or double-click the board title) opens the board alone, inside the page itself, without the browser's full screen. **Fill** takes up the area and scrolls inside; **Fit** shrinks to fit. **Back to canvas** (or `Esc`) closes; `←` and `→` go to the previous or next board. In the open board, the **Full screen** button in the second bar uses the browser's full screen.
+- The URL keeps the open board: `#artboard-<file>` or `#play-<file>`; `#page-<id>` opens a page. For a single `.html`, the board is `#artboard-index.html-desktop` or `...-mobile`.
+- **Export** (the **More options** menu or the download icon on the board label) downloads the board as **PNG** (**1x** or **2x**) or **HTML**. The file is named `<artifact title>-<board title>.png`, without accents, with `-` in place of anything that is not a letter, number, `.`, `_` or `-` (up to 80 characters).
+- The PNG comes from a headless Chrome. Jarbas makes one at a time, and a board with an area above 16,777,216 px (width x height x scale x scale, the same as 4096 x 4096) does not become a PNG (section 9).
 
-### 6.10 Compartilhar
+### 6.10 Share
 
-Todo artefato nasce privado: abre para você e para quem está no seu tailnet. O botão **Compartilhar** (só o dono vê) tem duas opções:
+Every artifact starts private: it opens for you and for whoever is on your tailnet. The **Share** button (only the owner sees it) has two options:
 
-- **Privado**: você e quem está no seu Tailscale.
-- **Qualquer um com o link**: o artefato passa a existir num servidor à parte, em `127.0.0.1:4791` (variável `JARBAS_PUBLIC_PORT`), que só conhece os artefatos compartilhados. Voltar para privado tira o link do ar na hora.
+- **Private**: you and whoever is on your Tailscale.
+- **Anyone with the link**: the artifact starts to exist on a separate server, at `127.0.0.1:4791` (the `JARBAS_PUBLIC_PORT` variable), which only knows the shared artifacts. Going back to private takes the link down immediately.
 
-Quem abre pelo link vê as versões e comenta com um nome (os nomes `dono`, `você`, `voce`, `claude` e `jarbas` são reservados). Não resolve nem apaga comentários, e o comentário nunca vai para a sessão. Limites por artefato: 20 comentários ou respostas a cada 10 minutos e 300 no total; cada pedido aceita até 8 KB. A página mostra `O conteúdo é gerado pelo usuário e não verificado.`
+Whoever opens the link sees the versions and comments with a name (the names `dono`, `você`, `voce`, `claude` and `jarbas` are reserved). They cannot resolve or delete comments, and the comment never goes to the session. Limits per artifact: 20 comments or replies every 10 minutes and 300 in total; each request accepts up to 8 KB. The page shows `The content is user-generated and unverified.`
 
-Para o link sair da sua máquina, publique a porta 4791, e só ela, por um proxy que preserve o cabeçalho `Host` (sem ele, todo comentário é recusado). Pelo Tailscale:
+For the link to leave your machine, publish port 4791, and only that one, through a proxy that preserves the `Host` header (without it, every comment is refused). Through Tailscale:
 
 ```bash
 tailscale funnel --bg --https=8443 http://127.0.0.1:4791
 ```
 
-O Jarbas monta o link com `https://<seu-mac>.<tailnet>.ts.net:8443/a/<id>` (a porta 8443 é o padrão de `JARBAS_FUNNEL_PORT`). Com outro servidor, defina `JARBAS_PUBLIC_URL=https://seu-endereco` para o botão mostrar o link certo. Sem nenhum dos dois, o campo do link fica vazio.
+Jarbas builds the link as `https://<your-mac>.<tailnet>.ts.net:8443/a/<id>` (port 8443 is the default of `JARBAS_FUNNEL_PORT`). With another server, set `JARBAS_PUBLIC_URL=https://your-address` so the button shows the right link. With neither, the link field stays empty.
 
-### 6.11 Atalhos de teclado
+### 6.11 Keyboard shortcuts
 
-Os atalhos valem na tela do artefato, fora dos campos de texto.
+The shortcuts work on the artifact screen, outside text fields.
 
-| Atalho | O que faz |
+| Shortcut | What it does |
 | --- | --- |
-| `Esc` | Fecha, nesta ordem: menu, balão em edição, balão aberto, quadro em tela cheia, modo Comentar; por fim, tira a seleção. |
-| `C` | Liga e desliga o modo **Comentar**. |
-| `V` | Ferramenta **Selecionar**. |
-| `H` | Ferramenta **Mão**. |
-| `Espaço` (segurado) | Mão temporária: arrasta o canvas. |
-| `⌘` ou `Ctrl` + `+` / `=` | Aproxima o zoom (x1,25). |
-| `⌘` ou `Ctrl` + `-` | Afasta o zoom (x0,8). |
-| `⌘` ou `Ctrl` + `0` | Zoom em 100%. |
-| `⇧1` | Enquadra todos os quadros. |
-| `⇧2` | Enquadra o quadro selecionado. |
-| `⌘` ou `Ctrl` + `Enter` | Reproduz o primeiro quadro animado (ou o primeiro quadro). |
-| `←` / `→` | No quadro aberto em tela cheia, vai para o anterior ou o seguinte. |
-| `⌘` ou `Ctrl` + `Enter` num campo de comentário | Envia o comentário ou a resposta. |
+| `Esc` | Closes, in this order: menu, bubble being edited, open bubble, board in full screen, Comment mode; finally, clears the selection. |
+| `C` | Turns **Comment** mode on and off. |
+| `V` | **Select** tool. |
+| `H` | **Hand** tool. |
+| `Space` (held) | Temporary hand: drags the canvas. |
+| `⌘` or `Ctrl` + `+` / `=` | Zooms in (x1.25). |
+| `⌘` or `Ctrl` + `-` | Zooms out (x0.8). |
+| `⌘` or `Ctrl` + `0` | Zoom to 100%. |
+| `⇧1` | Frames all boards. |
+| `⇧2` | Frames the selected board. |
+| `⌘` or `Ctrl` + `Enter` | Plays the first animated board (or the first board). |
+| `←` / `→` | In a board open full screen, goes to the previous or next one. |
+| `⌘` or `Ctrl` + `Enter` in a comment field | Sends the comment or reply. |
 
-Os atalhos de zoom e `⇧1` e `⇧2` não atuam com um quadro aberto em tela cheia; `←` e `→` só atuam nele.
+The zoom shortcuts and `⇧1` and `⇧2` do not act with a board open full screen; `←` and `→` only act there.
 
-Mouse e trackpad: a roda rola o canvas (com `⇧`, na horizontal); `⌘` ou `Ctrl` com a roda, ou a pinça, dá zoom no cursor. O zoom vai de 1% a 800%. No celular, arraste com um dedo e use a pinça.
+Mouse and trackpad: the wheel scrolls the canvas (with `⇧`, horizontally); `⌘` or `Ctrl` with the wheel, or the pinch, zooms at the cursor. Zoom goes from 1% to 800%. On the phone, drag with one finger and use the pinch.
 
-## 7. Segurança
+## 7. Security
 
-O HTML de um quadro vem de sessão, então o Jarbas não confia nele.
+The HTML of a board comes from a session, so Jarbas does not trust it.
 
-- **Origem isolada.** O quadro roda num `iframe` com `sandbox="allow-scripts allow-forms"`, sem `allow-same-origin`, e o servidor ainda manda `Content-Security-Policy: sandbox …`. O quadro fica numa origem à parte: não acessa o Jarbas nem os dados do navegador.
-- **Sem rede.** A política do quadro é `default-src 'none'`, `connect-src 'none'`, `form-action 'none'` e `frame-src 'none'`. Só carrega scripts dos CDNs, estilos e fontes do Google (lista na seção 6.6) e imagens, mídia e fontes `data:` ou `blob:`.
-- **Ponte mínima.** O que o quadro troca com a página são mensagens `postMessage`, aceitas só dos `iframe` do próprio Jarbas e só com números e textos curtos (comentários, erro de script, link entre quadros).
-- **Servidor público à parte.** Só conhece artefatos marcados **Qualquer um com o link**, relidos do disco a cada pedido. Não serve sessões, `/api/state`, nem a pasta ou a sessão de onde o mockup veio. O resto é 404.
-- **Quem pode o quê.** O servidor principal só atende o próprio Mac e quem chega pelo Tailscale com identidade. Quem do tailnet não é o dono só vê e comenta artefatos; a lista de artefatos e tudo o mais são só do dono. Toda escrita exige a origem e os cabeçalhos do app.
-- **PNG sem arquivo local nem rede.** O PNG exportado segue a mesma política do quadro: o Chrome sem interface recebe o HTML com a política embutida e resolve só os hosts permitidos; `file://` e a rede local ficam de fora. Um Chrome por vez: com ele ocupado, o pedido recebe 503 em vez de entrar numa fila (o link público também gera PNG).
-- **Pasta recusada.** Pasta escondida e `~/Library` (também escrita `~/library`, porque o APFS ignora a caixa) são recusadas; link simbólico e arquivo com mais de um link físico não entram.
-- **A miniatura do cartão é outro caminho.** A prévia que aparece no cartão da sessão sai do arquivo no disco, pelo Chrome sem interface, e não passa pela política do quadro.
+- **Isolated origin.** The board runs in an `iframe` with `sandbox="allow-scripts allow-forms"`, without `allow-same-origin`, and the server also sends `Content-Security-Policy: sandbox …`. The board sits in a separate origin: it cannot reach Jarbas or the browser's data.
+- **No network.** The board policy is `default-src 'none'`, `connect-src 'none'`, `form-action 'none'` and `frame-src 'none'`. It only loads scripts from the CDNs, styles and fonts from Google (list in section 6.6) and `data:` or `blob:` images, media and fonts.
+- **Minimal bridge.** What the board exchanges with the page is `postMessage` messages, accepted only from Jarbas's own `iframe`s and only with numbers and short texts (comments, script error, link between boards).
+- **Separate public server.** It only knows artifacts marked **Anyone with the link**, reread from disk on every request. It does not serve sessions, `/api/state`, or the folder or session the mockup came from. The rest is 404.
+- **Who can do what.** The main server only answers the Mac itself and whoever arrives through Tailscale with an identity. Anyone on the tailnet who is not the owner can only see and comment on artifacts; the artifact list and everything else is owner-only. Every write requires the app's origin and headers.
+- **PNG with no local file or network.** The exported PNG follows the same policy as the board: the headless Chrome receives the HTML with the policy embedded and resolves only the allowed hosts; `file://` and the local network stay out. One Chrome at a time: with it busy, the request gets a 503 instead of joining a queue (the public link also generates PNG).
+- **Refused folder.** A hidden folder and `~/Library` (also written `~/library`, because APFS ignores case) are refused; a symbolic link and a file with more than one hard link do not get in.
+- **The card thumbnail is another path.** The preview that shows on the session card comes from the file on disk, through the headless Chrome, and does not go through the board policy.
 
-## 8. Onde ficam os dados e comandos úteis
+## 8. Where data lives and useful commands
 
-Tudo em `~/.jarbas/` (mude com `JARBAS_HOME`). Os principais:
+Everything is in `~/.jarbas/` (change it with `JARBAS_HOME`). The main ones:
 
-| Arquivo ou pasta | O que guarda |
+| File or folder | What it stores |
 | --- | --- |
-| `escopo.json` | Os níveis de cada sessão, o nível de sessão nova, as pastas ignoradas, a chave de `continua` e a chave **Jarbas ligado**. |
-| `ajustes.json` | Os ajustes que diferem do padrão. |
-| `regras.json` | As instruções (Quando, Faça, onde vale, sombra). |
-| `sugestoes.json` e `aprendizado/` | As sugestões de **Aprender com você** e as paradas lidas. |
-| `decisions.jsonl` | O que o Jarbas decidiu ou teria decidido. |
-| `recusas.jsonl` | Por que deixou uma pendência com você. |
-| `deperto.json` | As sessões acompanhadas de perto. |
-| `cache.json` | As leituras do Haiku. |
-| `push.json`, `vapid.json` | Os aparelhos que recebem aviso e as chaves do aviso. |
-| `browser-token` | O token entre o servidor, o MCP do navegador e a extensão. |
-| `.env` | O login automático (seção 3.9). |
-| `artifacts/<id>/` | Um artefato: `meta.json`, `comments.json` e o conteúdo. Pasta: `blobs/<sha><ext>`, sem repetir o que não mudou. `.html` único: `v<N>.html`. |
-| `extension/` | A extensão copiada por `jarbas extensao`. |
-| `server.log`, `server.pid`, `server.lock` | O log, o processo que o `jarbas up` subiu e a trava de um servidor só. |
-| `servidores.json`, `pedidos/`, `abas-donas.json` | O vínculo servidor → sessão, os pedidos de correção com os prints e o dono de cada aba do grupo "Jarbas". |
+| `escopo.json` | The level of each session, the new-session level, the ignored folders, the `continua` switch and the **Jarbas on** switch. |
+| `ajustes.json` | The settings that differ from the default. |
+| `regras.json` | The rules (When, Do, where it applies, Shadow). |
+| `sugestoes.json` and `aprendizado/` | The **Learn from you** suggestions and the stops read. |
+| `decisions.jsonl` | What Jarbas decided or would have decided. |
+| `recusas.jsonl` | Why it left a pending item with you. |
+| `deperto.json` | The sessions under Watch closely. |
+| `cache.json` | The Haiku reads. |
+| `push.json`, `vapid.json` | The devices that receive notifications and the notification keys. |
+| `browser-token` | The token between the server, the browser MCP and the extension. |
+| `.env` | Auto login (section 3.9). |
+| `artifacts/<id>/` | One artifact: `meta.json`, `comments.json` and the content. Folder: `blobs/<sha><ext>`, with no repeats of what did not change. Single `.html`: `v<N>.html`. |
+| `extension/` | The extension copied by `jarbas extensao`. |
+| `server.log`, `server.pid`, `server.lock` | The log, the process `jarbas up` started and the one-server lock. |
+| `servidores.json`, `pedidos/`, `abas-donas.json` | The server → session link, the fix requests with their screenshots and the owner of each tab in the "Jarbas" group. |
 
-Variáveis de ambiente que o guia citou:
+Environment variables the guide mentioned:
 
-| Variável | Efeito |
+| Variable | Effect |
 | --- | --- |
-| `PORT` | Porta do servidor (padrão 4790). |
-| `JARBAS_PORT` | Porta que `jarbas` e o MCP procuram (padrão 4790). |
-| `JARBAS_URL` | Endereço fixo do Jarbas para o MCP, em vez de `jarbas.localhost` e `127.0.0.1:<porta>`. |
-| `JARBAS_HOME` | Pasta de dados (padrão `~/.jarbas`). |
-| `JARBAS_OWNER` | Login do Tailscale que pode responder pelo tailnet. |
-| `JARBAS_PUBLIC_PORT` | Porta do servidor do link público (padrão 4791). |
-| `JARBAS_PUBLIC_URL` | Endereço do link público, quando você mesmo publica a porta. |
-| `JARBAS_FUNNEL_PORT` | Porta HTTPS do Funnel usada para montar o link (padrão 8443). |
-| `JARBAS_SERVERS` | `portas` descobre servidores pelas portas abertas, mesmo com `srv`. |
+| `PORT` | Server port (default 4790). |
+| `JARBAS_PORT` | Port that `jarbas` and the MCP look for (default 4790). |
+| `JARBAS_URL` | Fixed Jarbas address for the MCP, instead of `jarbas.localhost` and `127.0.0.1:<port>`. |
+| `JARBAS_HOME` | Data folder (default `~/.jarbas`). |
+| `JARBAS_OWNER` | Tailscale login that can answer through the tailnet. |
+| `JARBAS_PUBLIC_PORT` | Port of the public link server (default 4791). |
+| `JARBAS_PUBLIC_URL` | Public link address, when you publish the port yourself. |
+| `JARBAS_FUNNEL_PORT` | HTTPS port of the Funnel used to build the link (default 8443). |
+| `JARBAS_SERVERS` | `portas` discovers servers by open ports, even with `srv`. |
 
-Comandos úteis:
+Useful commands:
 
 ```bash
-jarbas status                    # no ar? onde?
-jarbas logs -n 100               # as últimas 100 linhas do log
-python3 -m jarbasd state         # o estado que o app mostra, em JSON
-python3 -m jarbasd sombra        # o que ele teria feito nas sessões em Avisa
-python3 -m pytest -q tests       # os testes
+jarbas status                    # running? where?
+jarbas logs -n 100               # the last 100 lines of the log
+python3 -m jarbasd state         # the state the app shows, as JSON
+python3 -m jarbasd sombra        # what it would have done in sessions on Notify
+python3 -m pytest -q tests       # the tests
 ```
 
-Os dois `python3 -m jarbasd` rodam na pasta do repositório.
+Both `python3 -m jarbasd` commands run in the repository folder.
 
-## 9. Problemas comuns
+## 9. Common problems
 
-| O que aparece | Causa e saída |
+| What you see | Cause and fix |
 | --- | --- |
-| `O Jarbas não está no ar. Suba com: jarbas up (ou srv up na pasta do Jarbas).` (num MCP) | O servidor não responde. Rode `jarbas up`. Se falhar, `jarbas logs`. |
-| `jarbas: o servidor não subiu; veja ~/.jarbas/server.log` ou `o servidor não respondeu em 20 s` | O servidor caiu ao subir. Leia o log. Falta de `cryptography` é uma causa: `pip3 install cryptography`. |
-| `jarbas: falta o Node (npm) para compilar o app na primeira subida.` | Instale o Node. O app é compilado uma vez por versão. |
-| `jarbasd: outro servidor do Jarbas já está no ar nesta máquina` | Há um servidor só por máquina. Use o que já está no ar (`jarbas status`). |
-| `DESLIGADO: Artefatos no Jarbas está desligado em Ajustes. Publique no Claude Artifacts.` | Ligue em **Ajustes → Artefatos**. A sessão publica no Claude Artifacts até lá. |
-| `A extensão do Jarbas não está conectada no Chrome.` | Carregue a extensão (seção 2.2) e deixe o Chrome aberto. |
-| Exportar PNG responde `Não consegui gerar a imagem agora (o Chrome está ocupado ou não respondeu). Tente de novo.` (HTTP 503) | Três causas: o Chrome está ocupado com outro PNG (o Jarbas faz um por vez); o Chrome não está em `/Applications/Google Chrome.app`; a área do quadro passa de 16.777.216 px (largura x altura x escala x escala; 1280 x 800 em 2x cabe). |
-| A publicação falha com `Só publico uma pasta dentro da sua pasta pessoal ou do rascunho das sessões…` | Mova a pasta para a sua pasta pessoal (fora de pasta escondida e de `~/Library`) ou para o rascunho da sessão. |
-| `canvas.json inválido: …` | O JSON está quebrado. Valide e publique de novo. |
-| `A pasta passa de 64 arquivos.` ou `A pasta passa de 20 MB.` | Reduza a pasta. Mídia grande pode ficar de fora do quadro. |
-| Imagem ou fonte não aparece no quadro | O arquivo passa de 1,5 MB, não está na pasta, ou é uma URL de outro site (`img-src data: blob:`). Ponha o arquivo na pasta. |
-| Um quadro listado em `canvas.json` não aparece | O arquivo não existe na pasta, ou o nome tem caractere fora de `[A-Za-z0-9._-]` (veja `Ignorado:`). |
-| O `canvas.json` parece ser ignorado | Ele passa de 1 MB, ou não está na raiz da pasta. |
-| Cartão com `Responda no terminal.` | A sessão espera algo no terminal (uma permissão, por exemplo). Responda por lá. |
-| `Recusado: só o dono da máquina vê isso.` ou `só o dono da máquina responde` | Você abriu pelo tailnet com outro login. Use o login dono ou fixe `JARBAS_OWNER`. |
-| `Este link não existe ou não é mais público` | O artefato voltou para **Privado** ou foi apagado. |
-| Todo comentário pelo link público é recusado | O proxy não preserva o cabeçalho `Host`. Veja a seção 6.10. |
-| Avisos: `Bloqueados neste navegador` ou `No iPhone, abra pela Tela de Início para receber avisos.` | Libere nas configurações do site ou abra o app pela Tela de Início. |
-| `Cota semanal em N%: o Jarbas segurou o que faz sozinho.` | A cota passou do limite (padrão 80%). Suba o limite em **Ajustes** ou espere. A faixa na tela aparece sempre a partir de 80%, mesmo com outro limite. |
-| O aviso `Caí às HH:MM e voltei às HH:MM` | O Jarbas ficou fora por mais de 90 s sem ser desligado. Veja `jarbas logs`; para subir sozinho, a seção 3.10. |
+| `Jarbas is not running. Start it with: jarbas up (or srv up in the Jarbas folder).` (in an MCP) | The server is not answering. Run `jarbas up`. If it fails, `jarbas logs`. |
+| `jarbas: o servidor não subiu; veja ~/.jarbas/server.log` or `o servidor não respondeu em 20 s` | The server went down on startup. Read the log. A missing `cryptography` is one cause: `pip3 install cryptography`. |
+| `jarbas: falta o Node (npm) para compilar o app na primeira subida.` | Install Node. The app is built once per version. |
+| `jarbasd: outro servidor do Jarbas já está no ar nesta máquina` | There is one server per machine. Use the one already running (`jarbas status`). |
+| `OFF: Artifacts in Jarbas is turned off in Settings. Publish to Claude Artifacts.` | Turn it on in **Settings → Artifacts**. The session publishes to Claude Artifacts until then. |
+| `The Jarbas extension is not connected in Chrome.` | Load the extension (section 2.2) and keep Chrome open. |
+| Export PNG answers `I could not generate the image right now (Chrome is busy or did not respond). Try again.` (HTTP 503) | Three causes: Chrome is busy with another PNG (Jarbas makes one at a time); Chrome is not at `/Applications/Google Chrome.app`; the board area is over 16,777,216 px (width x height x scale x scale; 1280 x 800 at 2x fits). |
+| Publishing fails with `I only publish a folder inside your home folder or the sessions' scratch folder…` | Move the folder to your home folder (outside hidden folders and `~/Library`) or to the session scratch folder. |
+| `canvas.json invalid: …` | The JSON is broken. Validate it and publish again. |
+| `The folder has more than 64 files.` or `The folder is over 20 MB.` | Shrink the folder. Large media can stay out of the board. |
+| An image or font does not show in the board | The file is over 1.5 MB, is not in the folder, or is a URL from another site (`img-src data: blob:`). Put the file in the folder. |
+| A board listed in `canvas.json` does not show | The file does not exist in the folder, or the name has a character outside `[A-Za-z0-9._-]` (see `Ignored:`). |
+| `canvas.json` seems to be ignored | It is over 1 MB, or it is not at the root of the folder. |
+| Card with `Answer in the terminal.` | The session is waiting for something in the terminal (a permission, for example). Answer there. |
+| `Refused: only the machine owner sees this.` or `only the machine owner answers` | You opened through the tailnet with another login. Use the owner login or pin `JARBAS_OWNER`. |
+| `This link does not exist or is no longer public` | The artifact went back to **Private** or was deleted. |
+| Every comment through the public link is refused | The proxy does not preserve the `Host` header. See section 6.10. |
+| Notifications: `Blocked in this browser` or `On the iPhone, open from the Home Screen to receive notifications.` | Allow it in the site settings or open the app from the Home Screen. |
+| `Weekly quota at N%: Jarbas held what it does on its own.` | The quota went over the limit (default 80%). Raise the limit in **Settings** or wait. The banner on screen always shows from 80%, even with another limit. |
+| The notification `I went down at HH:MM and came back at HH:MM` | Jarbas was down for more than 90 s without being turned off. See `jarbas logs`; to bring it up on its own, section 3.10. |

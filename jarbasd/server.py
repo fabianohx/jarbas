@@ -12,7 +12,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import ajustes, alive, answer, aprender, artifacts, public, browser, classify, decide, deperto, goals, login, pedidos, preview, push, quota, regras, scope, servers, sessions, sessionview, summary, terminal, validate
+from . import ajustes, alive, i18n, answer, aprender, artifacts, public, browser, classify, decide, deperto, goals, login, pedidos, preview, push, quota, regras, scope, servers, sessions, sessionview, summary, terminal, validate
 from .state import build_state
 
 REFRESH_S = 10
@@ -60,7 +60,7 @@ def _retry(due, gave_up):
             if row:
                 print(f"jarbasd: retomei {s['name']}: {'ok' if row['ok'] else row.get('error')}", flush=True)
             if row and not row["ok"]:  # não deu para digitar: fica com você, e você precisa saber
-                push.send_all({"title": s["name"], "body": f"A conexão caiu e não consegui retomar: {row.get('error')}",
+                push.send_all({"title": s["name"], "body": i18n.t("The connection dropped and I could not resume: {error}", error=row.get("error")),
                                "tag": s["sessionId"], "url": "/"})
         except Exception as exc:
             print(f"jarbasd: falha ao retomar {s['name']}: {exc}", file=sys.stderr, flush=True)
@@ -70,7 +70,7 @@ def _retry(due, gave_up):
     for s in gave_up:
         row = decide.give_up(s)
         if row:
-            results = push.send_all({"title": s["name"], "body": f"A conexão caiu de novo. {row['error']}",
+            results = push.send_all({"title": s["name"], "body": i18n.t("The connection dropped again. {error}", error=row["error"]),
                                      "tag": s["sessionId"], "url": "/"})
             print(f"jarbasd: desisti de retomar {s['name']}; aviso: {results}", flush=True)
     if due or gave_up:
@@ -89,10 +89,10 @@ def _answer_auto(items):
             if row:
                 print(f"jarbasd: respondi {p['name']} com {row['answer']!r}: {'ok' if row['ok'] else row.get('error')}", flush=True)
             if row and not row["ok"]:
-                push.send_all({"title": p["name"], "body": f"Não consegui responder sozinho: {row.get('error')}",
+                push.send_all({"title": p["name"], "body": i18n.t("I could not answer on my own: {error}", error=row.get("error")),
                                "tag": p["sessionId"], "url": f"/?open={p['sessionId']}"})
             elif row and row.get("what") == "deperto-fim":  # de perto: chegou no que é seu
-                push.send_all({"title": p["name"], "body": "De perto: só falta o que é seu. Mandei os pedidos do fim; te aviso pelo card quando parar.",
+                push.send_all({"title": p["name"], "body": i18n.t("Close watch: only your part is left. I sent the closing requests; I'll tell you on the card when it stops."),
                                "tag": p["sessionId"], "url": f"/?open={p['sessionId']}"})
         except Exception as exc:
             print(f"jarbasd: falha ao responder {p['name']}: {exc}", file=sys.stderr, flush=True)
@@ -114,7 +114,7 @@ def _login(items):
             if row:
                 print(f"jarbasd: login de {p['name']} em {row['host']}: {'ok' if row['ok'] else row.get('error')}", flush=True)
             if row and not row["ok"]:
-                push.send_all({"title": p["name"], "body": f"Não consegui logar sozinho: {row.get('error')}",
+                push.send_all({"title": p["name"], "body": i18n.t("I could not log in on my own: {error}", error=row.get("error")),
                                "tag": p["sessionId"], "url": f"/?open={p['sessionId']}"})
         except Exception as exc:
             print(f"jarbasd: falha no login de {p['name']}: {exc}", file=sys.stderr, flush=True)
@@ -130,12 +130,12 @@ def _reeval_note(snap, sid):
     p = next((x for x in snap.get("pending", []) if x["sessionId"] == sid), None)
     if not p:
         line = s.get("line") or ""
-        return f"Reli: {s.get('state') or 'sem novidade'}{' · ' + line if line else ''}. Nada para responder agora."
+        return i18n.t("Reread: {state}{line}. Nothing to answer right now.", state=s.get("state") or i18n.t("nothing new"), line=" · " + line if line else "")
     if p.get("autoAnswer"):
-        return f"Reli e vou responder: “{p['autoAnswer'][:160]}”."
+        return i18n.t("Reread and I will answer: “{answer}”.", answer=p["autoAnswer"][:160])
     on = {x["sessionId"] for x in snap.get("sessions", []) if x.get("auto")}
     why = p.get("autoHeld") or decide.why_not(p, on, quota.held(snap.get("quota")))
-    return f"Reli: “{p.get('question') or ''}”. Fica com você: {why or 'não há resposta segura'}."
+    return i18n.t("Reread: “{question}”. Left to you: {why}.", question=p.get("question") or "", why=why or i18n.t("there is no safe answer"))
 
 
 def _refresh_forever():
@@ -158,7 +158,7 @@ def _refresh_forever():
                 threading.Thread(target=_answer_auto, args=(answer_now,), daemon=True).start()
             for e in deperto.sweep():  # acabou o tempo de perto: volta ao nível de antes e avisa
                 threading.Thread(target=push.send_all, args=({"title": e.get("name") or "Jarbas", "tag": e["sessionId"],
-                                 "url": f"/?open={e['sessionId']}", "body": "Acabou o tempo de acompanhar de perto. Voltei ao nível de antes."},),
+                                 "url": f"/?open={e['sessionId']}", "body": i18n.t("Close watch time is up. I went back to the previous level.")},),
                                  daemon=True).start()
                 _refresh_now.set()
             try:
@@ -176,12 +176,12 @@ def _refresh_forever():
                 snap["decided"] = [{**d, "reply": None, "verdict": "pendente"} for d in reversed(new)] + snap["decided"]
             if summary.due():
                 summary.mark()
-                threading.Thread(target=push.send_all, args=({"title": "Resumo do dia", "body": summary.text(snap), "tag": "resumo", "url": "/"},),
+                threading.Thread(target=push.send_all, args=({"title": i18n.t("Daily summary"), "body": summary.text(snap), "tag": "resumo", "url": "/"},),
                                  daemon=True).start()
             quota_now = snap.get("quota") or {}
             if decide.quota_crossed(quota_now):
                 threading.Thread(target=push.send_all, args=({"title": "Jarbas", "tag": "cota", "url": "/",
-                                 "body": f"Cota semanal em {quota_now['weekly']}%: segurei o que faço sozinho. Respostas e próximos passos ficam com você."},),
+                                 "body": i18n.t("Weekly quota at {pct}%: I held back what I do on my own. Answers and next steps are left to you.", pct=quota_now["weekly"])},),
                                  daemon=True).start()
             quiet = [p for p in snap["pending"]  # próximo passo, contexto e fechamento não avisam; travou e círculos sim
                      if p.get("source") not in {"proximo", "contexto", "fechamento"} or p.get("stuck")]
@@ -206,11 +206,11 @@ def _deliver(agent, text):
         row = next((s for s in _snapshot.get("sessions", []) if s["sessionId"] == sid), None)
         open_p = next((p for p in _snapshot.get("pending", []) if p["sessionId"] == sid), None)
     if not row:
-        raise answer.Refused("Essa sessão saiu da lista. Atualize a tela.")
+        raise answer.Refused(i18n.t("That session left the list. Refresh the screen."))
     if open_p and open_p.get("source") == "ask":
-        raise answer.Refused("Tem um diálogo de opções aberto nessa sessão. Responda nele primeiro.")
+        raise answer.Refused(i18n.t("That session has an options dialog open. Answer it first."))
     if open_p and not (open_p.get("source") in {"texto", "proximo", "circulo", "contexto", "fechamento"} and open_p.get("answerable")):
-        raise answer.Refused("Essa sessão espera algo no terminal (uma permissão, por exemplo). Responda por lá.")
+        raise answer.Refused(i18n.t("That session is waiting for something in the terminal (a permission, for example). Answer there."))
     item = {"sessionId": sid, "name": row["name"], "since": row.get("since"), "answerable": True, "source": "texto", "options": []}
     answer.send(item, agent, text=text)
 
@@ -234,7 +234,7 @@ def _deliver_queue():
             entry = {k: v for k, v in e.items() if k != "queuedAt"}
             try:
                 if not agent:
-                    raise answer.Refused("A sessão fechou antes de parar.")
+                    raise answer.Refused(i18n.t("The session closed before it stopped."))
                 _deliver(agent, e["text"])
                 _sent({**entry, "name": agent.get("name") or entry.get("name")})  # o nome de agora (a sessão pode ter sido renomeada)
                 pedidos.log({**entry, "ok": True, "late": True})
@@ -284,10 +284,10 @@ def _ref(ref, paths):
     if ref.get("artifact"):
         meta = artifacts._meta(str(ref["artifact"]))
         if not meta or not meta.get("source"):
-            raise ValueError("Esse mockup não existe mais.")
+            raise ValueError(i18n.t("That mockup no longer exists."))
         path = artifacts.main_path(meta["source"])
         if not path:
-            raise ValueError("Esse mockup não existe mais.")
+            raise ValueError(i18n.t("That mockup no longer exists."))
         return {"title": meta.get("title") or "mockup", "path": path}
     return {"path": paths["ref"]} if paths.get("ref") else None
 
@@ -298,7 +298,7 @@ def pedido(body, agents):
     name = str(body.get("server") or "")
     srv = servers.find(name) if name else servers.by_url(body.get("url"))
     if not srv:
-        return 409, {"error": "Essa tela não é de um dos servidores listados."}
+        return 409, {"error": i18n.t("That screen does not belong to any of the listed servers.")}
     url = str(body.get("url") or "")
     if servers.by_url(url, [srv]) is None:
         url = srv["url"]
@@ -306,14 +306,14 @@ def pedido(body, agents):
     if sid:
         agent = next((a for a in agents if a.get("sessionId") == sid), None)
         if not agent:
-            return 409, {"error": "Essa sessão não está mais aberta."}
+            return 409, {"error": i18n.t("That session is no longer open.")}
         cur = servers.session_for(srv["name"], agents)
         if not cur or cur.get("sessionId") != sid:
             servers.bind(srv["name"], agent)  # você escolheu: vale para os próximos pedidos desse servidor
     else:
         agent = servers.session_for(srv["name"], agents)
         if not agent:
-            return 409, {"error": "Escolha a sessão que recebe os pedidos deste servidor.", "choose": True}
+            return 409, {"error": i18n.t("Choose the session that receives this server's requests."), "choose": True}
     pts = _points(body)
     many = len(pts) > 1
     key = lambda i: f"ponto-{i}" if many else "ponto"  # noqa: E731
@@ -321,7 +321,7 @@ def pedido(body, agents):
     errors = body.get("errors") if isinstance(body.get("errors"), list) else []
     try:
         if len(pts) > 12:
-            raise ValueError("No máximo 12 pontos por pedido.")
+            raise ValueError(i18n.t("At most 12 points per request."))
         raw = {key(i): p["ponto"] for i, p in enumerate(pts, 1) if p.get("ponto")}
         raw.update(tela=body.get("tela") or (body.get("shots") or {}).get("tela"), ref=ref.get("image"))
         paths = pedidos.save_shots(raw)
@@ -331,7 +331,7 @@ def pedido(body, agents):
     except ValueError as exc:
         return 400, {"error": str(exc)}
     notes = [" ".join(str(p.get("text") or "").split()) for p in pts]
-    resumo = (notes[0] if not many else f"{len(pts)} pontos: " + " · ".join(notes))[:300]
+    resumo = (notes[0] if not many else i18n.t("{n} points: ", n=len(pts)) + " · ".join(notes))[:300]
     track = {"server": srv["name"], "url": url, "pedido": resumo, "tela": paths.get("tela"), "round": 1,
              "points": [{"text": n[:300], "selector": str(p["element"].get("selector") or "")[:400], "frame": bool(p["element"].get("frame")),
                          "antes": paths.get(key(i))} for i, (p, n) in enumerate(zip(pts, notes), 1)]}
@@ -344,16 +344,16 @@ def conferir(body, agents):
     """Você conferiu o antes e depois: {id, ok: true} fecha; {id, ok: false, text} manda o que falta para a mesma sessão."""
     e = pedidos.acomp_get(str(body.get("id") or ""))
     if not e:
-        return 404, {"error": "Esse pedido não está mais na lista."}
+        return 404, {"error": i18n.t("That request is no longer in the list.")}
     if body.get("ok") is True:
         pedidos.acomp_set(e["id"], status="ok", okAt=time.time())
         _refresh_now.set()
         return 200, {"ok": True}
     if e.get("status") not in {"conferir", "ok"}:
-        return 409, {"error": "Esse pedido ainda está com a sessão."}
+        return 409, {"error": i18n.t("That request is still with the session.")}
     agent = next((a for a in agents if a.get("sessionId") == e["sessionId"]), None)
     if not agent:
-        return 409, {"error": "A sessão desse pedido fechou."}
+        return 409, {"error": i18n.t("That request's session closed.")}
     try:
         text = pedidos.compose_again(e, body.get("text"))
     except ValueError as exc:
@@ -385,7 +385,7 @@ def _after_shots(e):
     """O "depois": recarrega a tela do pedido na aba da tela ao vivo e tira o print de cada ponto pelo mesmo seletor."""
     srv = servers.find(e.get("server") or "")
     if not srv or not srv.get("url"):
-        raise browser.Failed("O servidor saiu do ar; não deu para tirar o depois.")
+        raise browser.Failed(i18n.t("The server went offline; I could not take the after shot."))
     owner = f"tela:{e['server']}"
     tab = browser.owned(owner) or browser.open_for(srv["url"], owner, timeout=40, go=False)["tab"]
     url = e.get("url") or srv["url"]
@@ -435,8 +435,8 @@ def _check_done():
             except Exception as exc:  # noqa: BLE001 — sem o depois, o pedido ainda vai para conferir
                 got = {"error": str(exc)[:200]}
             pedidos.acomp_set(e["id"], status="conferir", doneAt=time.time(), reply=str((turn or {}).get("text") or "")[:900], **got)
-            push.send_all({"title": "Pronto para conferir", "tag": f"pedido-{e['id']}", "url": f"/#/pedido/{e['id']}",
-                           "body": f"{e.get('name') or 'A sessão'} terminou: {e.get('pedido') or ''}"[:180]})
+            push.send_all({"title": i18n.t("Ready to check"), "tag": f"pedido-{e['id']}", "url": f"/#/pedido/{e['id']}",
+                           "body": i18n.t("{name} finished: {request}", name=e.get("name") or i18n.t("The session"), request=e.get("pedido") or "")[:180]})
             _refresh_now.set()
     finally:
         _acomp_lock.release()
@@ -549,37 +549,37 @@ class Handler(BaseHTTPRequestHandler):
         if via_tailnet or host.endswith(".ts.net"):
             login = self.headers.get("Tailscale-User-Login") or ""
             if not login:
-                return None, "sem identidade Tailscale"
+                return None, i18n.t("no Tailscale identity")
             return "tailnet", login
         if host in LOCAL_HOSTS:
             return "local", None
-        return None, "endereço desconhecido"
+        return None, i18n.t("unknown address")
 
     def _may_answer(self):
         kind, who = self._who()
         if kind is None:
             return False, who
         if kind == "tailnet" and who != owner_login():
-            return False, "só o dono da máquina responde"
+            return False, i18n.t("only the machine owner can answer")
         host = self.headers.get("Host") or ""
         origin = self.headers.get("Origin") or ""
         if origin not in {f"https://{host}", f"http://{host}"}:
-            return False, "origem diferente"
+            return False, i18n.t("different origin")
         if self.headers.get("X-Jarbas") != "1" or not (self.headers.get("Content-Type") or "").startswith("application/json"):
-            return False, "pedido sem os cabeçalhos do app"
+            return False, i18n.t("request without the app headers")
         return True, ""
 
     def _extension(self, path, raw):
         """Só a extensão do Jarbas (origem fixa, cabeçalho próprio, pela máquina): página da web não forja a origem."""
         kind, _ = self._who()
         if kind != "local" or self.headers.get("Origin") != browser.EXT_ORIGIN or self.headers.get("X-Jarbas-Ext") != "1":
-            return self._json(403, {"error": "Recusado."})
+            return self._json(403, {"error": i18n.t("Refused.")})
         bid = self.headers.get("X-Jarbas-Browser")
         if path in {"/api/ext/servers", "/api/ext/bind", "/api/ext/pedido"}:  # o painel lateral da extensão
             try:
                 body = json.loads(raw or b"{}")
             except ValueError:
-                return self._json(400, {"error": "JSON inválido."})
+                return self._json(400, {"error": i18n.t("Invalid JSON.")})
             if path == "/api/ext/servers":
                 return self._json(200, servers_view())
             return self._servers_post("/api/servers/bind" if path == "/api/ext/bind" else "/api/pedido", body)
@@ -589,7 +589,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             browser.result(json.loads(raw or b"{}"), bid=bid)
         except ValueError:
-            return self._json(400, {"error": "JSON inválido."})
+            return self._json(400, {"error": i18n.t("Invalid JSON.")})
         return self._json(200, {"ok": True})
 
     def _browser(self, raw):
@@ -597,14 +597,14 @@ class Handler(BaseHTTPRequestHandler):
         import hmac
         kind, _ = self._who()
         if kind != "local" or self.headers.get("Origin") or not hmac.compare_digest(self.headers.get("X-Jarbas-Token") or "", browser.token()):
-            return self._json(403, {"error": "Recusado."})
+            return self._json(403, {"error": i18n.t("Refused.")})
         try:
             body = json.loads(raw or b"{}")
         except ValueError:
-            return self._json(400, {"error": "JSON inválido."})
+            return self._json(400, {"error": i18n.t("Invalid JSON.")})
         op = body.get("op")
         if op == "login" or not isinstance(body.get("args", {}), dict):
-            return self._json(400, {"error": "Pedido inválido."})
+            return self._json(400, {"error": i18n.t("Invalid request.")})
         args, wait = body.get("args") or {}, min(int(body.get("timeout") or 60), 120)
         try:
             if op == "open" and args.get("url") and not args.get("new"):  # a sessão reusa a aba dela no mesmo site
@@ -622,7 +622,7 @@ class Handler(BaseHTTPRequestHandler):
         limit = 12 * 1024 * 1024 if self.path.split("?", 1)[0] in big else 16384
         if length > limit:
             self.close_connection = True
-            return self._json(413, {"error": "Pedido grande demais."})
+            return self._json(413, {"error": i18n.t("Request too large.")})
         raw = self.rfile.read(length) if length else b""
         path = self.path.split("?", 1)[0]
         if path in {"/api/ext/next", "/api/ext/result", "/api/ext/servers", "/api/ext/bind", "/api/ext/pedido"}:
@@ -636,14 +636,14 @@ class Handler(BaseHTTPRequestHandler):
         if path not in {"/api/answer", "/api/push/subscribe", "/api/push/test", "/api/scope", "/api/ajustes", "/api/regras", "/api/reevaluate", "/api/goal", "/api/auto", "/api/deperto",
                         "/api/session", "/api/session/focus", "/api/session/keys", "/api/session/screen", "/api/nudge", "/api/validate", "/api/validation/shot",
                         "/api/servers/bind", "/api/pedido", "/api/pedido/conferir", "/api/tela"}:
-            return self._json(404, {"error": "não encontrado"})
+            return self._json(404, {"error": i18n.t("not found")})
         ok, why = self._may_answer()
         if not ok:
-            return self._json(403, {"error": f"Recusado: {why}."})
+            return self._json(403, {"error": i18n.t("Refused: {why}.", why=why)})
         try:
             body = json.loads(raw or b"{}")
         except ValueError:
-            return self._json(400, {"error": "JSON inválido."})
+            return self._json(400, {"error": i18n.t("Invalid JSON.")})
         if path == "/api/push/subscribe":
             try:
                 n = push.subscribe(body.get("subscription") or {}, body.get("device") or "")
@@ -675,14 +675,14 @@ class Handler(BaseHTTPRequestHandler):
         if path in {"/api/session", "/api/session/focus", "/api/session/keys", "/api/session/screen", "/api/nudge", "/api/validate", "/api/validation/shot"}:
             return self._session_page(path, body)
         if path == "/api/push/test":
-            results = push.send_all({"title": "Jarbas", "body": "Teste: os avisos estão chegando neste aparelho.",
+            results = push.send_all({"title": "Jarbas", "body": i18n.t("Test: notifications are reaching this device."),
                                      "tag": "teste", "url": "/"})
             return self._json(200, {"ok": any(200 <= r["status"] < 300 for r in results), "results": results})
         sid = body.get("sessionId")
         with _cond:
             item = next((p for p in _snapshot.get("pending", []) if p["sessionId"] == sid), None)
         if not item or item.get("since") != body.get("since"):
-            return self._json(409, {"error": "Essa pergunta mudou ou já saiu da lista. Atualize a tela."})
+            return self._json(409, {"error": i18n.t("That question changed or already left the list. Refresh the screen.")})
         agent = next((a for a in sessions.list_sessions() if a.get("sessionId") == sid), None)
         try:
             answer.send(item, agent, label=body.get("label"), text=body.get("text"), slash=item.get("source") == "contexto")
@@ -696,7 +696,7 @@ class Handler(BaseHTTPRequestHandler):
         sid = body.get("sessionId")
         agent = next((a for a in sessions.list_sessions() if a.get("sessionId") == sid), None)
         if not agent:
-            return self._json(409, {"error": "Essa sessão não está mais aberta."})
+            return self._json(409, {"error": i18n.t("That session is no longer open.")})
         classify.forget(sid)
         decide.forget_scheduled(sid)
         asked = time.monotonic()
@@ -705,19 +705,19 @@ class Handler(BaseHTTPRequestHandler):
             fresh = _cond.wait_for(lambda: _built_from >= asked, timeout=REEVAL_WAIT_S)
             snap = _snapshot
         snap_s = next((s for s in snap.get("sessions", []) if s["sessionId"] == sid), None)
-        note = _reeval_note(snap, sid) if fresh else "Ainda lendo a sessão; a tela atualiza sozinha quando terminar."
+        note = _reeval_note(snap, sid) if fresh else i18n.t("Still reading the session; the screen updates by itself when it finishes.")
         target = terminal.find(agent["pid"]) if agent.get("pid") else None
         wait = terminal.api_wait(terminal.screen(target)) if target else None
         if wait:
-            note = f"O Claude está esperando a API e tenta de novo sozinho em {wait}. É a rede ou a API; não precisa de você."
+            note = i18n.t("Claude is waiting on the API and retries by itself in {wait}. It is the network or the API; it does not need you.", wait=wait)
         elif snap_s and scope.load().get("paused"):
-            note = "O Jarbas está desligado: só reli a sessão."
+            note = i18n.t("Jarbas is off: I only reread the session.")
         elif snap_s:
             row = decide.retry_now(snap_s, scope.load().get("retry"))
             if row:
-                note = "Retomei com “continua”." if row.get("ok") else f"Não retomei: {row.get('error')}"
+                note = i18n.t("I resumed with “continue”.") if row.get("ok") else i18n.t("I did not resume: {error}", error=row.get("error"))
             elif snap_s.get("apiError") in decide.RETRY_ERRORS and not scope.load().get("retry"):
-                note = "Caiu por erro de conexão. Ligue “Retomar depois de erro de conexão” em “Atua em” para eu retomar."
+                note = i18n.t("It dropped on a connection error. Turn on “Resume after a connection error” in “Acts on” so I can resume.")
         _refresh_now.set()
         return self._json(200, {"ok": True, "note": note})
 
@@ -726,7 +726,7 @@ class Handler(BaseHTTPRequestHandler):
         sid = body.get("sessionId")
         agent = next((a for a in _agents(fresh=path == "/api/nudge") if a.get("sessionId") == sid), None)
         if not agent:
-            return self._json(409, {"error": "Essa sessão não está mais aberta."})
+            return self._json(409, {"error": i18n.t("That session is no longer open.")})
         if path == "/api/session":
             return self._json(200, {**sessionview.view(agent), "validation": validate.view(sid), "browserOn": browser.connected()})
         if path == "/api/validation/shot":
@@ -751,7 +751,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True})
         text = str(body.get("text") or "").strip()
         if not text or len(text) > 2000:
-            return self._json(400, {"error": "Escreva o que mandar (até 2000 caracteres)."})
+            return self._json(400, {"error": i18n.t("Write what to send (up to 2000 characters).")})
         try:
             _deliver(agent, text)
         except answer.Refused as exc:
@@ -764,11 +764,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/servers/bind":
             name = str(body.get("server") or "")
             if not servers.find(name):
-                return self._json(404, {"error": "Esse servidor não está mais no ar."})
+                return self._json(404, {"error": i18n.t("That server is no longer running.")})
             sid = body.get("sessionId")
             agent = next((a for a in _agents(fresh=True) if a.get("sessionId") == sid), None) if sid else None
             if sid and not agent:
-                return self._json(409, {"error": "Essa sessão não está mais aberta."})
+                return self._json(409, {"error": i18n.t("That session is no longer open.")})
             servers.bind(name, agent)
             return self._json(200, servers_view())
         code, out = pedido(body, _agents(fresh=True))
@@ -783,7 +783,7 @@ class Handler(BaseHTTPRequestHandler):
         name = str(body.get("server") or "")
         srv = servers.find(name)
         if not srv or not srv.get("url"):
-            return self._json(404, {"error": "Esse servidor não está mais no ar."})
+            return self._json(404, {"error": i18n.t("That server is no longer running.")})
         owner = f"tela:{name}"  # as abas da tela são só dela: o browser_open das sessões não reusa
         tab = browser.owned(owner)
         try:
@@ -820,7 +820,7 @@ class Handler(BaseHTTPRequestHandler):
             elif op == "login":  # a senha salva (Chrome ou ~/.jarbas/.env), pelo mesmo caminho do login automático; nunca passa pelo app
                 t = login.target(srv["url"])
                 if not t:
-                    return self._json(400, {"error": "Só telas locais."})
+                    return self._json(400, {"error": i18n.t("Local screens only.")})
                 try:
                     login.sign_in(t)
                 except login.Failed as exc:
@@ -837,14 +837,14 @@ class Handler(BaseHTTPRequestHandler):
             elif op == "reload":
                 browser.call("history", {"tab": tab, "direction": "reload"}, timeout=40)
             else:
-                return self._json(400, {"error": "Operação desconhecida."})
+                return self._json(400, {"error": i18n.t("Unknown operation.")})
             return self._json(200, {"ok": True})
         except browser.Failed as exc:
             if "não é do Jarbas" in str(exc) or "saiu" in str(exc):
                 browser.forget(tab)
             return self._json(409, {"error": str(exc)})
         except (TypeError, ValueError):
-            return self._json(400, {"error": "Pedido inválido."})
+            return self._json(400, {"error": i18n.t("Invalid request.")})
 
     def _regras(self, body):
         """{"rascunho": texto} → Quando/Faça para conferir | {quando, faca, texto, onde, sombra} cria |
@@ -856,7 +856,7 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     raise
                 except Exception as exc:  # o Haiku não respondeu: você escreve Quando e Faça na mão
-                    return self._json(502, {"error": f"O Jarbas não conseguiu ler agora ({str(exc)[:120]}). Tente de novo."})
+                    return self._json(502, {"error": i18n.t("Jarbas could not read it right now ({error}). Try again.", error=str(exc)[:120])})
             if "aprender" in body:
                 aprender.start(int(body.get("aprender") or 0), on_done=_refresh_now.set)
                 _refresh_now.set()
@@ -873,12 +873,12 @@ class Handler(BaseHTTPRequestHandler):
                 out = regras.update(str(body["id"]), body, agents)
             else:
                 if body.get("sugestao") and not aprender.has(str(body["sugestao"])):  # 2º toque antes da tela atualizar
-                    raise ValueError("Essa sugestão já foi adicionada ou descartada.")
+                    raise ValueError(i18n.t("That suggestion was already added or dismissed."))
                 out = regras.add(body, agents)
                 if body.get("sugestao"):  # veio de "Aprender": sai da lista de sugestões
                     aprender.drop(str(body["sugestao"]), dismiss=False)
         except (ValueError, TypeError) as exc:
-            return self._json(400, {"error": str(exc) if isinstance(exc, ValueError) else "Pedido inválido."})
+            return self._json(400, {"error": str(exc) if isinstance(exc, ValueError) else i18n.t("Invalid request.")})
         _refresh_now.set()
         return self._json(200, {"ok": True, "regra": out})
 
@@ -887,7 +887,7 @@ class Handler(BaseHTTPRequestHandler):
         sid = body.get("sessionId")
         if path == "/api/auto" and body.get("cancel"):
             if not decide.cancel(sid, body.get("since")):
-                return self._json(409, {"error": "Não havia resposta marcada para essa pergunta."})
+                return self._json(409, {"error": i18n.t("There was no answer marked for that question.")})
             _refresh_now.set()
             return self._json(200, {"ok": True})
         if path == "/api/deperto" and body.get("parar"):  # parar vale mesmo com a sessão já fechada
@@ -896,12 +896,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "deperto": None})
         agent = next((a for a in sessions.list_sessions() if a.get("sessionId") == sid), None)
         if not agent:
-            return self._json(409, {"error": "Essa sessão não está mais aberta. Atualize a tela."})
+            return self._json(409, {"error": i18n.t("That session is no longer open. Refresh the screen.")})
         if path == "/api/deperto":  # {sessionId, minutos|null, instrucao, fim, alvo} | {sessionId, parar}
             try:
                 e = deperto.start(agent, body.get("minutos"), body.get("instrucao") or "", body.get("fim"))
             except (ValueError, TypeError) as exc:
-                return self._json(400, {"error": str(exc) if isinstance(exc, ValueError) else "Pedido inválido."})
+                return self._json(400, {"error": str(exc) if isinstance(exc, ValueError) else i18n.t("Invalid request.")})
             if str(body.get("alvo") or "").strip():  # "escrever outro": vira o objetivo da sessão
                 goals.edit(agent, str(body["alvo"]))
             _refresh_now.set()
@@ -929,12 +929,12 @@ class Handler(BaseHTTPRequestHandler):
             elif "sessionId" in body:
                 agent = next((a for a in sessions.list_sessions() if a.get("sessionId") == body["sessionId"]), None)
                 if not agent:
-                    return self._json(409, {"error": "Essa sessão não está mais aberta. Atualize a tela."})
+                    return self._json(409, {"error": i18n.t("That session is no longer open. Refresh the screen.")})
                 scope.set_level(agent, str(body.get("level")))
             elif "ignore" in body:
                 scope.ignore(str(body["ignore"]), bool(body.get("on", True)))
             else:
-                return self._json(400, {"error": "Pedido sem mudança."})
+                return self._json(400, {"error": i18n.t("Request with no change.")})
         except ValueError as exc:
             return self._json(400, {"error": str(exc)})
         with _cond:  # o que já está aberto não vira aviso só porque entrou no escopo
@@ -950,10 +950,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if path == "/api/state":
+            i18n.seen(self.headers.get("Accept-Language"))
         if path != "/healthz" and self._who()[0] is None:  # nem local, nem tailnet com login (Funnel, DNS rebinding): nada
-            return self._json(403, {"error": "Recusado."})
+            return self._json(403, {"error": i18n.t("Refused.")})
         if self._guest() and path.startswith("/api/") and not (path == "/api/whoami" or path.startswith("/api/artifacts/")):  # a lista não: o link é o segredo
-            return self._json(403, {"error": "Recusado: só o dono da máquina vê isso."})
+            return self._json(403, {"error": i18n.t("Refused: only the machine owner sees this.")})
         if path == "/api/state":
             with _cond:
                 return self._json(200, _snapshot)
@@ -972,33 +974,33 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/pedidos/print/"):
             f = pedidos.print_file(path.rsplit("/", 1)[1])
             if not f:
-                return self._json(404, {"error": "sem print"})
+                return self._json(404, {"error": i18n.t("no screenshot")})
             return self._send(200, f.read_bytes(), "image/png" if f.suffix == ".png" else "image/jpeg", "private, max-age=86400")
         if path.startswith("/api/preview/"):
             f = preview.file_for(path.rsplit("/", 1)[1])
             if not f:
-                return self._json(404, {"error": "sem prévia"})
+                return self._json(404, {"error": i18n.t("no preview")})
             return self._send(200, f.read_bytes(), "image/png", "private, max-age=86400")
         if path == "/api/artifacts" or path.startswith("/api/artifacts/"):
             return self._artifact(path)
         if path.startswith("/api/"):
-            return self._json(404, {"error": "não encontrado"})
+            return self._json(404, {"error": i18n.t("not found")})
         return self._static()
 
     def _artifact_comment(self, raw):
         """Comentar num artefato: o dono e quem do tailnet abriu o link. O autor vem da identidade, nunca do corpo."""
         kind, who = self._who()
         if kind is None:
-            return self._json(403, {"error": f"Recusado: {who}."})
+            return self._json(403, {"error": i18n.t("Refused: {why}.", why=who)})
         host = self.headers.get("Host") or ""
         if (self.headers.get("Origin") or "") not in {f"https://{host}", f"http://{host}"}:
-            return self._json(403, {"error": "Recusado: origem diferente."})
+            return self._json(403, {"error": i18n.t("Refused: different origin.")})
         if self.headers.get("X-Jarbas") != "1" or not (self.headers.get("Content-Type") or "").startswith("application/json"):
-            return self._json(403, {"error": "Recusado: pedido sem os cabeçalhos do app."})
+            return self._json(403, {"error": i18n.t("Refused: request without the app headers.")})
         try:
             body = json.loads(raw or b"{}")
         except ValueError:
-            return self._json(400, {"error": "JSON inválido."})
+            return self._json(400, {"error": i18n.t("Invalid JSON.")})
         owner = kind == "local" or who == owner_login()
         author = (who if kind == "tailnet" else owner_login()) or "dono"
         try:
@@ -1015,12 +1017,12 @@ class Handler(BaseHTTPRequestHandler):
         """Privado ou qualquer um com o link: só o dono decide."""
         ok, why = self._may_answer()
         if not ok:
-            return self._json(403, {"error": f"Recusado: {why}."})
+            return self._json(403, {"error": i18n.t("Refused: {why}.", why=why)})
         try:
             body = json.loads(raw or b"{}")
             meta = artifacts.set_shared(str(body.get("id") or ""), body.get("shared") is True)
         except ValueError:
-            return self._json(400, {"error": "JSON inválido."})
+            return self._json(400, {"error": i18n.t("Invalid JSON.")})
         except LookupError as exc:
             return self._json(404, {"error": str(exc)})
         return self._json(200, {"shared": meta["shared"], "publicUrl": artifacts.public_url(meta["id"])})
@@ -1045,10 +1047,10 @@ class Handler(BaseHTTPRequestHandler):
             if meta:
                 meta = {**meta, "share": artifacts.tailnet_base(), "comments": artifacts.comments(parts[0]),
                         "publicUrl": artifacts.public_url(parts[0]) if not self._guest() else ""}
-            return self._json(200, meta) if meta else self._json(404, {"error": "Artefato não encontrado."})
+            return self._json(200, meta) if meta else self._json(404, {"error": i18n.t("Artifact not found.")})
         data = artifacts.served(parts[0], parts[1]) if len(parts) == 2 else None
         if data is None:
-            return self._json(404, {"error": "Versão não encontrada."})
+            return self._json(404, {"error": i18n.t("Version not found.")})
         self.send_response(200)
         for k, v in (("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(data))), ("Cache-Control", "no-store"),
                      ("Content-Security-Policy", artifacts.CSP), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer")):

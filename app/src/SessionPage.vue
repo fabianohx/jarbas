@@ -5,6 +5,7 @@ import GoalPanel from './GoalPanel.vue'
 import RulesPanel from './RulesPanel.vue'
 import DePertoDialog from './DePertoDialog.vue'
 import { clock, post } from './api.js'
+import { t, tn } from './i18n.js'
 
 const props = defineProps({
   session: { type: Object, required: true },
@@ -16,7 +17,7 @@ const props = defineProps({
   sessions: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['close', 'explain'])
-const STATE_LABEL = { espera: 'espera você', trabalhando: 'trabalhando', parada: 'parada', concluida: 'concluída' }
+const STATE_LABEL = computed(() => ({ espera: t('waiting for you'), trabalhando: t('working'), parada: t('stopped'), concluida: t('done') }))
 const ICON = { você: '❯', comando: '›_', edição: '✎', leitura: '≡', navegador: '◐', agente: '◇', web: '⌁', skill: '✦', pergunta: '?', plano: '☰', artifact: '▣', ferramenta: '·' }
 
 const view = ref(null)
@@ -128,10 +129,10 @@ const actions = computed(() => (view.value?.actions || []).slice(0, allActions.v
 const busy = computed(() => props.session.state === 'trabalhando')
 const askOpen = computed(() => props.pending?.source === 'ask')
 const why = computed(() => {
-  if (!props.canAnswer) return 'Só o dono desta máquina manda pelo app.'
-  if (props.session.scope !== 'atua') return 'O Jarbas não atua nesta sessão. Ligue em “Atua em”.'
-  if (busy.value) return 'Os atalhos voltam quando a sessão parar.'
-  if (askOpen.value) return 'Tem um diálogo de opções aberto. Responda nele primeiro.'
+  if (!props.canAnswer) return t('Only the owner of this machine can send from the app.')
+  if (props.session.scope !== 'atua') return t('Jarbas does not act on this session. Turn it on in “Acts on”.')
+  if (busy.value) return t('The shortcuts come back when the session stops.')
+  if (askOpen.value) return t('An options dialog is open. Answer it first.')
   return ''
 })
 
@@ -139,18 +140,18 @@ const goal = computed(() => props.session.goal)
 const nudges = computed(() => {
   const g = goal.value
   const next = g?.next
-  const target = g?.left?.find((l) => l.who === 'sessao')?.item || props.pending?.question || next || 'o ponto em que você parou'
+  const target = g?.left?.find((l) => l.who === 'sessao')?.item || props.pending?.question || next || t('the point where you left off')
   // commit, push, deploy e apagar dependem de você: o botão vira autorização explícita
   const yours = next && /commit|push|deploy|merge|apag|delet|produ[cç]/i.test(next)
   return [
-    { key: 'next', title: yours ? 'Autorizar o próximo' : 'Próximo passo', hint: next || 'O próximo passo em direção ao objetivo',
-      text: yours ? `Pode: ${next}. Só isso; depois me diz o que falta para o objetivo.` : next ?`Segue com o próximo passo: ${next}. Se esbarrar em commit, push ou algo que dependa de mim, para e me pergunta.`
-        : 'Segue com o próximo passo do objetivo. Se esbarrar em commit, push ou algo que dependa de mim, para e me pergunta.' },
-    { key: 'gaps', title: 'O que falta', hint: 'A sessão confere item a item e lista o que falta, sem mexer em nada',
-      text: g ? `Confere o objetivo “${g.text}” item a item contra o que já está feito e me lista o que falta, em ordem. Não mexe em nada ainda.`
-        : 'Me diz qual é o objetivo desta sessão, o que já está feito e o que falta, em ordem. Não mexe em nada ainda.' },
-    { key: 'deep', title: 'Investigar', hint: target,
-      text: `Investiga mais a fundo: ${target}. Me traz a causa, as evidências e as opções com a sua recomendação, sem mudar código ainda.` },
+    { key: 'next', title: yours ? t('Authorize the next one') : t('Next step'), hint: next || t('The next step toward the goal'),
+      text: yours ? t('Go ahead: {next}. Just that; then tell me what is left for the goal.', { next }) : next ? t('Continue with the next step: {next}. If you run into a commit, a push or anything that depends on me, stop and ask me.', { next })
+        : t('Continue with the next step of the goal. If you run into a commit, a push or anything that depends on me, stop and ask me.') },
+    { key: 'gaps', title: t('What is left'), hint: t('The session checks item by item and lists what is left, without touching anything'),
+      text: g ? t('Check the goal “{goal}” item by item against what is already done and list what is left, in order. Do not touch anything yet.', { goal: g.text })
+        : t('Tell me what this session’s goal is, what is already done and what is left, in order. Do not touch anything yet.') },
+    { key: 'deep', title: t('Investigate'), hint: target,
+      text: t('Dig deeper: {target}. Bring me the cause, the evidence and the options with your recommendation, without changing code yet.', { target }) },
   ]
 })
 
@@ -162,7 +163,7 @@ async function send(text) {
     if (['texto', 'proximo', 'circulo', 'contexto', 'fechamento'].includes(props.pending?.source)) await post('/api/answer', { sessionId: props.session.sessionId, since: props.pending.since, text })
     else await post('/api/nudge', { sessionId: props.session.sessionId, text })
     draft.value = null
-    sentOk.value = 'Mandei para a sessão.'
+    sentOk.value = t('Sent to the session.')
     setTimeout(() => (sentOk.value = ''), 8000)
     load()
   } catch (e) {
@@ -181,7 +182,7 @@ async function act(url, body, opts) {
   }
 }
 // Valida no navegador: uma sessão de QA abre o app da sessão no Chrome (abas do grupo "Jarbas") e devolve veredito e print
-const VERDICT = { rodando: 'Validando…', ok: 'Tudo certo na tela', problemas: 'Achei problemas', nao_deu: 'Não deu para validar', falhou: 'A validação falhou' }
+const VERDICT = computed(() => ({ rodando: t('Validating…'), ok: t('Everything looks right on screen'), problemas: t('Found problems'), nao_deu: t('Could not validate'), falhou: t('Validation failed') }))
 const validation = computed(() => view.value?.validation)
 const shotImg = ref('')
 let shotFor = ''
@@ -195,7 +196,7 @@ async function validateNow() {
   note.value = ''
   try { await post('/api/validate', { sessionId: props.session.sessionId }); load() } catch (e) { note.value = e.message }
 }
-const problemsText = (v) => `Validei no navegador (${v.url}): ${v.resumo || ''} Problemas: ${(v.problemas || []).map((p) => `${p.o_que} (${p.onde})`).join('; ')}. Corrige isso e me diz quando estiver pronto para validar de novo.`.slice(0, 1900)
+const problemsText = (v) => t('I validated in the browser ({url}): {summary} Problems: {problems}. Fix this and tell me when it is ready to validate again.', { url: v.url, summary: v.resumo || '', problems: (v.problemas || []).map((p) => `${p.o_que} (${p.onde})`).join('; ') }).slice(0, 1900)
 // Reavaliar espera a leitura nova (alguns segundos): o botão gira até o Jarbas dizer o que fez
 const reevalBusy = ref(false)
 async function reevaluate() {
@@ -205,10 +206,10 @@ async function reevaluate() {
 }
 const focusTerm = () => act('/api/session/focus', { sessionId: props.session.sessionId })
 // Nível do Jarbas nesta sessão (Fora · Avisa · Age), o mesmo de "Atua em"
-const LEVELS = [['fora', 'Fora', 'o Jarbas não mexe nesta sessão'], ['avisa', 'Avisa', 'sugere e avisa; quem responde é você'], ['age', 'Age', 'responde o que é seguro; nunca commit, push ou apagar']]
+const LEVELS = computed(() => [['fora', t('Off'), t('Jarbas does not touch this session')], ['avisa', t('Notify'), t('suggests and notifies; you are the one who answers')], ['age', t('Act'), t('answers what is safe; never commit, push or delete')]])
 const levelWant = ref(null)
 const level = computed(() => levelWant.value ?? props.session.level ?? (props.session.scope === 'atua' ? 'avisa' : 'fora'))
-const levelHint = computed(() => LEVELS.find(([k]) => k === level.value)?.[2] || '')
+const levelHint = computed(() => LEVELS.value.find(([k]) => k === level.value)?.[2] || '')
 watch(() => props.session.level, () => (levelWant.value = null))
 async function setLevel(l) {
   if (!props.canAnswer || props.session.scope === 'ignorada' || l === level.value) return
@@ -225,88 +226,88 @@ const left = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} mi
 const pertoDone = (msg) => { pertoOpen.value = false; note.value = msg }
 async function stopPerto() {
   stopping.value = true
-  try { await post('/api/deperto', { sessionId: props.session.sessionId, parar: true }); note.value = 'Parei de acompanhar de perto. Voltou ao nível de antes.' } catch (e) { note.value = e.message } finally { stopping.value = false }
+  try { await post('/api/deperto', { sessionId: props.session.sessionId, parar: true }); note.value = t('Stopped watching closely. Back to the previous level.') } catch (e) { note.value = e.message } finally { stopping.value = false }
 }
-const FIM_ITEMS = (f) => [f.testes && 'Testes', f.loop && `Loop de validação · ${f.loop.limpos} limpo${f.loop.limpos > 1 ? 's' : ''}, máx. ${f.loop.max}`, f.design && 'Design · frontend-design', f.clareza && 'Clareza · product-designer'].filter(Boolean)
+const FIM_ITEMS = (f) => [f.testes && t('Tests'), f.loop && t('Validation loop · {clean}, max {max}', { clean: tn(f.loop.limpos, '{n} clean run', '{n} clean runs'), max: f.loop.max }), f.design && t('Design · frontend-design'), f.clareza && t('Clarity · product-designer')].filter(Boolean)
 const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
 </script>
 
 <template>
-  <div class="spage" role="dialog" aria-modal="true" :aria-label="`Sessão ${session.name}`">
+  <div class="spage" role="dialog" aria-modal="true" :aria-label="t('Session {name}', { name: session.name })">
     <header class="sp-head">
-      <button type="button" class="close back" aria-label="Voltar" @click="emit('close')">
+      <button type="button" class="close back" :aria-label="t('Back')" @click="emit('close')">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style="stroke: var(--ink)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
       </button>
       <h1 class="sp-name">{{ session.name }}</h1>
-      <span class="tag" :class="{ quiet: session.state !== 'espera' }">{{ session.apiWait ? 'esperando a API' : STATE_LABEL[session.state] }}</span>
+      <span class="tag" :class="{ quiet: session.state !== 'espera' }">{{ session.apiWait ? t('waiting for the API') : STATE_LABEL[session.state] }}</span>
       <span class="mono sp-where">{{ home(session.cwd) }}<template v-if="view?.branch"> · {{ view.branch }}</template><template v-if="session.since"> · {{ ago(session.since) }}</template></span>
       <span class="sp-tools">
-        <button type="button" class="btn text sm reeval-btn" :disabled="!canAnswer || reevalBusy" :aria-busy="reevalBusy" @click="reevaluate"><span v-if="reevalBusy" class="rl-spin" aria-hidden="true"></span>{{ reevalBusy ? 'Relendo…' : 'Reavaliar' }}</button>
-        <button type="button" class="btn text sm" :disabled="!canAnswer" @click="focusTerm">Abrir no terminal</button>
-        <button v-if="!perto" type="button" class="btn rec sm" :disabled="!canAnswer || session.scope === 'ignorada'" :title="session.scope === 'ignorada' ? 'Pasta ignorada: o Jarbas não mexe aqui.' : 'O Jarbas responde cada parada na hora, rumo ao objetivo, por um tempo'" @click="pertoOpen = true">Acompanhar de perto</button>
+        <button type="button" class="btn text sm reeval-btn" :disabled="!canAnswer || reevalBusy" :aria-busy="reevalBusy" @click="reevaluate"><span v-if="reevalBusy" class="rl-spin" aria-hidden="true"></span>{{ reevalBusy ? t('Rereading…') : t('Reevaluate') }}</button>
+        <button type="button" class="btn text sm" :disabled="!canAnswer" @click="focusTerm">{{ t('Open in terminal') }}</button>
+        <button v-if="!perto" type="button" class="btn rec sm" :disabled="!canAnswer || session.scope === 'ignorada'" :title="session.scope === 'ignorada' ? t('Ignored folder: Jarbas does not touch it.') : t('Jarbas answers every stop right away, toward the goal, for a while')" @click="pertoOpen = true">{{ t('Watch closely') }}</button>
       </span>
     </header>
-    <section v-if="perto" class="perto-band" aria-label="Acompanhando de perto">
-      <span class="mono perto-on"><i aria-hidden="true"></i>DE PERTO</span>
-      <span class="perto-txt">{{ perto.concluir ? 'até concluir · ' : '' }}faltam {{ left(perto.restanteMin) }}<span class="mono"> · até {{ clock(perto.ate) }} · {{ perto.respostas }} resposta{{ perto.respostas === 1 ? '' : 's' }} · {{ perto.retomadas }} retomada{{ perto.retomadas === 1 ? '' : 's' }}{{ perto.enviado ? ' · pedidos do fim enviados' : '' }}</span></span>
+    <section v-if="perto" class="perto-band" :aria-label="t('Watching closely')">
+      <span class="mono perto-on"><i aria-hidden="true"></i>{{ t('CLOSELY') }}</span>
+      <span class="perto-txt">{{ perto.concluir ? t('until done') + ' · ' : '' }}{{ t('{time} left', { time: left(perto.restanteMin) }) }}<span class="mono"> · {{ t('until {time}', { time: clock(perto.ate) }) }} · {{ tn(perto.respostas, '{n} answer', '{n} answers') }} · {{ tn(perto.retomadas, '{n} resume', '{n} resumes') }}{{ perto.enviado ? ' · ' + t('end requests sent') : '' }}</span></span>
       <span class="perto-acts">
-        <button type="button" class="btn text sm" :disabled="!canAnswer" @click="pertoOpen = true">Ajustar</button>
-        <button type="button" class="btn text sm" :disabled="!canAnswer || stopping" @click="stopPerto">{{ stopping ? 'Parando…' : 'Parar' }}</button>
+        <button type="button" class="btn text sm" :disabled="!canAnswer" @click="pertoOpen = true">{{ t('Adjust') }}</button>
+        <button type="button" class="btn text sm" :disabled="!canAnswer || stopping" @click="stopPerto">{{ stopping ? t('Stopping…') : t('Stop') }}</button>
       </span>
     </section>
     <p v-if="note" class="mono note sp-note" role="status">{{ note }}</p>
 
-    <div class="sp-seg" role="tablist" aria-label="Partes da sessão">
-      <button v-for="[k, t] in [['agora', 'Agora'], ['acoes', 'Ações'], ['objetivo', 'Objetivo']]" :key="k" type="button" role="tab" :aria-selected="pane === k" :class="{ on: pane === k }" @click="pane = k">{{ t }}</button>
+    <div class="sp-seg" role="tablist" :aria-label="t('Session parts')">
+      <button v-for="[k, lb] in [['agora', t('Now')], ['acoes', t('Actions')], ['objetivo', t('Goal')]]" :key="k" type="button" role="tab" :aria-selected="pane === k" :class="{ on: pane === k }" @click="pane = k">{{ lb }}</button>
     </div>
 
     <main class="sp-main">
       <section class="sp-left">
-        <section v-if="pending" class="you-bar" :class="{ hide: pane !== 'agora' }" aria-label="Espera você">
-          <span class="mono you-tag">COM VOCÊ</span>
-          <p class="you-q">{{ pending.question }}<small v-if="PROPOSAL.includes(pending.source) && pending.proposal" class="mono">Jarbas propõe: “{{ pending.proposal }}”</small><small v-else-if="pending.context" class="mono">{{ pending.context }}</small></p>
+        <section v-if="pending" class="you-bar" :class="{ hide: pane !== 'agora' }" :aria-label="t('Waiting for you')">
+          <span class="mono you-tag">{{ t('WITH YOU') }}</span>
+          <p class="you-q">{{ pending.question }}<small v-if="PROPOSAL.includes(pending.source) && pending.proposal" class="mono">{{ t('Jarbas proposes: “{text}”', { text: pending.proposal }) }}</small><small v-else-if="pending.context" class="mono">{{ pending.context }}</small></p>
           <span class="you-acts">
             <template v-if="pending.proposal && PROPOSAL.includes(pending.source)">
-              <button type="button" class="btn rec" :disabled="!!why || sending" :title="why" @click="send(pending.proposal)">Mandar</button>
-              <button type="button" class="btn ghost" :disabled="!!why || sending" @click="draft = pending.proposal">Editar</button>
+              <button type="button" class="btn rec" :disabled="!!why || sending" :title="why" @click="send(pending.proposal)">{{ t('Send') }}</button>
+              <button type="button" class="btn ghost" :disabled="!!why || sending" @click="draft = pending.proposal">{{ t('Edit') }}</button>
             </template>
-            <button v-else type="button" class="btn rec" @click="emit('explain', pending)">Responder</button>
+            <button v-else type="button" class="btn rec" @click="emit('explain', pending)">{{ t('Answer') }}</button>
           </span>
         </section>
         <div class="term" :class="{ hide: pane !== 'agora', typing }" @focusout="(e) => { if (!e.currentTarget.contains(e.relatedTarget)) stopTyping() }">
           <div class="term-head">
             <span class="term-dot" :style="{ background: session.state === 'espera' ? '#ff5900' : session.state === 'trabalhando' ? '#7fd18b' : '#8b8b8b' }"></span>
-            <span class="mono">terminal · ao vivo · {{ session.apiWait ? 'esperando a API' : STATE_LABEL[session.state] }}</span>
+            <span class="mono">{{ t('terminal · live') }} · {{ session.apiWait ? t('waiting for the API') : STATE_LABEL[session.state] }}</span>
             <template v-if="typing">
-              <span class="mono term-on">● digitando<span class="term-on-long"> · cada tecla vai para a sessão</span></span>
-              <button type="button" class="term-btn on" @pointerdown.prevent @click="stopTyping">Parar<span class="term-on-long"> de digitar</span></button>
+              <span class="mono term-on">{{ t('● typing') }}<span class="term-on-long"> · {{ t('every key goes to the session') }}</span></span>
+              <button type="button" class="term-btn on" @pointerdown.prevent @click="stopTyping">{{ t('Stop') }}<span class="term-on-long"> {{ t('typing') }}</span></button>
             </template>
-            <button v-else type="button" class="term-btn" :disabled="!canAnswer" :title="canAnswer ? 'Digitar direto no terminal da sessão' : 'Só o dono desta máquina digita pelo app.'" @click="startTyping">
+            <button v-else type="button" class="term-btn" :disabled="!canAnswer" :title="canAnswer ? t('Type straight into the session terminal') : t('Only the owner of this machine types from the app.')" @click="startTyping">
               <svg width="14" height="10" viewBox="0 0 14 10" aria-hidden="true"><rect x="0.6" y="0.6" width="12.8" height="8.8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.1" /><path d="M3 3.5h1M6 3.5h1M9 3.5h1M4 6.5h6" stroke="currentColor" stroke-width="1.1" /></svg>
-              Digitar
+              {{ t('Type') }}
             </button>
           </div>
-          <input v-if="canAnswer" ref="keyIn" class="term-in" aria-label="Teclas para o terminal da sessão" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" @keydown="onKey" @input="onInput" />
+          <input v-if="canAnswer" ref="keyIn" class="term-in" :aria-label="t('Keys for the session terminal')" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" @keydown="onKey" @input="onInput" />
           <div ref="termEl" class="term-body mono" @click="typing ? keyIn?.focus() : startTyping()">
             <template v-if="view?.screen?.length">
               <div v-for="(l, i) in view.screen" :key="i" class="tl" :class="{ dim: l.dim, rule: /^\s*─{8,}/.test(l.t) }">{{ l.t || ' ' }}<span v-if="typing && i === caretAt" class="caret"></span></div>
             </template>
-            <p v-else-if="view" class="tl dim">Não achei o terminal desta sessão (precisa estar no Rex ou no tmux).</p>
-            <p v-else class="tl dim">{{ loadErr || 'Lendo o terminal…' }}</p>
+            <p v-else-if="view" class="tl dim">{{ t('Could not find this session’s terminal (it must be in Rex or tmux).') }}</p>
+            <p v-else class="tl dim">{{ loadErr || t('Reading the terminal…') }}</p>
           </div>
           <div v-if="typing" class="keybar">
-            <button v-for="[k, t] in KEYBAR" :key="k" type="button" class="mono" :class="{ go: k === 'enter' }" @pointerdown.prevent @click="queue({ key: k })">{{ t }}</button>
+            <button v-for="[k, lb] in KEYBAR" :key="k" type="button" class="mono" :class="{ go: k === 'enter' }" @pointerdown.prevent @click="queue({ key: k })">{{ lb }}</button>
           </div>
         </div>
         <p v-if="typing" class="mono term-hint" :class="{ hide: pane !== 'agora' }">
-          <span>Enter envia · Esc interrompe o Claude · ⇧Tab muda o modo · ⌃C cancela · o Jarbas não digita aqui enquanto isso</span>
-          <span>sair: clicar fora ou “Parar de digitar”</span>
+          <span>{{ t('Enter sends · Esc interrupts Claude · ⇧Tab changes the mode · ⌃C cancels · Jarbas does not type here meanwhile') }}</span>
+          <span>{{ t('to leave: click outside or “Stop typing”') }}</span>
         </p>
 
         <div class="sp-acts" :class="{ hide: pane !== 'acoes', shut: !actsOpen }">
           <button type="button" class="fold mono" :aria-expanded="actsOpen" @click="actsOpen = !actsOpen">
-            <span>ÚLTIMAS AÇÕES<template v-if="!actsOpen && actions[0]"> · {{ clock(actions[0].at) }} {{ actions[0].text }}</template></span>
-            <span>{{ actsOpen ? 'fechar ▾' : `ver ${view?.actions?.length || 0} ▸` }}</span>
+            <span>{{ t('LATEST ACTIONS') }}<template v-if="!actsOpen && actions[0]"> · {{ clock(actions[0].at) }} {{ actions[0].text }}</template></span>
+            <span>{{ actsOpen ? t('close ▾') : t('see {n} ▸', { n: view?.actions?.length || 0 }) }}</span>
           </button>
           <div v-for="(a, i) in actions" :key="i + a.at" class="act" :class="{ you: a.kind === 'você', idle: a.idle }">
             <span class="mono act-at">{{ clock(a.at) }}</span>
@@ -314,8 +315,8 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
             <span v-else class="mono act-kind">{{ ICON[a.kind] || '·' }} {{ a.kind }}</span>
             <span class="act-text">{{ a.text }}</span>
           </div>
-          <p v-if="view && !actions.length" class="mono">Nada no transcript ainda.</p>
-          <button v-if="(view?.actions?.length || 0) > 10" type="button" class="link left" @click="allActions = !allActions">{{ allActions ? 'Mostrar menos' : 'Mostrar mais' }}</button>
+          <p v-if="view && !actions.length" class="mono">{{ t('Nothing in the transcript yet.') }}</p>
+          <button v-if="(view?.actions?.length || 0) > 10" type="button" class="link left" @click="allActions = !allActions">{{ allActions ? t('Show less') : t('Show more') }}</button>
         </div>
       </section>
 
@@ -323,12 +324,12 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
         <div :class="{ hide: pane !== 'objetivo' }" class="sp-stack">
           <GoalPanel :item="session" :can-answer="canAnswer" :show-auto="false" compact />
           <section v-if="perto" class="block perto-fim" aria-labelledby="sp-fim">
-            <h3 id="sp-fim" class="eyebrow">No fim, o Jarbas pede</h3>
+            <h3 id="sp-fim" class="eyebrow">{{ t('At the end, Jarbas asks for') }}</h3>
             <ol v-if="FIM_ITEMS(perto.fim).length" class="perto-list">
-              <li v-for="(t, i) in FIM_ITEMS(perto.fim)" :key="t"><span class="mono">{{ i + 1 }}</span>{{ t }}<span class="mono perto-st">{{ perto.enviado ? 'pedido' : 'quando só faltar o seu' }}</span></li>
+              <li v-for="(it, i) in FIM_ITEMS(perto.fim)" :key="it"><span class="mono">{{ i + 1 }}</span>{{ it }}<span class="mono perto-st">{{ perto.enviado ? t('requested') : t('when only your part is left') }}</span></li>
             </ol>
-            <p v-else class="mono note">Nada. Quando só faltar o que é seu, o Jarbas para de insistir.</p>
-            <h3 class="eyebrow">O que o Jarbas fez de perto</h3>
+            <p v-else class="mono note">{{ t('Nothing. When only your part is left, Jarbas stops pushing.') }}</p>
+            <h3 class="eyebrow">{{ t('What Jarbas did up close') }}</h3>
             <div v-for="(l, i) in perto.log" :key="i + l.at" class="act">
               <span class="mono act-at">{{ clock(l.at) }}</span>
               <span class="act-text">{{ l.txt }}</span>
@@ -337,18 +338,18 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
         </div>
         <div :class="{ hide: pane !== 'agora' }" class="sp-stack">
           <section class="block nudges" aria-labelledby="sp-move">
-            <h3 id="sp-move" class="eyebrow">Fazer andar</h3>
+            <h3 id="sp-move" class="eyebrow">{{ t('Get it moving') }}</h3>
             <form v-if="draft !== null" class="goal-edit" @submit.prevent="send(draft)">
-              <textarea v-model="draft" rows="4" maxlength="2000" aria-label="Texto para a sessão"></textarea>
+              <textarea v-model="draft" rows="4" maxlength="2000" :aria-label="t('Text for the session')"></textarea>
               <div class="goal-edit-actions">
-                <button type="submit" class="btn rec" :disabled="!draft.trim() || !!why || sending">{{ sending ? 'Mandando…' : 'Mandar' }}</button>
-                <button type="button" class="btn text" @click="draft = null">Cancelar</button>
+                <button type="submit" class="btn rec" :disabled="!draft.trim() || !!why || sending">{{ sending ? t('Sending…') : t('Send') }}</button>
+                <button type="button" class="btn text" @click="draft = null">{{ t('Cancel') }}</button>
               </div>
             </form>
             <template v-else>
               <div class="chips">
                 <button v-for="n in nudges" :key="n.key" type="button" class="chip-btn" :disabled="!!why" :title="n.hint" @click="draft = n.text">{{ n.title }}</button>
-                <button type="button" class="chip-btn" :disabled="!canAnswer || validation?.status === 'rodando'" :title="view?.browserOn === false ? 'Ligue a extensão do Jarbas no Chrome para usar' : 'Abre o app da sessão no Chrome, confere o objetivo e traz um print'" @click="validateNow">Validar no navegador</button>
+                <button type="button" class="chip-btn" :disabled="!canAnswer || validation?.status === 'rodando'" :title="view?.browserOn === false ? t('Turn on the Jarbas extension in Chrome to use this') : t('Opens the session’s app in Chrome, checks the goal and brings back a screenshot')" @click="validateNow">{{ t('Validate in the browser') }}</button>
               </div>
             </template>
             <p v-if="sentOk" class="mono note ok" role="status">{{ sentOk }}</p>
@@ -356,37 +357,37 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
           </section>
 
           <section v-if="validation" class="block valid" aria-labelledby="sp-valid">
-            <h3 id="sp-valid" class="eyebrow">Validação no navegador</h3>
+            <h3 id="sp-valid" class="eyebrow">{{ t('Validation in the browser') }}</h3>
             <p class="mono note">{{ clock(validation.at) }} · {{ validation.url }}</p>
             <p class="valid-verdict" :class="validation.status" role="status">{{ VERDICT[validation.status] || validation.status }}</p>
-            <p v-if="validation.status === 'rodando'" class="mono note">Uma sessão de QA está navegando no app em abas do grupo “Jarbas”, em segundo plano. Leva de 1 a 3 min.</p>
+            <p v-if="validation.status === 'rodando'" class="mono note">{{ t('A QA session is browsing the app in tabs of the “Jarbas” group, in the background. It takes 1 to 3 min.') }}</p>
             <p v-if="validation.resumo" class="valid-sum">{{ validation.resumo }}</p>
             <ul v-if="validation.problemas?.length" class="valid-list">
               <li v-for="(p, i) in validation.problemas" :key="i">{{ p.o_que }} <span class="mono">· {{ p.onde }}</span></li>
             </ul>
             <p v-if="validation.error" class="mono note err">{{ validation.error }}</p>
-            <img v-if="shotImg && validation.shot" :src="'data:image/jpeg;base64,' + shotImg" alt="Print da tela validada" class="valid-shot" />
-            <button v-if="validation.problemas?.length" type="button" class="btn text" :disabled="!!why" :title="why" @click="draft = problemsText(validation)">Mandar os problemas para a sessão</button>
+            <img v-if="shotImg && validation.shot" :src="'data:image/jpeg;base64,' + shotImg" :alt="t('Screenshot of the validated screen')" class="valid-shot" />
+            <button v-if="validation.problemas?.length" type="button" class="btn text" :disabled="!!why" :title="why" @click="draft = problemsText(validation)">{{ t('Send the problems to the session') }}</button>
           </section>
         </div>
 
         <div :class="{ hide: pane !== 'objetivo' }" class="sp-stack">
           <section class="block level-row" aria-labelledby="sp-lvl">
-            <span><h3 id="sp-lvl" class="lvl-t">Jarbas nesta sessão</h3><span class="mono lvl-h">{{ levelHint }}</span></span>
-            <span class="seg" role="group" aria-label="Nível do Jarbas nesta sessão">
-              <button v-for="[k, t] in LEVELS" :key="k" type="button" :class="{ on: level === k, age: k === 'age' }" :aria-pressed="level === k" :disabled="!canAnswer || session.scope === 'ignorada'" @click="setLevel(k)">{{ t }}</button>
+            <span><h3 id="sp-lvl" class="lvl-t">{{ t('Jarbas in this session') }}</h3><span class="mono lvl-h">{{ levelHint }}</span></span>
+            <span class="seg" role="group" :aria-label="t('Jarbas level in this session')">
+              <button v-for="[k, lb] in LEVELS" :key="k" type="button" :class="{ on: level === k, age: k === 'age' }" :aria-pressed="level === k" :disabled="!canAnswer || session.scope === 'ignorada'" @click="setLevel(k)">{{ lb }}</button>
             </span>
           </section>
           <section class="block" aria-labelledby="sp-rules">
-            <h3 id="sp-rules" class="eyebrow rl-eyebrow"><span>Instruções que valem aqui</span><span class="mono">{{ (session.rules ?? []).length || '' }}</span></h3>
+            <h3 id="sp-rules" class="eyebrow rl-eyebrow"><span>{{ t('Rules that apply here') }}</span><span class="mono">{{ (session.rules ?? []).length || '' }}</span></h3>
             <RulesPanel :rules="regras" :sessions="sessions" :can-answer="canAnswer" :session="session" />
-            <p class="mono note">Todas ficam em Ajustes → Instruções.</p>
+            <p class="mono note">{{ t('All of them live in Settings → Rules.') }}</p>
           </section>
           <section v-if="decided.length" class="block">
-            <h3 class="eyebrow">O Jarbas nesta sessão hoje</h3>
+            <h3 class="eyebrow">{{ t('Jarbas in this session today') }}</h3>
             <div v-for="d in decided" :key="d.at" class="act">
               <span class="mono act-at">{{ clock(d.at) }}</span>
-              <span class="act-text">{{ d.mode === 'sombra' ? `Teria respondido “${d.answer}”` : d.gaveUp ? 'Desistiu de retomar' : d.what === 'login' ? (d.ok ? `Entrou em ${d.host} e avisou a sessão` : `Não conseguiu entrar em ${d.host}: ${d.error}`) : d.ok ? `${d.what === 'answer' ? 'Respondeu sozinho' : d.what === 'nudge' ? 'Mandou o próximo passo' : 'Retomou com'} “${d.answer}”` : `Não conseguiu digitar: ${d.error}` }}</span>
+              <span class="act-text">{{ d.mode === 'sombra' ? t('Would have answered “{answer}”', { answer: d.answer }) : d.gaveUp ? t('Gave up resuming') : d.what === 'login' ? (d.ok ? t('Logged in to {host} and told the session', { host: d.host }) : t('Could not log in to {host}: {error}', { host: d.host, error: d.error })) : d.ok ? t(d.what === 'answer' ? 'Answered on its own “{answer}”' : d.what === 'nudge' ? 'Sent the next step “{answer}”' : 'Resumed with “{answer}”', { answer: d.answer }) : t('Could not type: {error}', { error: d.error }) }}</span>
             </div>
           </section>
         </div>

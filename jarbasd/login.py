@@ -11,12 +11,23 @@ import re
 from pathlib import Path
 from urllib.parse import urlparse
 
+from . import i18n
+
 LOCAL = re.compile(r"^(localhost|127\.0\.0\.1|([a-z0-9-]+\.)+localhost)$")
 ENV = Path(os.environ.get("JARBAS_HOME", Path.home() / ".jarbas")) / ".env"
-ENV_HINT = "~/.jarbas/.env (JARBAS_LOGIN_EMAIL e JARBAS_LOGIN_SENHA)"
 
 
 SCREEN_SAID = ". A tela diz: "  # a tela de login mostrou um erro do app: o defeito é do backend, não do login
+SCREEN_SAID_EN = ". The screen says: "
+
+
+def screen_said():
+    return i18n.t(SCREEN_SAID_EN)
+
+
+def said_in(err):
+    """A mensagem de Failed traz o erro do app na tela de login (em qualquer idioma)?"""
+    return SCREEN_SAID in err or SCREEN_SAID_EN in err
 
 
 class Failed(Exception):
@@ -62,11 +73,11 @@ def sign_in(t):
 
 # ---- Senha salva no Chrome, pela extensão ----
 EXT_ERRORS = {
-    "semsenha": "O Chrome não tem senha salva para {host}. Ponha o login em " + ENV_HINT + " e vale para toda tela local.",
-    "sememail": "Abri {host}, mas não achei o campo de email.",
-    "continua": "Usei a senha salva no Chrome em {host}, mas a tela de login continua (senha salva errada?).",
-    "naolocal": "A extensão só entra em telas locais.",
-    "branco": "Abri {host}, mas a tela ficou em branco, sem o formulário de login, mesmo depois de limpar o login vencido. Veja se o app está de pé.",
+    "semsenha": "Chrome has no saved password for {host}. Put the login in {hint} and it works for every local screen.",
+    "sememail": "I opened {host}, but I could not find the email field.",
+    "continua": "I used the password saved in Chrome on {host}, but the login screen is still there (wrong saved password?).",
+    "naolocal": "The extension only signs in on local screens.",
+    "branco": "I opened {host}, but the screen went blank, with no login form, even after clearing the expired login. Check that the app is up.",
 }
 
 
@@ -83,9 +94,9 @@ def ext_sign_in(t, timeout=90):
     if out["result"] in {"logou", "ja"}:
         return out["result"]
     if cred and out["error"] == "semsenha":
-        raise Failed(f"Digitei o login de ~/.jarbas/.env em {t['host']}, mas a senha não ficou no campo.")
+        raise Failed(i18n.t("I typed the login from ~/.jarbas/.env on {host}, but the password did not stay in the field.", host=t["host"]))
     if cred and out["error"] == "continua":
-        said = f"{SCREEN_SAID}{out['detail'][:140]}" if out.get("detail") else " (senha errada?)"
-        raise Failed(f"Usei o login de ~/.jarbas/.env em {t['host']}, mas a tela de login continua{said}.")
+        said = f"{screen_said()}{out['detail'][:140]}" if out.get("detail") else i18n.t(" (wrong password?)")
+        raise Failed(i18n.t("I used the login from ~/.jarbas/.env on {host}, but the login screen is still there{said}.", host=t["host"], said=said))
     msg = EXT_ERRORS.get(out["error"])
-    raise Failed(msg.format(host=t["host"]) if msg else f"A extensão não conseguiu entrar em {t['host']}" + (f" ({out['detail']})" if out["detail"] else "") + ".")
+    raise Failed(i18n.t(msg, host=t["host"], hint=i18n.t("~/.jarbas/.env (JARBAS_LOGIN_EMAIL and JARBAS_LOGIN_SENHA)")) if msg else i18n.t("The extension could not sign in on {host}", host=t["host"]) + (f" ({out['detail']})" if out["detail"] else "") + ".")

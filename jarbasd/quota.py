@@ -3,7 +3,7 @@ import os
 import re
 import time
 
-from . import ajustes, sessions, terminal
+from . import ajustes, i18n, sessions, terminal
 
 EVERY_S = 600
 BAR_LINES = 4
@@ -58,7 +58,7 @@ def held(quota, close=False):
     """O motivo para segurar o automático, ou "". close: sessão acompanhada de perto."""
     w, limit = (quota or {}).get("weekly", 0), ajustes.get("cota")
     if close and limit < CLOSE_LIMIT:
-        return f"cota semanal em {w}% (de perto para acima de {CLOSE_LIMIT}%)" if w > CLOSE_LIMIT else ""
+        return i18n.t("weekly quota at {w}% (watching closely only above {limit}%)", w=w, limit=CLOSE_LIMIT) if w > CLOSE_LIMIT else ""
     if quota and w >= limit:
-        return f"cota semanal em {w}% (limite {limit}%)"
+        return i18n.t("weekly quota at {w}% (limit {limit}%)", w=w, limit=limit)
     return ""

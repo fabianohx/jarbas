@@ -7,6 +7,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { clock, post } from './api.js'
 import DrawShot from './DrawShot.vue'
 import { flatten, shrink } from './draw.js'
+import { t, tn } from './i18n.js'
 
 const props = defineProps({ canAnswer: Boolean, selected: { type: String, default: null }, pedido: { type: String, default: null } })
 const emit = defineEmits(['open', 'pedido'])
@@ -14,7 +15,7 @@ const emit = defineEmits(['open', 'pedido'])
 const data = ref(null)
 const err = ref('')
 const msg = ref(null)
-const STATUS = { busy: 'trabalhando', idle: 'parada', waiting: 'espera você' }
+const STATUS = { busy: 'working', idle: 'idle', waiting: 'waiting for you' }
 const kind = (repo) => (/^nectar-reloaded/.test(repo) ? 'vue' : /^nectarcrm/.test(repo) ? 'crm' : repo.replace(/^nectar-?/, '') || repo)
 
 async function load() {
@@ -24,7 +25,7 @@ async function load() {
     data.value = await r.json()
     err.value = ''
   } catch {
-    err.value = 'Não consegui ler os servidores do srv.'
+    err.value = t('Could not read the srv servers.')
   }
 }
 const groups = computed(() => {
@@ -225,7 +226,7 @@ const boxStyle = (p) => {
 const errSummary = computed(() => {
   const net = errors.value.filter((e) => / → /.test(e)).length
   const con = errors.value.length - net
-  return [con && `${con} erro${con > 1 ? 's' : ''} no console`, net && `${net} requisiç${net > 1 ? 'ões' : 'ão'} com falha`].filter(Boolean).join(' · ')
+  return [con && tn(con, '{n} console error', '{n} console errors'), net && tn(net, '{n} failed request', '{n} failed requests')].filter(Boolean).join(' · ')
 })
 function cancel() { points.value = []; openPt.value = 0; errors.value = []; refAtt.value = null; refMenu.value = false; sid.value = ''; showWhat.value = false }
 function drop(i) {
@@ -259,7 +260,7 @@ async function send() {
     const refBody = refAtt.value?.artifact ? { artifact: refAtt.value.artifact } : refAtt.value?.image ? { image: refAtt.value.image } : undefined
     const r = await post('/api/pedido', { server: props.selected, url: points.value[0].pick.url, sessionId: sid.value || undefined,
       points: pts, tela: last.shots.tela, errors: errors.value, ref: refBody })
-    msg.value = { text: r.queued ? `${r.session} está trabalhando: mando quando ela parar.` : `Mandei para ${r.session}. Te aviso quando der para conferir.` }
+    msg.value = { text: r.queued ? t('{session} is working: I will send it when it stops.', { session: r.session }) : t('Sent to {session}. I will let you know when it is ready to check.', { session: r.session }) }
     picking.value = false
     cancel()
     load()
@@ -278,7 +279,7 @@ function measure() {
 function onKey(e) { if (e.key === 'Escape' && picking.value) picking.value = false }
 
 // ---- antes e depois ----
-const ST = { trabalhando: 'trabalhando', conferindo: 'tirando o depois', conferir: 'conferir', ok: 'ficou bom', fila: 'na fila', fechou: 'sessão fechou' }
+const ST = { trabalhando: 'working', conferindo: 'taking the after', conferir: 'to check', ok: 'looks good', fila: 'queued', fechou: 'session closed' }
 const acomp = computed(() => data.value?.acomp ?? [])
 const ped = computed(() => acomp.value.find((e) => e.id === props.pedido) ?? null)
 const cmpPt = ref(0)
@@ -294,7 +295,7 @@ async function verdict(ok) {
   judging.value = true
   try {
     const r = await post('/api/pedido/conferir', ok ? { id: ped.value.id, ok: true } : { id: ped.value.id, ok: false, text: again.value.trim() })
-    msg.value = { text: ok ? 'Fechado. Ficou bom.' : r.queued ? `${r.session} está trabalhando: mando quando ela parar.` : `Reenviei para ${r.session}.` }
+    msg.value = { text: ok ? t('Closed. Looks good.') : r.queued ? t('{session} is working: I will send it when it stops.', { session: r.session }) : t('Resent to {session}.', { session: r.session }) }
     again.value = ''
     await load()
   } catch (e) {
@@ -326,61 +327,61 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="sv" :class="{ open: !!selected || !!pedido }">
-    <aside class="sv-list" aria-label="Servidores do srv">
+    <aside class="sv-list" :aria-label="t('Servers in srv')">
       <p v-if="err" class="sv-msg err">{{ err }}</p>
-      <p v-else-if="!data" class="mono sv-empty">Carregando…</p>
+      <p v-else-if="!data" class="mono sv-empty">{{ t('Loading…') }}</p>
       <template v-else>
         <template v-if="acomp.length">
-          <div class="sv-grp"><span class="nm">Pedidos</span></div>
+          <div class="sv-grp"><span class="nm">{{ t('Requests') }}</span></div>
           <button v-for="e in acomp.slice(0, 6)" :key="e.id" type="button" class="fi" :class="{ on: e.id === pedido }" @click="emit('pedido', e.id)">
             <span class="fi-t">{{ e.pedido }}</span>
-            <small class="mono"><span class="st" :class="e.status">{{ ST[e.status] ?? e.status }}</span>{{ e.name }} · {{ clock(e.sentAt * 1000) }}<template v-if="e.round > 1"> · {{ e.round }}ª vez</template></small>
+            <small class="mono"><span class="st" :class="e.status">{{ t(ST[e.status] ?? e.status) }}</span>{{ e.name }} · {{ clock(e.sentAt * 1000) }}<template v-if="e.round > 1"> · {{ t('attempt {n}', { n: e.round }) }}</template></small>
           </button>
         </template>
         <template v-for="g in groups.list" :key="g.who.sessionId">
-          <div class="sv-grp"><span class="nm">{{ g.who.name }}</span><span class="st mono">● {{ STATUS[g.who.status] ?? g.who.status }}</span></div>
+          <div class="sv-grp"><span class="nm">{{ g.who.name }}</span><span class="st mono">● {{ t(STATUS[g.who.status] ?? g.who.status) }}</span></div>
           <button v-for="s in g.items" :key="s.name" type="button" class="sv-row" :class="{ on: s.name === selected }" :title="s.url" @click="emit('open', s.name)">
             <span class="dot" :class="{ off: s.state !== 'no ar' }"></span><span class="u">{{ s.name }}</span><span class="k">{{ s.state === 'no ar' ? kind(s.repo) : s.state }}</span>
           </button>
         </template>
         <template v-if="groups.loose.length">
-          <div class="sv-grp"><span class="nm">sem sessão aberta</span></div>
+          <div class="sv-grp"><span class="nm">{{ t('No open session') }}</span></div>
           <template v-for="s in groups.loose" :key="s.name">
             <button type="button" class="sv-row" :class="{ on: s.name === selected }" :title="s.url" @click="emit('open', s.name)">
               <span class="dot" :class="{ off: s.state !== 'no ar' }"></span><span class="u">{{ s.name }}</span><span class="k">{{ s.state === 'no ar' ? kind(s.repo) : s.state }}</span>
             </button>
             <div v-if="s.state === 'no ar' && data.sessions.length && canAnswer" class="sv-note">
-              <b v-if="s.owner && s.owner !== 'terminal'">{{ s.ownerOpen ? `A sessão que subiu este servidor (${s.owner}) não recebe pedidos pelo Jarbas.` : `${s.owner} foi fechada.` }}</b>
-              <b v-else>Servidor subido no terminal.</b>
-              {{ s.suggest[0] ? ` Parece ser da sessão ${s.suggest[0].name}.` : ' Escolha a sessão que recebe os pedidos dele.' }}
+              <b v-if="s.owner && s.owner !== 'terminal'">{{ s.ownerOpen ? t('The session that started this server ({owner}) does not receive requests through Jarbas.', { owner: s.owner }) : t('{owner} was closed.', { owner: s.owner }) }}</b>
+              <b v-else>{{ t('Server started from the terminal.') }}</b>
+              {{ s.suggest[0] ? t('Looks like it belongs to session {name}.', { name: s.suggest[0].name }) : t('Choose the session that receives its requests.') }}
               <div class="row">
-                <button v-if="s.suggest[0]" type="button" class="sb p" @click="bind(s.name, s.suggest[0].sessionId)">Vincular</button>
-                <select aria-label="Escolher a sessão" @change="(e) => e.target.value && bind(s.name, e.target.value)">
-                  <option value="">{{ s.suggest[0] ? 'Escolher outra' : 'Escolher a sessão…' }}</option>
+                <button v-if="s.suggest[0]" type="button" class="sb p" @click="bind(s.name, s.suggest[0].sessionId)">{{ t('Link') }}</button>
+                <select :aria-label="t('Choose the session')" @change="(e) => e.target.value && bind(s.name, e.target.value)">
+                  <option value="">{{ s.suggest[0] ? t('Choose another') : t('Choose a session…') }}</option>
                   <option v-for="x in data.sessions" :key="x.sessionId" :value="x.sessionId">{{ x.name }}</option>
                 </select>
               </div>
             </div>
           </template>
         </template>
-        <p v-if="!data.servers.length" class="sv-empty">Nenhum servidor no srv. Suba um com <code>srv up</code> na pasta do projeto.</p>
+        <p v-if="!data.servers.length" class="sv-empty">{{ t('No servers in srv. Start one with') }} <code>srv up</code> {{ t('in the project folder.') }}</p>
       </template>
     </aside>
 
-    <section class="sv-live" aria-label="Tela ao vivo">
+    <section class="sv-live" :aria-label="t('Live screen')">
       <template v-if="cur">
         <div class="sv-bar">
-          <button type="button" class="sb icon only-m" aria-label="Voltar para a lista" @click="emit('open', null)">‹</button>
+          <button type="button" class="sb icon only-m" :aria-label="t('Back to the list')" @click="emit('open', null)">‹</button>
           <span v-if="cur.session" class="chip"><span class="d"></span>{{ cur.session.name }}</span>
           <div class="where">
             <b class="only-m">{{ cur.session?.name ?? cur.name }}</b>
-            <span class="mono">{{ cur.name }} · {{ liveErr ? 'parada' : shot ? 'ao vivo' : 'abrindo…' }}</span>
+            <span class="mono">{{ cur.name }} · {{ liveErr ? t('stopped') : shot ? t('live') : t('opening…') }}</span>
           </div>
           <template v-if="canAnswer">
-            <button type="button" class="sb icon only-d" title="Voltar" aria-label="Voltar" @click="act('back')">‹</button>
-            <button type="button" class="sb icon only-d" title="Recarregar" aria-label="Recarregar" @click="act('reload')">↻</button>
-            <button type="button" class="sb icon" :class="{ on: typing }" title="Digitar na tela" aria-label="Digitar na tela" @click="typing = !typing">Aa</button>
-            <span class="sizes" role="group" aria-label="Tamanho da aba no Mac">
+            <button type="button" class="sb icon only-d" :title="t('Back')" :aria-label="t('Back')" @click="act('back')">‹</button>
+            <button type="button" class="sb icon only-d" :title="t('Reload')" :aria-label="t('Reload')" @click="act('reload')">↻</button>
+            <button type="button" class="sb icon" :class="{ on: typing }" :title="t('Type on screen')" :aria-label="t('Type on screen')" @click="typing = !typing">Aa</button>
+            <span class="sizes" role="group" :aria-label="t('Tab size on the Mac')">
               <button v-for="z in SIZES" :key="z.w" type="button" :class="{ on: size === z.w }" :aria-pressed="size === z.w" :title="`${z.w}×${z.h}`" @click="setSize(z)">
                 <svg v-if="z.k === 'm'" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3.5" y="1" width="5" height="10" rx="1" /></svg>
                 <svg v-else-if="z.k === 't'" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="1" width="8" height="10" rx="1" /></svg>
@@ -388,31 +389,31 @@ onBeforeUnmount(() => {
               </button>
             </span>
             <button type="button" class="sb p" :class="{ on: picking }" @click="picking = !picking">
-              <span class="cur"></span>{{ picking ? `Selecionando${points.length ? ' · ' + points.length : ''}` : points.length ? `+ ponto · ${points.length}` : 'Selecionar' }}
+              <span class="cur"></span>{{ picking ? (points.length ? t('Selecting · {n}', { n: points.length }) : t('Selecting')) : points.length ? t('+ point · {n}', { n: points.length }) : t('Select') }}
             </button>
           </template>
         </div>
         <form v-if="typing" class="sv-type" @submit.prevent="sendTyped(true)">
-          <input v-model="typed" class="mono" placeholder="Digita no campo em foco da tela (nunca senha)" autocomplete="off" />
-          <button type="button" class="sb" @click="sendTyped(false)">Digitar</button>
-          <button type="submit" class="sb p">Digitar + Enter</button>
-          <button type="button" class="sb" :disabled="busyLogin" title="Entra com a senha salva no Chrome ou em ~/.jarbas/.env" @click="signIn">{{ busyLogin ? 'Entrando…' : 'Entrar com a senha salva' }}</button>
+          <input v-model="typed" class="mono" :placeholder="t('Type into the focused field on screen (never a password)')" autocomplete="off" />
+          <button type="button" class="sb" @click="sendTyped(false)">{{ t('Type') }}</button>
+          <button type="submit" class="sb p">{{ t('Type + Enter') }}</button>
+          <button type="button" class="sb" :disabled="busyLogin" :title="t('Signs in with the password saved in Chrome or in ~/.jarbas/.env')" @click="signIn">{{ busyLogin ? t('Signing in…') : t('Sign in with saved password') }}</button>
         </form>
         <p v-if="liveErr" class="sv-msg err">{{ liveErr }}</p>
         <p v-if="msg" class="sv-msg" :class="{ err: msg.err }" role="status">{{ msg.text }}</p>
         <div ref="stage" class="stage" :class="{ picking }" @wheel="onWheel">
-          <img v-if="shot" ref="img" :src="shot.src" alt="Tela ao vivo do servidor" draggable="false"
+          <img v-if="shot" ref="img" :src="shot.src" :alt="t('Live screen of the server')" draggable="false"
                @load="measure" @click="onClick" @touchstart.passive="onTouchStart" @touchend="onTouchEnd" />
-          <p v-else-if="!liveErr" class="mono sv-empty">Abrindo a aba no Chrome do Mac…</p>
+          <p v-else-if="!liveErr" class="mono sv-empty">{{ t('Opening the tab in Chrome on the Mac…') }}</p>
           <template v-for="(p, i) in points" :key="i">
             <span class="ebox" :class="{ cur: i === openPt }" :style="boxStyle(p)"></span>
             <span class="pin on-stage" :class="{ cur: i === openPt }" :style="pinStyle(p)">{{ i + 1 }}</span>
           </template>
-          <p v-if="shot" class="hint" :class="{ beside: points.length }">{{ choosing ? 'Lendo o elemento…' : picking ? (points.length ? 'Toque em mais um ponto · Esc termina' : 'Toque no elemento que quer corrigir') : points.length ? 'Selecionar para mais um ponto' : 'Toque clica na tela · Selecionar escolhe um elemento' }}</p>
-        <div v-if="points.length" class="sv-sheet" role="dialog" aria-label="Pedido de correção" @wheel.stop @click.stop>
+          <p v-if="shot" class="hint" :class="{ beside: points.length }">{{ choosing ? t('Reading the element…') : picking ? (points.length ? t('Tap another point · Esc to finish') : t('Tap the element you want to fix')) : points.length ? t('Select to add another point') : t('Tap clicks on the screen · Select picks an element') }}</p>
+        <div v-if="points.length" class="sv-sheet" role="dialog" :aria-label="t('Fix request')" @wheel.stop @click.stop>
           <div class="grab only-m"></div>
-          <div class="sh-h"><b>Pedido</b><small class="mono">{{ points.length }} ponto{{ points.length > 1 ? 's' : '' }}</small>
-            <button v-if="!picking && points.length < 12" type="button" class="lnk" @click="picking = true">+ ponto</button></div>
+          <div class="sh-h"><b>{{ t('Request') }}</b><small class="mono">{{ tn(points.length, '{n} point', '{n} points') }}</small>
+            <button v-if="!picking && points.length < 12" type="button" class="lnk" @click="picking = true">{{ t('+ point') }}</button></div>
           <div class="sh-b">
             <div v-for="(p, i) in points" :key="i" class="pt" :class="{ open: i === openPt }" @click="openPt = i">
               <span class="pin">{{ i + 1 }}</span>
@@ -420,59 +421,59 @@ onBeforeUnmount(() => {
                 <div class="s mono" :title="p.pick.element.selector">{{ where(p.pick.element) }}</div>
                 <template v-if="i === openPt">
                   <DrawShot v-if="shotOf(p)" :src="shotOf(p)" :strokes="p.strokes" />
-                  <textarea id="sv-text" v-model="p.text" :placeholder="`O que corrigir no ponto ${i + 1}?`" @keydown.meta.enter="send" @keydown.ctrl.enter="send"></textarea>
+                  <textarea id="sv-text" v-model="p.text" :placeholder="t('What to fix at point {n}?', { n: i + 1 })" @keydown.meta.enter="send" @keydown.ctrl.enter="send"></textarea>
                 </template>
-                <div v-else class="tx" :class="{ hold: !p.text.trim() }">{{ p.text.trim() || `Nota do ponto ${i + 1}…` }}<span v-if="p.strokes.length" class="mono"> · riscado</span></div>
+                <div v-else class="tx" :class="{ hold: !p.text.trim() }">{{ p.text.trim() || t('Note for point {n}…', { n: i + 1 }) }}<span v-if="p.strokes.length" class="mono"> · {{ t('marked up') }}</span></div>
               </div>
-              <button type="button" class="rm" :aria-label="`Tirar o ponto ${i + 1}`" @click.stop="drop(i)">×</button>
+              <button type="button" class="rm" :aria-label="t('Remove point {n}', { n: i + 1 })" @click.stop="drop(i)">×</button>
             </div>
             <div class="extras">
               <div v-if="errors.length" class="ex"><span class="ic e">!</span><div class="c"><b>{{ errSummary }}</b><small class="mono" :title="errors.join('\n')">{{ errors.join(' · ') }}</small></div>
-                <button type="button" class="rm" aria-label="Não mandar os erros" @click="errors = []">×</button></div>
+                <button type="button" class="rm" :aria-label="t('Do not send the errors')" @click="errors = []">×</button></div>
               <div v-if="refAtt" class="ex"><img v-if="refAtt.image" class="thumbref" :src="refAtt.image" alt="" /><span v-else class="thumbref art">◫</span>
-                <div class="c"><b>Deveria ficar assim</b><small>{{ refAtt.artifact ? `mockup “${refAtt.title}”` : 'print de referência' }}</small></div>
-                <button type="button" class="rm" aria-label="Tirar a referência" @click="refAtt = null">×</button></div>
+                <div class="c"><b>{{ t('Should look like this') }}</b><small>{{ refAtt.artifact ? t('mockup “{title}”', { title: refAtt.title }) : t('reference screenshot') }}</small></div>
+                <button type="button" class="rm" :aria-label="t('Remove the reference')" @click="refAtt = null">×</button></div>
               <template v-else>
-                <button type="button" class="lnk" @click="openRefs">+ Deveria ficar assim</button>
+                <button type="button" class="lnk" @click="openRefs">{{ t('+ Should look like this') }}</button>
                 <div v-if="refMenu" class="refs">
                   <button v-for="a in arts" :key="a.id" type="button" class="ref-i" @click="refAtt = { artifact: a.id, title: a.title }; refMenu = false"><span>◫</span>{{ a.title }}</button>
-                  <p v-if="!arts.length" class="mono sv-empty" style="padding: 6px 4px">Nenhum mockup no Jarbas.</p>
-                  <label class="ref-i"><span>⇪</span>Um print (ou cole com ⌘V)<input type="file" accept="image/*" hidden @change="refFile" /></label>
+                  <p v-if="!arts.length" class="mono sv-empty" style="padding: 6px 4px">{{ t('No mockups in Jarbas.') }}</p>
+                  <label class="ref-i"><span>⇪</span>{{ t('A screenshot (or paste with ⌘V)') }}<input type="file" accept="image/*" hidden @change="refFile" /></label>
                 </div>
               </template>
             </div>
           </div>
           <div v-if="showWhat" class="what mono">
-            <div>Tela: {{ points[0].pick.url }}</div>
+            <div>{{ t('Screen: {url}', { url: points[0].pick.url }) }}</div>
             <div v-for="(p, i) in points" :key="i">{{ i + 1 }}) {{ p.pick.element.selector }}<template v-if="p.pick.element.text"> “{{ p.pick.element.text }}”</template></div>
-            <div>+ o print de cada ponto (com os riscos) e o da tela, salvos no Mac</div>
+            <div>{{ t('+ a screenshot of each point (with the markings) and of the screen, saved on the Mac') }}</div>
           </div>
           <div class="sh-f">
-            <div class="to">Vai para
+            <div class="to">{{ t('Goes to') }}
               <span v-if="cur.session && !sid" class="chip"><span class="d"></span>{{ cur.session.name }}</span>
-              <select v-model="sid" aria-label="Sessão que recebe o pedido">
-                <option value="">{{ cur.session ? 'trocar…' : 'Escolher a sessão…' }}</option>
+              <select v-model="sid" :aria-label="t('Session that receives the request')">
+                <option value="">{{ cur.session ? t('change…') : t('Choose a session…') }}</option>
                 <option v-for="x in data.sessions" :key="x.sessionId" :value="x.sessionId">{{ x.name }}</option>
               </select>
             </div>
             <div class="bal-f">
-              <button type="button" class="lnk" @click="showWhat = !showWhat">{{ showWhat ? 'Esconder' : 'Ver o que vai' }}</button>
-              <span><button type="button" class="sb" @click="picking = false; cancel()">Cancelar</button> <button type="button" class="sb p" :disabled="!canSend" @click="send">{{ sending ? 'Mandando…' : points.length > 1 ? `Mandar ${points.length} pontos` : 'Mandar' }}</button></span>
+              <button type="button" class="lnk" @click="showWhat = !showWhat">{{ showWhat ? t('Hide') : t('See what is sent') }}</button>
+              <span><button type="button" class="sb" @click="picking = false; cancel()">{{ t('Cancel') }}</button> <button type="button" class="sb p" :disabled="!canSend" @click="send">{{ sending ? t('Sending…') : points.length > 1 ? t('Send {n} points', { n: points.length }) : t('Send') }}</button></span>
             </div>
           </div>
         </div>
         </div>
       </template>
       <div v-else-if="pedido" class="cmp">
-        <p v-if="!ped" class="mono sv-empty">{{ data ? 'Esse pedido não está mais na lista.' : 'Carregando…' }}</p>
+        <p v-if="!ped" class="mono sv-empty">{{ data ? t('This request is no longer in the list.') : t('Loading…') }}</p>
         <template v-else>
           <div class="cmp-h">
-            <button type="button" class="sb icon only-m" aria-label="Voltar para a lista" @click="emit('pedido', null)">‹</button>
+            <button type="button" class="sb icon only-m" :aria-label="t('Back to the list')" @click="emit('pedido', null)">‹</button>
             <div class="where"><h3>{{ ped.pedido }}</h3><small class="mono">{{ ped.name }} · {{ ped.server }}</small></div>
             <span class="timeline mono">
-              <span>mandado {{ clock(ped.sentAt * 1000) }}</span>
-              <span v-if="minutes(ped)">trabalhou {{ minutes(ped) }} min</span>
-              <span class="st" :class="ped.status">{{ ST[ped.status] ?? ped.status }}</span>
+              <span>{{ t('sent {time}', { time: clock(ped.sentAt * 1000) }) }}</span>
+              <span v-if="minutes(ped)">{{ t('worked {n} min', { n: minutes(ped) }) }}</span>
+              <span class="st" :class="ped.status">{{ t(ST[ped.status] ?? ped.status) }}</span>
             </span>
           </div>
           <p v-if="msg" class="sv-msg" :class="{ err: msg.err }" role="status">{{ msg.text }}</p>
@@ -482,40 +483,40 @@ onBeforeUnmount(() => {
           <template v-for="(p, i) in ped.points" :key="i">
             <template v-if="i === cmpPt">
               <div class="pair">
-                <div class="side2"><div class="lb"><b>ANTES</b><span class="mono">{{ ped.round > 1 ? `${ped.round - 1}ª correção` : clock(ped.sentAt * 1000) }}</span></div>
-                  <div class="win"><img v-if="p.antes || ped.tela" :src="printUrl(p.antes || ped.tela)" alt="Antes" /></div></div>
-                <div class="side2 after"><div class="lb"><b>DEPOIS</b><span class="mono">{{ p.depois ? (p.moved ? 'o elemento mudou de lugar' : `${clock(ped.doneAt * 1000)} · mesmo seletor`) : '' }}</span></div>
-                  <div class="win"><img v-if="p.depois" :src="printUrl(p.depois)" alt="Depois" />
-                    <p v-else class="mono sv-empty">{{ ped.error || (ped.status === 'conferindo' ? 'Tirando o print de agora…' : ped.status === 'fechou' ? 'A sessão fechou antes de terminar.' : 'A sessão ainda está trabalhando. O depois aparece quando ela parar.') }}</p></div></div>
+                <div class="side2"><div class="lb"><b>{{ t('BEFORE') }}</b><span class="mono">{{ ped.round > 1 ? t('fix {n}', { n: ped.round - 1 }) : clock(ped.sentAt * 1000) }}</span></div>
+                  <div class="win"><img v-if="p.antes || ped.tela" :src="printUrl(p.antes || ped.tela)" :alt="t('Before')" /></div></div>
+                <div class="side2 after"><div class="lb"><b>{{ t('AFTER') }}</b><span class="mono">{{ p.depois ? (p.moved ? t('the element moved') : t('{time} · same selector', { time: clock(ped.doneAt * 1000) })) : '' }}</span></div>
+                  <div class="win"><img v-if="p.depois" :src="printUrl(p.depois)" :alt="t('After')" />
+                    <p v-else class="mono sv-empty">{{ ped.error || (ped.status === 'conferindo' ? t('Taking the screenshot now…') : ped.status === 'fechou' ? t('The session closed before finishing.') : t('The session is still working. The after shows up when it stops.')) }}</p></div></div>
               </div>
               <div v-if="p.depois && (p.antes || ped.tela)" class="slider" :style="{ '--x': slide + '%' }">
-                <img :src="printUrl(p.antes || ped.tela)" alt="Antes" />
-                <img class="after" :src="printUrl(p.depois)" alt="Depois" />
-                <span class="t1">ANTES</span><span class="t2">DEPOIS</span><span class="handle"></span>
-                <input v-model="slide" type="range" min="0" max="100" aria-label="Comparar antes e depois" />
+                <img :src="printUrl(p.antes || ped.tela)" :alt="t('Before')" />
+                <img class="after" :src="printUrl(p.depois)" :alt="t('After')" />
+                <span class="t1">{{ t('BEFORE') }}</span><span class="t2">{{ t('AFTER') }}</span><span class="handle"></span>
+                <input v-model="slide" type="range" min="0" max="100" :aria-label="t('Compare before and after')" />
               </div>
             </template>
           </template>
           <div class="said">
-            <div class="said-c"><h5>Você pediu</h5><p>{{ ped.points[cmpPt]?.text || ped.pedido }}</p></div>
-            <div v-if="ped.reply" class="said-c"><h5>A sessão respondeu</h5><p>{{ ped.reply }}</p></div>
+            <div class="said-c"><h5>{{ t('You asked') }}</h5><p>{{ ped.points[cmpPt]?.text || ped.pedido }}</p></div>
+            <div v-if="ped.reply" class="said-c"><h5>{{ t('The session replied') }}</h5><p>{{ ped.reply }}</p></div>
           </div>
           <div v-if="canAnswer && (ped.status === 'conferir' || ped.status === 'ok')" class="verdict">
-            <button v-if="ped.status === 'conferir'" type="button" class="big ok" :disabled="judging" @click="verdict(true)">✓ Ficou bom</button>
-            <span v-else class="big ok closed">✓ Ficou bom</span>
+            <button v-if="ped.status === 'conferir'" type="button" class="big ok" :disabled="judging" @click="verdict(true)">{{ t('✓ Looks good') }}</button>
+            <span v-else class="big ok closed">{{ t('✓ Looks good') }}</span>
             <form class="redo" @submit.prevent="verdict(false)">
-              <input v-model="again" placeholder="Não ficou: o que ainda falta?" aria-label="O que ainda falta" />
-              <button type="submit" class="sb p" :disabled="judging || !again.trim()">Reenviar</button>
+              <input v-model="again" :placeholder="t('Not right: what is still missing?')" :aria-label="t('What is still missing')" />
+              <button type="submit" class="sb p" :disabled="judging || !again.trim()">{{ t('Resend') }}</button>
             </form>
           </div>
         </template>
       </div>
       <div v-else class="sv-pickone">
-        <p class="mono">Escolha um servidor para ver a tela ao vivo.</p>
+        <p class="mono">{{ t('Choose a server to see its live screen.') }}</p>
         <template v-if="data?.pedidos?.length || data?.fila?.length">
-          <h3>Pedidos</h3>
-          <div v-for="q in data.fila" :key="q.id" class="req"><p>{{ q.pedido }}</p><small class="mono">{{ q.server }} → {{ q.name }} · <b class="q">na fila</b></small></div>
-          <div v-for="(p, i) in data.pedidos" :key="i" class="req"><p>{{ p.pedido }}</p><small class="mono">{{ clock(p.at) }} · {{ p.server }} → {{ p.name }} · <b :class="p.ok ? 'ok' : 'no'">{{ p.ok ? 'foi' : p.error || 'não foi' }}</b></small></div>
+          <h3>{{ t('Requests') }}</h3>
+          <div v-for="q in data.fila" :key="q.id" class="req"><p>{{ q.pedido }}</p><small class="mono">{{ q.server }} → {{ q.name }} · <b class="q">{{ t('queued') }}</b></small></div>
+          <div v-for="(p, i) in data.pedidos" :key="i" class="req"><p>{{ p.pedido }}</p><small class="mono">{{ clock(p.at) }} · {{ p.server }} → {{ p.name }} · <b :class="p.ok ? 'ok' : 'no'">{{ p.ok ? t('sent') : p.error || t('not sent') }}</b></small></div>
         </template>
       </div>
     </section>

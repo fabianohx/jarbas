@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from . import i18n
 from .classify import HOME
 
 VAPID = HOME / "vapid.json"
@@ -96,7 +97,7 @@ def subscribe(sub, device=""):
     endpoint = sub.get("endpoint", "")
     keys = sub.get("keys") or {}
     if not endpoint.startswith("https://") or not keys.get("p256dh") or not keys.get("auth"):
-        raise ValueError("assinatura inválida")
+        raise ValueError(i18n.t("invalid subscription"))
     with _lock:
         subs = [s for s in subscriptions() if s["endpoint"] != endpoint]
         subs.append({"endpoint": endpoint, "keys": {"p256dh": keys["p256dh"], "auth": keys["auth"]},
@@ -138,14 +139,14 @@ def send_all(message):
 
 def message_for(p):
     """O aviso leva o contexto: a pergunta e o que o Jarbas recomenda."""
-    body = p.get("question") or "Uma sessão precisa de você."
+    body = p.get("question") or i18n.t("A session needs you.")
     choice = (p.get("jarbas") or {}).get("choice")
     if p.get("stuck"):
-        body = f"Travou: {p.get('autoHeld') or 'o objetivo não anda'}. Precisa de você."
+        body = i18n.t("Stuck: {why}. Needs you.", why=p.get("autoHeld") or i18n.t("the goal is not moving"))
     elif p.get("autoAnswer"):
-        body += f"\nVou responder “{p['autoAnswer']}” em 1 min. Toque para cancelar."
+        body += "\n" + i18n.t("I will answer “{answer}” in 1 min. Tap to cancel.", answer=p["autoAnswer"])
     elif choice:
-        body += f"\nJarbas recomenda: {choice}"
+        body += "\n" + i18n.t("Jarbas recommends: {choice}", choice=choice)
     return {"title": p.get("name") or "Jarbas", "body": body[:240], "tag": p["sessionId"],
             "url": f"/?open={p['sessionId']}"}
 

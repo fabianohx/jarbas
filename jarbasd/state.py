@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from . import ajustes as ajustes_mod
+from . import i18n
 from . import aprender as aprender_mod
 from . import scope as scope_mod
 from . import decide as decide_mod
@@ -68,9 +69,9 @@ def _from_ask(ask, r):
     more = len(ask.get("questions") or []) - 1
     item = {
         "question": q.get("question", ""),
-        "why": (r or {}).get("porque_seu") or "pergunta aberta",
+        "why": (r or {}).get("porque_seu") or i18n.t("open question"),
         "options": options,
-        "context": f"+{more} pergunta(s) no mesmo diálogo" if more > 0 else (r or {}).get("contexto", ""),
+        "context": i18n.t("+{n} more question(s) in the same dialog", n=more) if more > 0 else (r or {}).get("contexto", ""),
         "source": "ask",
         "answerable": more == 0 and not q.get("multiSelect") and 0 < len(options) <= 9,
     }
@@ -108,8 +109,8 @@ def _login(r, sid=None):
     return {**t, "ready": browser_mod.connected(), "via": "env" if login_mod.credentials() else "chrome"}
 
 
-CLOSE_TEXT = ("Parece que o objetivo foi atingido. Confere o critério de pronto (roda os testes e mostra a saída) e me lista "
-              "o que falta para fechar: commit, push, ticket. Não faz nenhum deles; só me diz.")
+CLOSE_TEXT = ("It looks like the goal has been reached. Check the done criteria (run the tests and show the output) and list "
+              "what is left to close: commit, push, ticket. Do not do any of them; just tell me.")
 
 
 def _attention(r, goal, w):
@@ -117,18 +118,19 @@ def _attention(r, goal, w):
     reached = bool(goal and (goal.get("reached") or r.get("atingido")))
     if w.get("circles") and r["kind"] != "concluida":
         c = w["circles"]
-        return {"question": f"Andando em círculos: “{c['what'][:60]}” falhou {c['times']} vezes", "why": "travada",
+        return {"question": i18n.t("Going in circles: “{what}” failed {times} times", what=c["what"][:60], times=c["times"]),
+                "why": i18n.t("stuck"),
                 "context": c["error"], "source": "circulo", "answerable": True, "proposal": watch_mod.circle_text(c),
                 "options": [], **_explain(r)}
     if watch_mod.full(w.get("context")) and not reached:
-        return {"question": f"Contexto em {w['context']['pct']}%: compacto antes de seguir?", "why": "contexto cheio",
-                "context": "Com o contexto cheio a sessão esquece e erra mais. O /compact guarda o essencial.",
+        return {"question": i18n.t("Context at {pct}%: compact before continuing?", pct=w["context"]["pct"]), "why": i18n.t("context full"),
+                "context": i18n.t("With the context full the session forgets and makes more mistakes. /compact keeps the essentials."),
                 "source": "contexto", "answerable": True, "proposal": watch_mod.compact_text(goal), "options": [], **_explain(r)}
     if r["kind"] == "parada" and (step := _next_step(r, goal)):
         return step
     if reached and goal and not goal.get("closeHidden"):
-        return {"question": f"Objetivo atingido: {goal['text']}", "why": "fechar o ciclo", "context": r.get("resumo", ""),
-                "source": "fechamento", "answerable": True, "proposal": CLOSE_TEXT, "options": [], **_explain(r)}
+        return {"question": i18n.t("Goal reached: {goal}", goal=goal["text"]), "why": i18n.t("close the loop"), "context": r.get("resumo", ""),
+                "source": "fechamento", "answerable": True, "proposal": i18n.t(CLOSE_TEXT), "options": [], **_explain(r)}
     return None
 
 
@@ -140,9 +142,9 @@ def _next_step(r, goal):
     nxt = (r.get("proximo") or "").strip() or prop[:90]
     first = next((x for x in r.get("falta") or [] if isinstance(x, dict) and x.get("item")), None)
     if first and first.get("de_quem") == "voce":  # a sessão espera algo seu: o Jarbas não empurra
-        return {"question": f"Espera você: {first['item']}", "why": "algo seu", "context": r.get("contexto", ""),
+        return {"question": i18n.t("Waiting for you: {item}", item=first["item"]), "why": i18n.t("something of yours"), "context": r.get("contexto", ""),
                 "source": "proximo", "yours": True, "answerable": True, "proposal": prop[:300], "options": [], **_explain(r)}
-    return {"question": f"Sigo com o próximo passo: {nxt}?", "why": "próximo passo", "context": r.get("contexto", ""),
+    return {"question": i18n.t("Shall I go on with the next step: {step}?", step=nxt), "why": i18n.t("next step"), "context": r.get("contexto", ""),
             "source": "proximo", "answerable": True, "proposal": prop[:300], "options": [], **_explain(r)}
 
 
@@ -159,7 +161,7 @@ def _apply_rule(r, rule, item):
     info = {"id": rule["id"], "quando": rule["quando"], "faca": rule["faca"], "sombra": bool(rule.get("sombra")),
             "onde": (rule.get("onde") or {}).get("nome") or "todas"}
     if item is None or item.get("source") == "proximo":
-        return {"question": f"Instrução sua: {rule['quando']}", "why": "instrução sua", "context": r.get("resumo", ""),
+        return {"question": i18n.t("Your instruction: {when}", when=rule["quando"]), "why": i18n.t("your instruction"), "context": r.get("resumo", ""),
                 "source": "regra", "answerable": True, "proposal": rule["faca"], "options": [], **_explain(r),
                 "rule": {**info, "answer": rule["faca"]}}
     if item.get("login") or not item.get("answerable"):
@@ -354,7 +356,7 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
         if where[sid] != "atua":  # só uma linha em Sessões, sem card, aviso, sombra ou resposta
             waiting = status == "waiting" or (turn.get("ask") and status == "idle")
             ask_q = ((turn.get("ask") or {}).get("questions") or [{}])[0].get("question")
-            line = (ask_q or "pede permissão") if waiting else _one_line(turn.get("text"))
+            line = (ask_q or i18n.t("asks for permission")) if waiting else _one_line(turn.get("text"))
             state = "espera" if waiting else "trabalhando" if status in {"busy", "running"} else "parada"
             listed.append({**base, "scope": where[sid], "state": state, "line": line})
             continue
@@ -385,27 +387,28 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
             pending.append({**base, **_from_ask(turn["ask"], r)})
             listed.append({**base, "state": "espera", "line": pending[-1]["question"]})
         elif status == "waiting":
-            pending.append({**base, "question": "Pede sua permissão para seguir.", "why": "permissão",
+            pending.append({**base, "question": i18n.t("Asks for your permission to continue."), "why": i18n.t("permission"),
                             "options": [], "context": _one_line(turn.get("text"), 140), "source": "permissao", "answerable": False,
                             "done": "", "jarbas": {"choice": "", "why": ""}})
-            listed.append({**base, "state": "espera", "line": "pede permissão"})
+            listed.append({**base, "state": "espera", "line": i18n.t("asks for permission")})
         elif status in {"busy", "running"}:
             wait = wait_fn(a, now)
             if wait:
                 listed.append({**base, "state": "trabalhando", "apiWait": wait,
-                               "line": f"Esperando a API; o Claude tenta de novo em {wait}"})
+                               "line": i18n.t("Waiting for the API; Claude retries in {wait}", wait=wait)})
             else:
                 listed.append({**base, "state": "trabalhando", "line": _one_line(turn.get("text"))})
         elif r and (lg := _login(r, sid)):
             item = _from_text(r) if r["kind"] == "pergunta" else {
-                "question": f"Parou esperando você entrar em {lg['host']}.", "why": "login", "context": r.get("contexto", ""),
+                "question": i18n.t("Stopped waiting for you to sign in at {host}.", host=lg["host"]), "why": i18n.t("login"), "context": r.get("contexto", ""),
                 "source": "login", "answerable": False, "options": [], **_explain(r)}
             fails = decide_mod.login_failures((sid, base["since"]))
             if fails:  # o Jarbas já tentou: o card diz o que deu, não só "esperando você"
-                item = {**item, "question": f"Tentei entrar em {lg['host']} {len(fails)} {'vez' if len(fails) == 1 else 'vezes'} e não deu.",
+                item = {**item, "question": i18n.t("I tried to sign in at {host} {n} time and it did not work." if len(fails) == 1
+                                                   else "I tried to sign in at {host} {n} times and it did not work.", host=lg["host"], n=len(fails)),
                         "context": fails[-1]["error"][:300], "loginFail": {"vezes": len(fails), "erro": fails[-1]["error"][:300]}}
             pending.append({**base, **item, "login": lg})
-            listed.append({**base, "state": "espera", "line": f"espera login em {lg['host']}"})
+            listed.append({**base, "state": "espera", "line": i18n.t("waiting for login at {host}", host=lg["host"])})
         elif r and r["kind"] == "pergunta":
             pending.append({**base, **_from_text(r)})
             listed.append({**base, "state": "espera", "line": r["pergunta"]})
@@ -417,7 +420,7 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
         else:
             listed.append({**base, "state": "parada", "line": _one_line(turn.get("text"))})
         if (base.get("loopCheck") or {}).get("acao") == "insistir" and len(pending) == n0:  # parou sem pergunta: o card da insistência
-            pending.append({**base, "question": f"Loop acabou: {base['loopCheck']['resumo']}", "why": "insistir no loop",
+            pending.append({**base, "question": i18n.t("Loop ended: {summary}", summary=base["loopCheck"]["resumo"]), "why": i18n.t("push the loop"),
                             "context": "", "source": "fechamento", "answerable": True,
                             "proposal": deperto_mod.insist_text(close[sid], base["loopCheck"]), "options": [], **_explain(r or {})})
         if r and status in {"idle", "waiting"} and (rule := _rule_hit(r, rules, a, projects[sid])):

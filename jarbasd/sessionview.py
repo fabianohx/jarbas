@@ -3,7 +3,7 @@ import os
 import subprocess
 import time
 
-from . import ajustes, sessions, terminal
+from . import ajustes, i18n, sessions, terminal
 
 SCREEN_LINES = 60
 ACTIONS_KEPT = 40
@@ -44,14 +44,14 @@ def _describe(name, i):
     if name == "WebSearch":
         return i.get("query")
     if name == "Yield":
-        return "esperando os agentes"
+        return i18n.t("waiting for the agents")
     if name == "SendMessage":
-        return f"mensagem para {i.get('to') or 'um agente'}"
+        return i18n.t("message to {to}", to=i.get("to") or i18n.t("an agent"))
     if name == "AskUserQuestion":
         return ((i.get("questions") or [{}])[0]).get("question")
     if "chrome" in name or "browser" in name.lower():
         action = i.get("action") or name.split("__")[-1]
-        return f"{action} {i.get('url') or i.get('text') or ''}".strip() if action != "javascript_exec" else "roda script na página"
+        return f"{action} {i.get('url') or i.get('text') or ''}".strip() if action != "javascript_exec" else i18n.t("runs a script on the page")
     return i.get("description") or name.split("__")[-1]
 
 
@@ -110,12 +110,12 @@ def mark_typing(session_id):
 def keys(agent, text=None, key=None):
     """Modo teclado: manda o texto ou uma tecla para o terminal da sessão. Não grava o que foi digitado."""
     if key is not None and key not in terminal.KEYS:
-        raise ValueError("Tecla desconhecida.")
+        raise ValueError(i18n.t("Unknown key."))
     if text is not None and (not isinstance(text, str) or len(text) > KEYS_TEXT_MAX):
-        raise ValueError("Texto grande demais.")
+        raise ValueError(i18n.t("Text too large."))
     t = _target(agent.get("pid")) if agent.get("pid") else None
     if not t:
-        raise LookupError("Não achei o terminal desta sessão.")
+        raise LookupError(i18n.t("I could not find this session's terminal."))
     mark_typing(agent["sessionId"])
     if text:
         terminal.type_text(t, text)
@@ -149,14 +149,14 @@ def focus(pid):
     """Traz o terminal da sessão para a frente (só no Rex). Devolve a mensagem para a tela."""
     t = _target(pid) if pid else None
     if not t:
-        return "Não achei o terminal desta sessão."
+        return i18n.t("I could not find this session's terminal.")
     if t[0] != "rex":
-        return f"Essa sessão roda no tmux: tmux attach -t {t[1]}"
+        return i18n.t("This session runs in tmux: tmux attach -t {name}", name=t[1])
     try:
         out = subprocess.run(["rex", "block", "focus", t[1]], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
-        return "Não consegui trazer o terminal para a frente."
-    return "Pronto: o terminal da sessão está na frente." if out.returncode == 0 else "Não consegui trazer o terminal para a frente."
+        return i18n.t("I could not bring the terminal to the front.")
+    return i18n.t("Done: the session's terminal is in front.") if out.returncode == 0 else i18n.t("I could not bring the terminal to the front.")
 
 
 def view(agent):

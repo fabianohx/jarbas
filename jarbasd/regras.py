@@ -12,6 +12,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
+from . import i18n
 from . import scope as scope_mod
 from .classify import HOME, call_haiku
 
@@ -30,6 +31,11 @@ faca: o texto exato que o Jarbas vai mandar para a sessão quando isso acontecer
 Não acrescente nada que o usuário não pediu. Nunca autorize commit, push, deploy, merge, apagar ou produção se ele não pediu."""
 DRAFT_SCHEMA = {"type": "object", "properties": {"quando": {"type": "string"}, "faca": {"type": "string"}},
                 "required": ["quando", "faca"]}
+
+
+def _language_note():
+    return (f"\nIdioma: escreva quando em {i18n.name()}, em vez do idioma indicado acima. "
+            f"Escreva faca no idioma em que o usuário escreveu a instrução.")
 
 
 def project_of(cwd, now=None):
@@ -109,10 +115,10 @@ def draft(text, caller=call_haiku):
     """Quando e Faça a partir do texto livre, para você conferir antes de guardar."""
     text = " ".join((text or "").split())
     if not text:
-        raise ValueError("Escreva a instrução.")
+        raise ValueError(i18n.t("Write the instruction."))
     if len(text) > MAX_TEXT:
-        raise ValueError(f"A instrução passa de {MAX_TEXT} caracteres.")
-    out = caller(text, system=DRAFT_SYSTEM, schema=DRAFT_SCHEMA)
+        raise ValueError(i18n.t("The instruction is over {max} characters.", max=MAX_TEXT))
+    out = caller(text, system=DRAFT_SYSTEM + _language_note(), schema=DRAFT_SCHEMA)
     return {"quando": " ".join(str(out.get("quando") or "").split())[:MAX_WHEN],
             "faca": " ".join(str(out.get("faca") or "").split())[:MAX_DO]}
 
@@ -125,24 +131,24 @@ def _where(onde, agents):
     if tipo == "projeto":
         root = scope_mod.real(str(onde.get("raiz") or ""))
         if not root or root == "/":
-            raise ValueError("Escolha o projeto.")
+            raise ValueError(i18n.t("Choose the project."))
         return {"tipo": "projeto", "raiz": root, "nome": os.path.basename(root)}
     if tipo == "sessao":
         agent = next((a for a in agents if a.get("sessionId") == onde.get("sessionId")), None)
         if not agent:
-            raise ValueError("Essa sessão não está mais aberta.")
+            raise ValueError(i18n.t("That session is no longer open."))
         return {"tipo": "sessao", "sessionId": agent["sessionId"], "pid": agent.get("pid"),
                 "cwd": scope_mod.real(agent.get("cwd")), "nome": agent.get("name") or agent["sessionId"][:8]}
-    raise ValueError("Diga onde a instrução vale.")
+    raise ValueError(i18n.t("Say where the instruction applies."))
 
 
 def _texts(body):
     when = " ".join(str(body.get("quando") or "").split())
     do = " ".join(str(body.get("faca") or "").split())
     if not when or not do:
-        raise ValueError("A instrução precisa de Quando e Faça.")
+        raise ValueError(i18n.t("The instruction needs When and Do."))
     if len(when) > MAX_WHEN or len(do) > MAX_DO:
-        raise ValueError(f"Quando vai até {MAX_WHEN} caracteres e Faça até {MAX_DO}.")
+        raise ValueError(i18n.t("When goes up to {when} characters and Do up to {do}.", when=MAX_WHEN, do=MAX_DO))
     return when, do
 
 
@@ -155,7 +161,7 @@ def add(body, agents, now=None):
     with _lock:
         rules = _load()
         if any((r.get("quando"), r.get("faca"), r.get("onde")) == (when, do, rule["onde"]) for r in rules):
-            raise ValueError("Essa instrução já existe.")
+            raise ValueError(i18n.t("That instruction already exists."))
         rules.append(rule)
         _save(rules)
     return rule
@@ -167,7 +173,7 @@ def update(rule_id, body, agents):
         rules = _load()
         r = next((x for x in rules if x["id"] == rule_id), None)
         if r is None:
-            raise ValueError("Essa instrução não existe mais.")
+            raise ValueError(i18n.t("That instruction no longer exists."))
         if "ligada" in body:
             r["ligada"] = body["ligada"] is True
         if "quando" in body or "faca" in body:
@@ -189,7 +195,7 @@ def remove(rule_id):
         rules = _load()
         left = [r for r in rules if r["id"] != rule_id]
         if len(left) == len(rules):
-            raise ValueError("Essa instrução não existe mais.")
+            raise ValueError(i18n.t("That instruction no longer exists."))
         _save(left)
 
 

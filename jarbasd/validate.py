@@ -9,7 +9,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import browser
+from . import browser, i18n
 from .classify import HOME, SKIP_ENV
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,7 +20,7 @@ SCHEMA = {
     "type": "object",
     "properties": {
         "veredito": {"type": "string", "enum": ["ok", "problemas", "nao_deu"]},
-        "resumo": {"type": "string", "description": "2 frases, em português, para o dono: o que você conferiu e o resultado"},
+        "resumo": {"type": "string", "description": "2 frases, para o dono: o que você conferiu e o resultado"},
         "problemas": {"type": "array", "items": {"type": "object", "properties": {
             "o_que": {"type": "string"}, "onde": {"type": "string"}}, "required": ["o_que", "onde"]}},
         "aba": {"type": "integer", "description": "id da aba que ficou aberta na tela mais relevante, para o print"},
@@ -68,7 +68,7 @@ def prompt(goal, url):
             lines.append("Ainda falta, segundo a sessão: " + "; ".join(left))
     else:
         lines.append("Sem objetivo definido: confira se o app abre sem erro e se as telas principais funcionam.")
-    return "\n".join(lines) + "\n\nConfira no navegador e responda no formato pedido."
+    return "\n".join(lines) + f"\n\nConfira no navegador e responda no formato pedido. Escreva \"resumo\" e os textos de \"problemas\" em {i18n.name()}."
 
 
 def _save(sid, data):
@@ -97,10 +97,10 @@ def start(agent, goal, run=subprocess.run, call=None):
         return browser.OFF
     url = app_url(agent.get("cwd"))
     if not url:
-        return "Essa sessão não tem app no ar pelo srv (rode srv up na pasta dela)."
+        return i18n.t("This session has no app running via srv (run srv up in its folder).")
     with _lock:
         if sid in _running:
-            return "Já estou validando essa sessão."
+            return i18n.t("I am already validating this session.")
         _running.add(sid)
     now = datetime.now(timezone.utc).isoformat()
     _save(sid, {"status": "rodando", "at": now, "url": url})
@@ -119,7 +119,7 @@ def _work(sid, goal, url, at, run, call):
         payload = json.loads(res.stdout or "{}")
         v = payload.get("structured_output")
         if res.returncode != 0 or payload.get("is_error") or not v:
-            out["error"] = (payload.get("result") or res.stderr or "a validação não devolveu resultado")[:300]
+            out["error"] = (payload.get("result") or res.stderr or i18n.t("the validation returned no result"))[:300]
         else:
             out.update(status=v["veredito"], resumo=v["resumo"][:600], problemas=v["problemas"][:10])
             if v.get("aba"):
@@ -145,5 +145,5 @@ def _work(sid, goal, url, at, run, call):
 def problems_text(v):
     """O texto que vai para a sessão, a partir do que a validação viu."""
     items = "; ".join(f"{p['o_que']} ({p['onde']})" for p in v.get("problemas") or [])
-    return (f"Validei no navegador ({v.get('url')}): {v.get('resumo', '')} Problemas: {items}. "
-            "Corrige isso e me diz quando estiver pronto para validar de novo.")[:1900]
+    return (i18n.t("I validated in the browser ({url}): {summary} Problems: {items}. ", url=v.get("url"), summary=v.get("resumo", ""), items=items)
+            + i18n.t("Fix this and tell me when it is ready to validate again."))[:1900]

@@ -9,6 +9,7 @@ import os
 import threading
 import time
 
+from . import i18n
 from .classify import HOME
 
 FILE = HOME / "escopo.json"
@@ -140,7 +141,7 @@ def _pin(cfg, agent, lv):
 def set_default(lv, open_agents):
     """Sessão nova entra em: Fora, Avisa ou Age. As já abertas guardam o nível que têm agora."""
     if lv not in LEVELS:
-        raise ValueError("nível inválido")
+        raise ValueError(i18n.t("invalid level"))
     with _lock:
         cfg = load()
         for a in open_agents:
@@ -176,7 +177,7 @@ def auto_on(agent, cfg):
 
 def set_level(agent, lv):
     if lv not in LEVELS:
-        raise ValueError("nível inválido")
+        raise ValueError(i18n.t("invalid level"))
     with _lock:
         cfg = load()
         _pin(cfg, agent, lv)
@@ -193,11 +194,11 @@ def ignore(path, on):
     p = real(path)
     if on:
         if not (path or "").strip().startswith(("/", "~")):
-            raise ValueError("Use o caminho completo da pasta, começando com / ou ~.")
+            raise ValueError(i18n.t("Use the full folder path, starting with / or ~."))
         if not os.path.isdir(p):
-            raise ValueError("Essa pasta não existe.")
+            raise ValueError(i18n.t("That folder does not exist."))
         if p == real("~") or p == "/":
-            raise ValueError("Ignorar a pasta inteira deixaria o Jarbas sem nenhuma sessão.")
+            raise ValueError(i18n.t("Ignoring the whole folder would leave Jarbas with no session at all."))
     with _lock:
         cfg = load()
         cfg["ignored"] = [x for x in cfg["ignored"] if x != p] + ([p] if on else [])

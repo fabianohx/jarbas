@@ -5,59 +5,83 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import ajustes, answer, deperto, login, quota, regras, scope, sessions
+from . import ajustes, answer, deperto, i18n, login, quota, regras, scope, sessions
 from .classify import HOME
+from .locales import pt_BR
 
 LOG = HOME / "decisions.jsonl"
 RETRY_ERRORS = {"server_error"}  # conexão caiu; limite de uso e login não melhoram com "continua"
 # trava extra além do julgamento do Haiku: isso nunca é decidido pelo Jarbas
 NEVER = re.compile(r"commit|push|deploy|merge|rebase|apag|delet|remov|drop|produ[çc]|\bprod\b|force|publica|"
-                   r"envi[ao] |e-?mail|whatsapp|mensage|\bpag(ar|amento)|cobr|senha|login|logar|token|migra", re.I)
+                   r"envi[ao] |e-?mail|whatsapp|mensage|\bpag(ar|amento)|cobr|senha|login|logar|token|migra|"
+                   r"\bsend|\bpublish|\bmessag|\bpay\b|payment|\bbilling|\bcharg|password|sign[- ]?in", re.I)
 # "sigo sem commit" não autoriza commit: tira as menções negadas antes da trava
-NEGATED = re.compile(r"\b(sem|n[ãa]o|nada de|nada (?:é|ser[áa]|vai ser|foi)|nenhum|antes de qualquer)\s+(\w+\s+){0,2}?"
-                     r"(commit|push|deploy|merge|apag|produ[çc])\w*", re.I)
-RETRY_TEXT = "continua"
-RETRY_ASK = "A resposta do Claude caiu no meio (erro de conexão)."
-RETRY_RULE = "erro de conexão → continua"
+NEGATED = re.compile(r"\b(sem|n[ãa]o|nada de|nada (?:é|ser[áa]|vai ser|foi)|nenhum|antes de qualquer|"
+                     r"without|no|not|never|nothing|none|don'?t|doesn'?t|won'?t|before any)\s+(\w+\s+){0,2}?"
+                     r"(commit|push|deploy|merge|apag|delet|produ[çc])\w*", re.I)
+RETRY_TEXT = "continue"
+RETRY_ASK = "Claude's reply dropped midway (connection error)."
+_RETRY_RULE = "connection error → continue"
 RETRY_SPAN_S = 1800            # as tentativas contam nesta janela; passou do teto, avisa você
 CLOSE_RETRIES = 10             # de perto: retoma na hora, até 10 vezes em 30 min
 CLOSE_PER_HOUR = 20            # de perto: teto de próximos passos por hora (o normal é empurroHora)
-CLOSE_RULE = "de perto → manda a sua instrução e o próximo passo"
-CLOSE_ASK_RULE = "de perto: pediu confirmação → segue o recomendado pelo Claude"
-CLOSE_END_RULE = "de perto: só falta o que é seu → manda os pedidos do fim"
-CLOSE_LOOP_RULE = "de perto: o loop acabou cedo → insiste em mais uma rodada"
-CLOSE_PART_RULE = "de perto: a pergunta junta decisões e algo seu → responde as decisões e deixa o resto com você"
-PART_TAIL = " O resto (o que toca em commit, push, apagar, produção ou mensagem) fica comigo: não faça agora, siga com o que der e me pergunte no fim."
+_CLOSE_RULE = "watching closely → sends your instruction and the next step"
+_CLOSE_ASK_RULE = "watching closely: asked for confirmation → follows what Claude recommended"
+_CLOSE_END_RULE = "watching closely: only your part is left → sends the end-of-goal requests"
+_CLOSE_LOOP_RULE = "watching closely: the loop ended early → pushes for one more round"
+_CLOSE_PART_RULE = "watching closely: the question mixes decisions and something of yours → answers the decisions and leaves the rest with you"
+_PART_TAIL = " The rest (whatever touches commit, push, delete, production or messages) stays with me: do not do it now, carry on with what you can and ask me at the end."
 REC = re.compile(r"\s*\((recomendad[oa]|recommended)\)", re.I)
-YES = {"sim", "s", "vai", "pode", "segue", "seguir", "continua", "continue", "ok", "faz", "bora", "manda", "isso", "yes"}
+YES = {"sim", "s", "vai", "pode", "segue", "seguir", "continua", "continue", "ok", "faz", "bora", "manda", "isso", "yes",
+       "y", "yep", "sure", "go", "proceed", "okay"}
 _lock = threading.Lock()
 _logged = None
 _auto = None  # erros que o Jarbas já tentou retomar de verdade (a sombra não conta: ligar a chave retoma o que está aberto)
 _outcomes = None  # veredito já julgado, guardado em disco: a resposta some da janela lida em sessão grande
 VERDICTS = HOME / "vereditos.json"
-AUTO_RULE = "decisão simples: segura e igual à recomendada pelo Claude"
-NUDGE_RULE = "parou antes do objetivo → manda o próximo passo seguro"
-NUDGE_GUARD = " Se esbarrar em commit, push ou algo que dependa de mim, para e me pergunta."
+_AUTO_RULE = "simple decision: safe and same as Claude's recommendation"
+_NUDGE_RULE = "stopped before the goal → sends the safe next step"
+_NUDGE_GUARD = " If you run into commit, push or anything that depends on me, stop and ask me."
 _scheduled = {}  # (sessão, since) -> {"due", "answer", "cancelled"}
 
 
+def __getattr__(name):  # o texto no idioma de agora, para quem lê a constante de fora (testes)
+    if name == "RETRY_RULE":
+        return i18n.t(_RETRY_RULE)
+    if name in {"CLOSE_RULE", "CLOSE_ASK_RULE", "CLOSE_END_RULE", "CLOSE_LOOP_RULE", "CLOSE_PART_RULE", "AUTO_RULE", "NUDGE_RULE", "LOGIN_RULE", "LOGIN_TELL_RULE"}:
+        return i18n.t(globals()["_" + name])
+    if name == "PART_TAIL":
+        return i18n.t(_PART_TAIL)
+    if name == "NUDGE_GUARD":
+        return i18n.t(_NUDGE_GUARD)
+    raise AttributeError(name)
+
+
+def _is_retry_rule(rule):
+    """O "continua" gravado no log vale em qualquer idioma em que foi escrito."""
+    return rule in {_RETRY_RULE, pt_BR.TEXTS.get(_RETRY_RULE, _RETRY_RULE), i18n.t(_RETRY_RULE)}
+
+
 # resposta que não responde: pergunta que pede algo que só você sabe nunca vai para o Age
-NON_ANSWER = re.compile(r"\b(ainda )?n[ãa]o sei\b|\bdepois (eu )?(vejo|digo|confiro)\b|\bvou ver\b|\bpreciso (ver|conferir)\b|^outr[ao]s?\b", re.I)
+NON_ANSWER = re.compile(r"\b(ainda )?n[ãa]o sei\b|\bdepois (eu )?(vejo|digo|confiro)\b|\bvou ver\b|\bpreciso (ver|conferir)\b|^outr[ao]s?\b|"
+                        r"\b(still )?(don'?t|do not) know\b|\bnot sure\b|\b(i'?ll|let me|i will) (see|check|tell)\b|"
+                        r"\bneed to (see|check)\b|^(other|another)\b", re.I)
 # ampliar teto, limite ou orçamento que você fixou: o Jarbas amplia no máximo uma vez por sessão
-CAP_RAISE = re.compile(r"\b(ampli|aument|estend|sub[oi]|elev)\w*\b.{0,60}?\b(teto|limite|m[áa]ximo|ciclos|tentativas|rodadas|or[çc]amento|budget)", re.I | re.S)
+CAP_RAISE = re.compile(r"\b(ampli|aument|estend|sub[oi]|elev)\w*\b.{0,60}?\b(teto|limite|m[áa]ximo|ciclos|tentativas|rodadas|or[çc]amento|budget)|"
+                       r"\b(rais|increas|extend|expand|bump|lift)\w*\b.{0,60}?\b(cap|limit|max|maximum|cycles|attempts|rounds|budget)", re.I | re.S)
 
 
 def gate(question, choice, claude, session_id=None):
     """A trava fixa antes de o Jarbas responder sozinho (vale para a sombra, o Age e o replay).
     "" = pode; senão o motivo. claude = a opção recomendada pelo Claude ({"label", "effect"})."""
     if not claude or _norm(choice) != _norm(claude.get("label")):
-        return "o Jarbas não escolheu o que o Claude recomendou"
+        return i18n.t("Jarbas did not pick what Claude recommended")
     if NEVER.search(NEGATED.sub(" ", " ".join([question or "", choice or "", claude.get("effect") or ""]))):
-        return "toca em algo que é seu"
+        return i18n.t("touches something that is yours")
     if NON_ANSWER.search(choice or ""):
-        return "a pergunta pede algo que só você sabe"
+        return i18n.t("the question asks for something only you know")
     if session_id and CAP_RAISE.search(question or "") and _raised_cap(session_id):
-        return "o Jarbas já ampliou um limite nesta sessão; a próxima ampliação é sua"
+        return i18n.t("Jarbas already raised a limit in this session; the next raise is yours")
     return ""
 
 
@@ -67,7 +91,7 @@ def partial_answer(p):
     part = (p.get("partial") or "").strip()
     if not part or not p.get("deperto") or NEVER.search(NEGATED.sub(" ", part)) or NON_ANSWER.search(part):
         return ""
-    return part + PART_TAIL
+    return part + i18n.t(_PART_TAIL)
 
 
 def _raised_cap(session_id):
@@ -91,12 +115,12 @@ def proposals(state, retry=False):
     for s in state.get("sessions", []):
         if not retry and s.get("apiError") in RETRY_ERRORS and s.get("since"):
             out.append({"sessionId": s["sessionId"], "session": s["name"], "since": s["since"],
-                        "ask": RETRY_ASK, "answer": RETRY_TEXT, "rule": RETRY_RULE})
+                        "ask": i18n.t(RETRY_ASK), "answer": i18n.t(RETRY_TEXT), "rule": i18n.t(_RETRY_RULE)})
     for p in state.get("pending", []):
         if p.get("rule"):  # instrução sua: ela decide, com as próprias travas em rule_check()
             r = p["rule"]
             out.append({"sessionId": p["sessionId"], "session": p["name"], "since": p["since"], "ask": p["question"],
-                        "answer": r["answer"], "source": p["source"], "rule": f"instrução sua: {r['quando']}", "ruleId": r["id"]})
+                        "answer": r["answer"], "source": p["source"], "rule": i18n.t("your instruction: {when}", when=r["quando"]), "ruleId": r["id"]})
             if not r.get("sombra"):
                 continue  # em sombra ela só registra o que faria: a resposta segura de sempre continua valendo
         j = p.get("jarbas") or {}
@@ -112,13 +136,13 @@ def proposals(state, retry=False):
             continue
         out.append({"sessionId": p["sessionId"], "session": p["name"], "since": p["since"], "ask": p["question"],
                     "answer": part or claude["label"], "source": p["source"], **({"close": "parcial"} if part else {}),
-                    "rule": CLOSE_PART_RULE if part else CLOSE_ASK_RULE if close else "seguro e igual ao recomendado pelo Claude"})
+                    "rule": i18n.t(_CLOSE_PART_RULE if part else _CLOSE_ASK_RULE if close else "safe and same as Claude's recommendation")})
     return out
 
 
 SKIPS = HOME / "recusas.jsonl"  # por que o Jarbas não respondeu sozinho (fora do decisions.jsonl: lá cada linha conta como decisão)
 _skipped = None
-ATTENTION = {"circulo": "andando em círculos", "contexto": "contexto cheio", "fechamento": "objetivo atingido"}
+ATTENTION = {"circulo": "going in circles", "contexto": "context full", "fechamento": "goal reached"}
 
 
 def why_not(p, on=(), hold=None):
@@ -126,26 +150,26 @@ def why_not(p, on=(), hold=None):
     if p.get("source") in {"proximo", "login", "regra"} or p.get("rule"):
         return ""  # empurrão, login e instrução sua têm as próprias travas e o próprio registro
     if p.get("login"):
-        return "pede login: vai pelo login automático"
+        return i18n.t("asks for login: goes through automatic login")
     if not p.get("answerable"):
-        return "só dá para responder no terminal"
+        return i18n.t("can only be answered in the terminal")
     if p.get("source") in ATTENTION:
-        return f"{ATTENTION[p['source']]}: esse aviso é sempre seu"
+        return i18n.t("{what}: this notice is always yours", what=i18n.t(ATTENTION[p["source"]]))
     j = p.get("jarbas") or {}
     if not p.get("read", True):
         return ""  # o Haiku ainda não leu: o motivo vem na próxima volta
     if not j.get("safe") and not p.get("deperto"):
-        return "o Haiku julgou que é seu" + (f" ({p['why']})" if p.get("why") else "")
+        return i18n.t("the Haiku judged it is yours") + (f" ({p['why']})" if p.get("why") else "")
     claude = next((o for o in p.get("options", []) if o.get("recommended")), None)
     if not claude:
-        return "o Claude não marcou uma opção recomendada"
+        return i18n.t("Claude did not mark a recommended option")
     reason = gate(p.get("question"), j.get("choice"), claude, p["sessionId"])
     if reason and not partial_answer(p):
         return reason
     if p["sessionId"] not in on:
-        return f"sessão em {p.get('level') or 'Avisa'}, não em Age"
+        return i18n.t("session on {level}, not on Age", level=p.get("level") or "Avisa")
     if hold:
-        return "cota alta: nada sozinho"
+        return i18n.t("high quota: nothing on its own")
     return ""
 
 
@@ -253,7 +277,7 @@ def _recent_retries(sid, now, only_retry=False):
             continue
         at = _ts(d.get("at"))
         if d.get("mode") == "auto" and d.get("what") != "answer" and d.get("sessionId") == sid and not d.get("gaveUp") and at and (now - at).total_seconds() <= RETRY_SPAN_S:
-            n += not only_retry or d.get("rule") == RETRY_RULE
+            n += not only_retry or _is_retry_rule(d.get("rule"))
     return n
 
 
@@ -264,7 +288,7 @@ def retry_now(s, retry, now=None):
         return None
     waits = ajustes.get("retryEsperas")
     if _recent_retries(s["sessionId"], now) >= len(waits):
-        return {"ok": False, "error": f"Já tentei {len(waits)} vezes em 30 min. Retome você."}
+        return {"ok": False, "error": i18n.t("I already tried {n} times in 30 min. Resume it yourself.", n=len(waits))}
     return retry(s, now=now)
 
 
@@ -328,16 +352,16 @@ def retry(s, list_fn=None, send_fn=None, now=None):
         if (s["sessionId"], s["since"]) in _load_auto():
             return None
     row = {"at": (now or datetime.now(timezone.utc)).isoformat(), "mode": "auto", "sessionId": s["sessionId"],
-           "session": s["name"], "since": s["since"], "ask": RETRY_ASK, "answer": RETRY_TEXT, "rule": RETRY_RULE}
+           "session": s["name"], "since": s["since"], "ask": i18n.t(RETRY_ASK), "answer": i18n.t(RETRY_TEXT), "rule": i18n.t(_RETRY_RULE)}
     agent = next((a for a in list_fn() if a.get("sessionId") == s["sessionId"]), None)
     item = {"sessionId": s["sessionId"], "name": s["name"], "since": s["since"], "answerable": True, "source": "texto", "options": []}
     try:
-        send_fn(item, agent, text=RETRY_TEXT, auto=True)
+        send_fn(item, agent, text=i18n.t(RETRY_TEXT), auto=True)
         row["ok"] = True
     except answer.Refused as exc:
         row.update(ok=False, error=str(exc))
     if row["ok"] and s.get("deperto"):
-        deperto.note(s["sessionId"], "Erro de conexão → continua, na hora", kind="retomada", now=now)
+        deperto.note(s["sessionId"], i18n.t("Connection error → continue, right away"), kind="retomada", now=now)
     # grava depois de tentar: o envio já recusa repetir o mesmo erro (answers.jsonl), então a corrida não digita duas vezes
     return row if _claim(s, row) else None
 
@@ -345,9 +369,9 @@ def retry(s, list_fn=None, send_fn=None, now=None):
 def give_up(s, now=None):
     """Passou do teto: grava uma vez e devolve a linha para o servidor avisar no celular."""
     row = {"at": (now or datetime.now(timezone.utc)).isoformat(), "mode": "auto", "sessionId": s["sessionId"],
-           "session": s["name"], "since": s["since"], "ask": RETRY_ASK, "answer": "", "rule": RETRY_RULE,
+           "session": s["name"], "since": s["since"], "ask": i18n.t(RETRY_ASK), "answer": "", "rule": i18n.t(_RETRY_RULE),
            "ok": False, "gaveUp": True,
-           "error": f"Caiu {CLOSE_RETRIES if s.get('deperto') else len(ajustes.get('retryEsperas'))} vezes em 30 min. Retome você."}
+           "error": i18n.t("It dropped {n} times in 30 min. Resume it yourself.", n=CLOSE_RETRIES if s.get("deperto") else len(ajustes.get("retryEsperas")))}
     return row if _claim(s, row) else None
 
 
@@ -403,7 +427,7 @@ def judge(answer, reply, claude_text="", ask=""):
         return "igual"
     if re.fullmatch(r"[1-9]|[a-d]", r):
         # o próprio rótulo diz a opção: "Opção 1", "A: migração tolerante", "Front só, opção 1"
-        if re.match(rf"^(op[çc][ãa]o\s+)?{r}\b(?!\s+\w)", a) or re.match(rf"^{r}\s", a) or re.search(rf"\bop[çc][ãa]o\s+{r}\b", a):
+        if re.match(rf"^((op[çc][ãa]o|option)\s+)?{r}\b(?!\s+\w)", a) or re.match(rf"^{r}\s", a) or re.search(rf"\b(op[çc][ãa]o|option)\s+{r}\b", a):
             return "igual"
         line = next((l for l in (claude_text or "").splitlines()
                      if re.match(rf"^\s*[*_]*\(?{r}[.):\-]", l, re.I)), "")
@@ -413,7 +437,7 @@ def judge(answer, reply, claude_text="", ask=""):
         if a.split()[0] in YES:
             return "igual"
         q = _norm(ask)
-        if all(w in YES for w in r.split()) and q and " ou " not in f" {q} " and not re.match(r"(n[ãa]o|nao|ainda|espera|para|pare)\b", a):
+        if all(w in YES for w in r.split()) and q and " ou " not in f" {q} " and " or " not in f" {q} " and not re.match(r"(n[ãa]o|nao|ainda|espera|para|pare|no|not|don'?t|wait|stop|hold|still|yet)\b", a):
             return "igual"  # sim/não sem alternativa e o Jarbas não segurou: os dois mandam seguir
     return "diferente"
 
@@ -470,7 +494,7 @@ def shadow_stats(now=None):
             d = json.loads(raw)
         except ValueError:
             continue
-        if d.get("mode") == "sombra" and d.get("rule") != RETRY_RULE:
+        if d.get("mode") == "sombra" and not _is_retry_rule(d.get("rule")):
             rows.append(d)
     seen = {}
     for d in rows:
@@ -547,15 +571,15 @@ def rule_check(p, now=None):
     now = now or datetime.now(timezone.utc)
     r = p["rule"]
     if NEVER.search(NEGATED.sub(" ", " ".join([p.get("question") or "", r.get("answer") or ""]))):
-        return "a instrução toca em algo que é seu"
+        return i18n.t("the instruction touches something that is yours")
     rows = _auto_rows(p["sessionId"])
     if rows and rows[-1].get("ruleId") == r["id"]:
-        return "a instrução já foi usada na parada anterior; esta é sua"
+        return i18n.t("the instruction was already used at the previous stop; this one is yours")
     per_hour = ajustes.get("empurroHora")
     recent = [d for d in rows if d.get("what") in {"nudge", "regra"} and d.get("ok") and _ts(d.get("at"))
               and (now - _ts(d["at"])).total_seconds() < 3600]
     if len(recent) >= per_hour:
-        return f"já mandei {per_hour} mensagens sozinho na última hora"
+        return i18n.t("I already sent {n} messages on my own in the last hour", n=per_hour)
     return ""
 
 
@@ -608,7 +632,7 @@ def nudge_check(p, now=None):
     """Pode mandar o próximo passo sozinho? "" se pode; senão o motivo. Marca p["stuck"] se o objetivo parou de andar."""
     now = now or datetime.now(timezone.utc)
     if p.get("yours") or NEVER.search(NEGATED.sub(" ", p.get("proposal", ""))):
-        return "o próximo passo depende de você"
+        return i18n.t("the next step depends on you")
     rows = _nudges(p["sessionId"])
     recent = [d for d in rows if _ts(d.get("at")) and (now - _ts(d["at"])).total_seconds() < 3600]
     stall, per_hour = ajustes.get("empurroParada"), ajustes.get("empurroHora")
@@ -617,9 +641,9 @@ def nudge_check(p, now=None):
     last = rows[-stall:]
     if len(last) == stall and all(d.get("progress") == _progress(p) for d in last):
         p["stuck"] = True
-        return f"mandei {stall} próximos passos e o objetivo não andou"
+        return i18n.t("I sent {n} next steps and the goal did not move", n=stall)
     if len(recent) >= per_hour:
-        return f"já mandei {per_hour} próximos passos na última hora"
+        return i18n.t("I already sent {n} next steps in the last hour", n=per_hour)
     return ""
 
 
@@ -666,7 +690,7 @@ def schedule(state, now=None):
                 if now >= job["due"]:
                     due.append(p)
                 continue
-            if d.get("rule") == RETRY_RULE or d["sessionId"] not in on or key in done or key not in pending or pending[key].get("login"):
+            if _is_retry_rule(d.get("rule")) or d["sessionId"] not in on or key in done or key not in pending or pending[key].get("login"):
                 continue
             live.add(key)
             job = _scheduled.setdefault(key, {"due": now + (timedelta(0) if pending[key].get("deperto") else wait),
@@ -685,8 +709,8 @@ def schedule(state, now=None):
             lc = p.get("loopCheck") if close else None
             if lc and lc["acao"] != "insistir":  # aceitou (ou cansou de insistir): o resto segue com você
                 ok = lc["acao"] == "aceitar"
-                deperto.note(p["sessionId"], f"Loop {'aceito' if ok else 'ainda com ajuste depois de 3 rodadas extras; fica com você'}: "
-                             f"{lc['resumo']}", kind="loopok" if ok else "loopdesiste", now=now)
+                deperto.note(p["sessionId"], i18n.t("Loop accepted: {summary}" if ok else "Loop still with adjustments after 3 extra rounds; it stays with you: {summary}",
+                                                   summary=lc["resumo"]), kind="loopok" if ok else "loopdesiste", now=now)
                 p.pop("loopCheck")
                 lc = None
             if lc:
@@ -751,9 +775,11 @@ def answer_auto(p, list_fn=None, send_fn=None, now=None):
     row = {"at": (now or datetime.now(timezone.utc)).isoformat(), "mode": "auto",
            "what": "deperto-parcial" if close == "parcial" else "deperto-fim" if close == "fim" else "deperto-loop" if close == "loop" else "regra" if rule else "nudge" if nudge else "answer",
            "sessionId": p["sessionId"], "session": p.get("name"), "since": p.get("since"), "ask": p.get("question"),
-           "answer": job["answer"], "rule": CLOSE_PART_RULE if close == "parcial" else CLOSE_END_RULE if close == "fim" else CLOSE_LOOP_RULE if close == "loop" else f"instrução sua: {rule['quando']}" if rule
-           else CLOSE_RULE if close else NUDGE_RULE if nudge
-           else CLOSE_ASK_RULE if p.get("deperto") and not (p.get("jarbas") or {}).get("safe") else AUTO_RULE}
+           "answer": job["answer"],
+           "rule": i18n.t("your instruction: {when}", when=rule["quando"]) if rule and close not in {"parcial", "fim", "loop"} else i18n.t(
+               _CLOSE_PART_RULE if close == "parcial" else _CLOSE_END_RULE if close == "fim" else _CLOSE_LOOP_RULE if close == "loop"
+               else _CLOSE_RULE if close else _NUDGE_RULE if nudge
+               else _CLOSE_ASK_RULE if p.get("deperto") and not (p.get("jarbas") or {}).get("safe") else _AUTO_RULE)}
     if rule:
         row["ruleId"] = job["ruleId"]
     if nudge:
@@ -761,9 +787,9 @@ def answer_auto(p, list_fn=None, send_fn=None, now=None):
     agent = next((a for a in (list_fn or sessions.list_sessions)() if a.get("sessionId") == p["sessionId"]), None)
     try:
         if close in {"fim", "loop", "parcial"} or (rule and not rule.get("label")):
-            (send_fn or answer.send)(p, agent, text=job["answer"] + ("" if close == "parcial" else NUDGE_GUARD), auto=True)
+            (send_fn or answer.send)(p, agent, text=job["answer"] + ("" if close == "parcial" else i18n.t(_NUDGE_GUARD)), auto=True)
         elif nudge:
-            (send_fn or answer.send)(p, agent, text=job["answer"] + NUDGE_GUARD, auto=True)
+            (send_fn or answer.send)(p, agent, text=job["answer"] + i18n.t(_NUDGE_GUARD), auto=True)
         else:
             (send_fn or answer.send)(p, agent, label=job["answer"], auto=True)
         row["ok"] = True
@@ -773,31 +799,33 @@ def answer_auto(p, list_fn=None, send_fn=None, now=None):
         return None
     if row["ok"] and p.get("deperto"):
         if close == "fim":
-            deperto.note(p["sessionId"], "Só falta o que é seu → mandou os pedidos do fim", kind="fim", now=now)
+            deperto.note(p["sessionId"], i18n.t("Only your part is left → sent the end-of-goal requests"), kind="fim", now=now)
         elif close == "parcial":
-            deperto.note(p["sessionId"], f"“{str(p.get('question') or '')[:80]}” → respondeu as outras decisões; isso ficou com você",
-                         kind="resposta", now=now)
+            deperto.note(p["sessionId"], i18n.t("“{question}” → answered the other decisions; that part stayed with you",
+                                                   question=str(p.get("question") or "")[:80]), kind="resposta", now=now)
         elif close == "loop":
-            deperto.note(p["sessionId"], f"Loop acabou cedo → pediu mais uma rodada ({(p.get('loopCheck') or {}).get('resumo', '')})",
+            deperto.note(p["sessionId"], i18n.t("Loop ended early → asked for one more round ({summary})",
+                                                   summary=(p.get("loopCheck") or {}).get("resumo", "")),
                          kind="loop", now=now, visto=job.get("visto", 0))
         else:
-            deperto.note(p["sessionId"], f"“{str(p.get('question') or '')[:80]}” → seguiu rumo ao objetivo", kind="resposta", now=now)
+            deperto.note(p["sessionId"], i18n.t("“{question}” → moved on toward the goal", question=str(p.get("question") or "")[:80]),
+                         kind="resposta", now=now)
     return row
 
 
-LOGIN_RULE = "parou pedindo login numa tela local → entra pela extensão, com o login do ~/.jarbas/.env ou a senha salva no Chrome"
+_LOGIN_RULE = "stopped asking for login on a local screen → signs in through the extension, with the login from ~/.jarbas/.env or the password saved in Chrome"
 _login_tried = {}  # (sessionId, since) → hora da última tentativa nesta execução
 
 
-LOGIN_TELL_RULE = "de perto: o login falhou → conta o erro para a sessão investigar e corrigir"
+_LOGIN_TELL_RULE = "watching closely: the login failed → tells the session the error so it investigates and fixes it"
 
 
 def login_tell_text(host, error):
     """De perto: a sessão não fica parada esperando um login que não entra; recebe o erro e vai atrás da causa."""
     err = " ".join(str(error or "").split())[:300]
-    return (f"Tentei entrar em {host} com o login do ~/.jarbas/.env e não deu: {err} Não espere por mim: o login "
-            f"quebrado é um defeito a investigar. Veja o log do backend (srv logs), ache a causa, corrija e confira que o login "
-            f"entra; depois siga com o objetivo.")
+    return i18n.t("I tried to sign in at {host} with the login from ~/.jarbas/.env and it did not work: {error} Do not wait for me: "
+                  "the broken login is a defect to investigate. Check the backend log (srv logs), find the cause, fix it and make sure "
+                  "the login works; then carry on with the goal.", host=host, error=err)
 
 
 def login_failures(key):
@@ -856,7 +884,7 @@ def logins(state, now=None):
             if key in done:
                 fails = _login_fails(key)
                 err = (login_failures(key) or [{}])[-1].get("error", "") if fails else ""
-                if fails and (p.get("deperto") or login.SCREEN_SAID in err):
+                if fails and (p.get("deperto") or login.said_in(err)):
                     # o app respondeu com erro (ou de perto): em vez de esperar você, conta o erro para a sessão (uma vez)
                     out.append({**p, "loginTell": err})
                     continue
@@ -882,35 +910,36 @@ def login_now(p, list_fn=None, sign_fn=None, send_fn=None, now=None):
             return None
         row = {"at": (now or datetime.now(timezone.utc)).isoformat(), "mode": "auto", "what": "login-aviso", "host": lg["host"],
                "sessionId": p["sessionId"], "session": p.get("name"), "since": p.get("since"), "ask": p.get("question"),
-               "answer": login_tell_text(lg["host"], p["loginTell"]), "rule": LOGIN_TELL_RULE}
+               "answer": login_tell_text(lg["host"], p["loginTell"]), "rule": i18n.t(_LOGIN_TELL_RULE)}
         item = {"sessionId": p["sessionId"], "name": p.get("name"), "since": p.get("since"), "answerable": True,
                 "source": "texto", "options": []}
         try:
-            (send_fn or answer.send)(item, agent, text=row["answer"] + NUDGE_GUARD, auto=True)
+            (send_fn or answer.send)(item, agent, text=row["answer"] + i18n.t(_NUDGE_GUARD), auto=True)
             row["ok"] = True
         except answer.Refused as exc:
             row.update(ok=False, error=str(exc))
         if not _claim({"sessionId": p["sessionId"], "since": p.get("since")}, row, again=True):
             return None
         if row["ok"]:
-            deperto.note(p["sessionId"], f"Login em {lg['host']} falhou → contou o erro para a sessão corrigir", kind="resposta", now=now)
+            deperto.note(p["sessionId"], i18n.t("Login at {host} failed → told the session the error to fix", host=lg["host"]), kind="resposta", now=now)
         return row
     if scope.load().get("paused") or not agent or not scope.acts(agent):
         return None
     row = {"at": (now or datetime.now(timezone.utc)).isoformat(), "mode": "auto", "what": "login", "host": lg["host"],
            "sessionId": p["sessionId"], "session": p.get("name"), "since": p.get("since"), "ask": p.get("question"),
-           "rule": LOGIN_RULE}
+           "rule": i18n.t(_LOGIN_RULE)}
     try:
         how = (sign_fn or login.sign_in)(lg)
-        row["answer"] = (f"Loguei em {lg['host']} no Chrome." if how == "logou" else f"{lg['host']} já está logado no Chrome.") + \
-            " Se a sua aba ainda mostra o login, recarregue a página e pode seguir."
+        row["answer"] = (i18n.t("I signed in to {host} in Chrome.", host=lg["host"]) if how == "logou"
+                         else i18n.t("{host} is already signed in in Chrome.", host=lg["host"])) + \
+            i18n.t(" If your tab still shows the login, reload the page and go ahead.")
         item = {"sessionId": p["sessionId"], "name": p.get("name"), "since": p.get("since"), "answerable": True,
                 "source": "texto", "options": []}
         try:
             (send_fn or answer.send)(item, agent, text=row["answer"], auto=True)
             row["ok"] = True
         except answer.Refused as exc:
-            row.update(ok=False, error=f"Loguei, mas não consegui avisar a sessão: {exc}")
+            row.update(ok=False, error=i18n.t("I signed in, but could not tell the session: {error}", error=exc))
     except login.Failed as exc:
         row.update(ok=False, answer="", error=str(exc))
     return row if _claim({"sessionId": p["sessionId"], "since": p.get("since")}, row, again=bool(p.get("loginRetry"))) else None

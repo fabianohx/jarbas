@@ -3,6 +3,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { post } from './api.js'
 import RulesPanel from './RulesPanel.vue'
+import { LANGS, idioma, setIdioma, t } from './i18n.js'
 
 const props = defineProps({
   ajustes: { type: Object, default: null },
@@ -24,10 +25,10 @@ const props = defineProps({
 })
 const emit = defineEmits(['close', 'scope'])
 
-const LEVELS = [['fora', 'Fora'], ['avisa', 'Avisa'], ['age', 'Age']]
-const SECTIONS = [['ins', 'Instruções'], ['geral', 'Geral'], ['sozinho', 'Quando age sozinho'], ['empurra', 'Empurrões'], ['conexao', 'Erro de conexão'],
-  ['login', 'Login automático'], ['artefatos', 'Artefatos'], ['vigia', 'Vigia e avisos'], ['sempre', 'Sempre com você']]
-const ALWAYS = ['commit', 'push', 'deploy', 'merge', 'rebase', 'apagar', 'produção', 'publicar']
+const LEVELS = [['fora', 'Off'], ['avisa', 'Notify'], ['age', 'Act']]
+const SECTIONS = [['ins', 'Rules'], ['geral', 'General'], ['sozinho', 'When it acts alone'], ['empurra', 'Nudges'], ['conexao', 'Connection error'],
+  ['login', 'Automatic login'], ['artefatos', 'Artifacts'], ['vigia', 'Watching and alerts'], ['sempre', 'Always with you']]
+const ALWAYS = ['commit', 'push', 'deploy', 'merge', 'rebase', 'delete', 'production', 'publish']
 // chave: [mínimo, máximo, passo, unidade]
 const NUM = {
   avisoAntes: [0, 600, 10, 's'], esperaTecla: [0, 600, 10, 's'], empurroHora: [0, 30, 1, ''], empurroParada: [1, 10, 1, ''],
@@ -44,7 +45,7 @@ const active = ref('ins')
 const rulesCount = computed(() => {
   const on = props.regras.filter((r) => r.ligada)
   const sh = on.filter((r) => r.sombra).length
-  return props.regras.length ? `${props.regras.length}${sh ? ` · ${sh} em sombra` : ''}` : ''
+  return props.regras.length ? (sh ? t('{n} · {sh} in shadow', { n: props.regras.length, sh }) : String(props.regras.length)) : ''
 })
 
 watch(() => props.ajustes, (a) => {
@@ -66,6 +67,10 @@ async function save(changes) {
     want.value = rest
     msg.value = e.message
   }
+}
+function pickLang(k) {
+  setIdioma(k)
+  save({ idioma: k })
 }
 const clamp = (k, x) => Math.min(NUM[k][1], Math.max(NUM[k][0], Math.round(x)))
 const step = (k, dir) => save({ [k]: clamp(k, (v.value[k] ?? 0) + dir * NUM[k][2]) })
@@ -122,203 +127,209 @@ onMounted(async () => {
   back.value?.focus()
 })
 const PUSH_NOTE = {
-  on: 'Ativos neste aparelho.', off: 'Desligados neste aparelho.', denied: 'Bloqueados neste navegador: libere nas configurações do site.',
-  install: 'No iPhone, abra pela Tela de Início para receber avisos.', unsupported: 'Este navegador não recebe avisos.',
+  on: 'Active on this device.', off: 'Off on this device.', denied: 'Blocked in this browser: allow them in the site settings.',
+  install: 'On iPhone, open from the Home Screen to receive alerts.', unsupported: 'This browser cannot receive alerts.',
 }
 </script>
 
 <template>
   <div ref="scroller" class="spage aj" role="dialog" aria-modal="true" aria-labelledby="aj-title" @scroll.passive="onScroll" @keydown.esc="emit('close')">
     <header class="sp-head">
-      <button ref="back" type="button" class="close back" aria-label="Voltar" @click="emit('close')">
+      <button ref="back" type="button" class="close back" :aria-label="t('Back')" @click="emit('close')">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style="stroke: var(--ink)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
       </button>
     </header>
 
     <div class="aj-main">
-      <nav class="aj-nav" aria-label="Seções dos ajustes">
-        <button v-for="[id, label] in SECTIONS" :key="id" type="button" :class="{ on: active === id }" :aria-current="active === id ? 'true' : null" @click="jump(id)">{{ label }}</button>
+      <nav class="aj-nav" :aria-label="t('Settings sections')">
+        <button v-for="[id, label] in SECTIONS" :key="id" type="button" :class="{ on: active === id }" :aria-current="active === id ? 'true' : null" @click="jump(id)">{{ t(label) }}</button>
       </nav>
 
       <div class="aj-body">
         <div class="aj-top">
-          <h1 id="aj-title">Ajustes</h1>
-          <p class="mono">valem para todas as sessões · cada mudança salva na hora</p>
+          <h1 id="aj-title">{{ t('Settings') }}</h1>
+          <p class="mono">{{ t('apply to all sessions · every change saves instantly') }}</p>
         </div>
 
-        <p v-if="!ajustes" class="mono note">Carregando…</p>
+        <p v-if="!ajustes" class="mono note">{{ t('Loading…') }}</p>
         <template v-else>
           <div v-if="holding" class="aj-alert" role="status">
-            <p>Cota semanal em <b>{{ weekly }}%</b>. Acima do limite de <b>{{ cota }}%</b>, o Jarbas segura o que faria sozinho.</p>
-            <button v-if="raiseTo && raiseTo > cota" type="button" class="btn rec" :disabled="!canAnswer" @click="save({ cota: raiseTo })">Subir limite para {{ raiseTo }}%</button>
+            <p v-html="t('Weekly quota at <b>{weekly}%</b>. Above the <b>{cota}%</b> limit, Jarbas holds back what it would do on its own.', { weekly, cota })"></p>
+            <button v-if="raiseTo && raiseTo > cota" type="button" class="btn rec" :disabled="!canAnswer" @click="save({ cota: raiseTo })">{{ t('Raise limit to {n}%', { n: raiseTo }) }}</button>
           </div>
 
           <section id="aj-ins" aria-labelledby="aj-h-ins">
-            <div class="aj-hrow"><h2 id="aj-h-ins" class="aj-h">Instruções</h2><span class="mono">{{ rulesCount }}</span></div>
+            <div class="aj-hrow"><h2 id="aj-h-ins" class="aj-h">{{ t('Rules') }}</h2><span class="mono">{{ rulesCount }}</span></div>
             <div class="aj-card rl-card">
               <RulesPanel :rules="regras" :sessions="sessions" :can-answer="canAnswer" :learn="learn" />
             </div>
           </section>
 
           <section id="aj-geral" aria-labelledby="aj-h-geral">
-            <h2 id="aj-h-geral" class="aj-h">Geral</h2>
+            <h2 id="aj-h-geral" class="aj-h">{{ t('General') }}</h2>
             <div class="aj-card">
+              <div class="aj-row">
+                <span class="aj-lab"><b>{{ t('Language') }}</b><span>{{ t('Automatic follows this browser\'s language. Notifications and messages to sessions use it too.') }}</span></span>
+                <span class="seg" role="group" :aria-label="t('Language')">
+                  <button v-for="[k, label] in LANGS" :key="k" type="button" :class="{ on: idioma === k }" :aria-pressed="idioma === k" :disabled="!canAnswer" @click="pickLang(k)">{{ t(label) }}</button>
+                </span>
+              </div>
               <label class="aj-row pick-row">
-                <span class="aj-lab"><b>Jarbas ligado</b><span>Desligado, ele só mostra as pendências: não lê a fundo, não avisa e não digita em nenhuma sessão.</span></span>
+                <span class="aj-lab"><b>{{ t('Jarbas on') }}</b><span>{{ t('When off, it only shows pending items: it does not read deeply, send alerts or type in any session.') }}</span></span>
                 <input type="checkbox" role="switch" :checked="!paused" :disabled="!canAnswer" @change="setPaused" />
                 <span class="tgl" aria-hidden="true"></span>
               </label>
               <div class="aj-row">
-                <span class="aj-lab"><b>Sessão nova entra em</b><span>Fora: não lê. Avisa: só mostra e anota o que faria. Age: responde o que é simples.</span></span>
-                <span class="seg" role="group" aria-label="Sessão nova entra em">
-                  <button v-for="[k, label] in LEVELS" :key="k" type="button" :class="{ on: defaultLevel === k, age: k === 'age' }" :aria-pressed="defaultLevel === k" :disabled="!canAnswer" @click="setDefault(k)">{{ label }}</button>
+                <span class="aj-lab"><b>{{ t('New session starts at') }}</b><span>{{ t('Off: does not read. Notify: only shows and notes what it would do. Act: answers what is simple.') }}</span></span>
+                <span class="seg" role="group" :aria-label="t('New session starts at')">
+                  <button v-for="[k, label] in LEVELS" :key="k" type="button" :class="{ on: defaultLevel === k, age: k === 'age' }" :aria-pressed="defaultLevel === k" :disabled="!canAnswer" @click="setDefault(k)">{{ t(label) }}</button>
                 </span>
               </div>
               <div class="aj-row">
-                <span class="aj-lab"><b>Pastas ignoradas</b><span>Nunca são lidas, em nenhum nível.</span></span>
+                <span class="aj-lab"><b>{{ t('Ignored folders') }}</b><span>{{ t('Never read, at any level.') }}</span></span>
                 <span class="aj-chips">
                   <span v-for="g in ignored" :key="g.path" class="aj-chip">{{ g.label }}</span>
-                  <span v-if="!ignored.length" class="mono note">nenhuma</span>
-                  <button type="button" class="linkish" @click="emit('scope')">Editar</button>
+                  <span v-if="!ignored.length" class="mono note">{{ t('none') }}</span>
+                  <button type="button" class="linkish" @click="emit('scope')">{{ t('Edit') }}</button>
                 </span>
               </div>
             </div>
           </section>
 
           <section id="aj-sozinho" aria-labelledby="aj-h-sozinho">
-            <h2 id="aj-h-sozinho" class="aj-h">Quando age sozinho</h2>
+            <h2 id="aj-h-sozinho" class="aj-h">{{ t('When it acts alone') }}</h2>
             <div class="aj-card">
               <div class="aj-row">
-                <label class="aj-lab" for="aj-cota"><b>Segura tudo com a cota semanal acima de</b>
-                  <span v-if="weekly !== null" class="mono" :class="holding ? 'aj-warn' : 'aj-ok'">agora em {{ weekly }}% → {{ holding ? 'segurando' : 'age' }}</span>
-                  <span v-else class="mono">cota ainda não lida</span></label>
+                <label class="aj-lab" for="aj-cota"><b>{{ t('Holds everything when the weekly quota is above') }}</b>
+                  <span v-if="weekly !== null" class="mono" :class="holding ? 'aj-warn' : 'aj-ok'">{{ holding ? t('now at {weekly}% → holding', { weekly }) : t('now at {weekly}% → acting', { weekly }) }}</span>
+                  <span v-else class="mono">{{ t('quota not read yet') }}</span></label>
                 <span class="aj-range"><input id="aj-cota" type="range" min="50" max="100" step="5" :value="cota" :disabled="!canAnswer"
                   @input="cotaDraft = Number($event.target.value)" @change="cotaDone" /><span class="mono">{{ cota }}%</span></span>
               </div>
               <div class="aj-row">
-                <span class="aj-lab"><b>Aviso antes de digitar</b><span>Mostra “vou responder X” e espera. Dá para cancelar no app.</span></span>
-                <span class="aj-num"><button type="button" aria-label="Menos" :disabled="!canAnswer" @click="step('avisoAntes', -1)">−</button><input :value="v.avisoAntes" inputmode="numeric" aria-label="Aviso antes de digitar, em segundos" :disabled="!canAnswer" @change="typed('avisoAntes', $event)" /><em>s</em><button type="button" aria-label="Mais" :disabled="!canAnswer" @click="step('avisoAntes', 1)">+</button></span>
+                <span class="aj-lab"><b>{{ t('Warn before typing') }}</b><span>{{ t('Shows “I will answer X” and waits. You can cancel in the app.') }}</span></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('avisoAntes', -1)">−</button><input :value="v.avisoAntes" inputmode="numeric" :aria-label="t('Warn before typing, in seconds')" :disabled="!canAnswer" @change="typed('avisoAntes', $event)" /><em>s</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('avisoAntes', 1)">+</button></span>
               </div>
               <div class="aj-row">
-                <span class="aj-lab"><b>Espera depois da sua última tecla</b><span>Se você digitou na sessão pelo app, ele não entra no meio.</span></span>
-                <span class="aj-num"><button type="button" aria-label="Menos" :disabled="!canAnswer" @click="step('esperaTecla', -1)">−</button><input :value="v.esperaTecla" inputmode="numeric" aria-label="Espera depois da sua última tecla, em segundos" :disabled="!canAnswer" @change="typed('esperaTecla', $event)" /><em>s</em><button type="button" aria-label="Mais" :disabled="!canAnswer" @click="step('esperaTecla', 1)">+</button></span>
+                <span class="aj-lab"><b>{{ t('Wait after your last keystroke') }}</b><span>{{ t('If you typed in the session through the app, it does not jump in.') }}</span></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('esperaTecla', -1)">−</button><input :value="v.esperaTecla" inputmode="numeric" :aria-label="t('Wait after your last keystroke, in seconds')" :disabled="!canAnswer" @change="typed('esperaTecla', $event)" /><em>s</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('esperaTecla', 1)">+</button></span>
               </div>
             </div>
           </section>
 
           <section id="aj-empurra" aria-labelledby="aj-h-empurra">
-            <h2 id="aj-h-empurra" class="aj-h">Empurrões</h2>
+            <h2 id="aj-h-empurra" class="aj-h">{{ t('Nudges') }}</h2>
             <div class="aj-card">
               <label class="aj-row pick-row">
-                <span class="aj-lab"><b>Empurrar sessão que parou antes do objetivo</b><span>Manda o próximo passo seguro, sempre lembrando de parar em commit e push.</span></span>
+                <span class="aj-lab"><b>{{ t('Nudge a session that stopped before its goal') }}</b><span>{{ t('Sends the next safe step, always reminding it to stop at commit and push.') }}</span></span>
                 <input type="checkbox" role="switch" :checked="v.empurra" :disabled="!canAnswer" @change="save({ empurra: !v.empurra })" />
                 <span class="tgl" aria-hidden="true"></span>
               </label>
               <div class="aj-row" :class="{ dim: !v.empurra }">
-                <span class="aj-lab"><b>Máximo por sessão, por hora</b></span>
-                <span class="aj-num"><button type="button" aria-label="Menos" :disabled="!canAnswer" @click="step('empurroHora', -1)">−</button><input :value="v.empurroHora" inputmode="numeric" aria-label="Empurrões por hora" :disabled="!canAnswer" @change="typed('empurroHora', $event)" /><button type="button" aria-label="Mais" :disabled="!canAnswer" @click="step('empurroHora', 1)">+</button></span>
+                <span class="aj-lab"><b>{{ t('Maximum per session, per hour') }}</b></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('empurroHora', -1)">−</button><input :value="v.empurroHora" inputmode="numeric" :aria-label="t('Nudges per hour')" :disabled="!canAnswer" @change="typed('empurroHora', $event)" /><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('empurroHora', 1)">+</button></span>
               </div>
               <div class="aj-row" :class="{ dim: !v.empurra }">
-                <span class="aj-lab"><b>Chama você depois de</b><span>Empurrões seguidos sem o objetivo andar.</span></span>
-                <span class="aj-num"><button type="button" aria-label="Menos" :disabled="!canAnswer" @click="step('empurroParada', -1)">−</button><input :value="v.empurroParada" inputmode="numeric" aria-label="Empurrões sem avanço" :disabled="!canAnswer" @change="typed('empurroParada', $event)" /><button type="button" aria-label="Mais" :disabled="!canAnswer" @click="step('empurroParada', 1)">+</button></span>
+                <span class="aj-lab"><b>{{ t('Calls you after') }}</b><span>{{ t('Nudges in a row with no progress toward the goal.') }}</span></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('empurroParada', -1)">−</button><input :value="v.empurroParada" inputmode="numeric" :aria-label="t('Nudges with no progress')" :disabled="!canAnswer" @change="typed('empurroParada', $event)" /><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('empurroParada', 1)">+</button></span>
               </div>
             </div>
           </section>
 
           <section id="aj-conexao" aria-labelledby="aj-h-conexao">
-            <h2 id="aj-h-conexao" class="aj-h">Erro de conexão</h2>
+            <h2 id="aj-h-conexao" class="aj-h">{{ t('Connection error') }}</h2>
             <div class="aj-card">
               <label class="aj-row pick-row">
-                <span class="aj-lab"><b>Mandar “continua” sozinho</b><span>Quando a resposta do Claude cai no meio, em Avisa e Age. Limite de uso e login ficam com você.</span></span>
+                <span class="aj-lab"><b>{{ t('Send “continue” on its own') }}</b><span>{{ t('When Claude’s reply drops midway, in Notify and Act. Usage limits and login stay with you.') }}</span></span>
                 <input type="checkbox" role="switch" :checked="retryOn" :disabled="!canAnswer" @change="setRetry" />
                 <span class="tgl" aria-hidden="true"></span>
               </label>
               <div class="aj-row" :class="{ dim: !retryOn }">
-                <span class="aj-lab"><b>Espera antes de cada tentativa</b><span>1ª, 2ª e 3ª, em segundos. Depois disso, fica com você.</span></span>
+                <span class="aj-lab"><b>{{ t('Wait before each attempt') }}</b><span>{{ t('1st, 2nd and 3rd, in seconds. After that, it is up to you.') }}</span></span>
                 <span class="aj-chips">
-                  <input v-for="(w, i) in v.retryEsperas" :key="i" class="aj-wait" :value="w" inputmode="numeric" :aria-label="`Espera antes da tentativa ${i + 1}, em segundos`" :disabled="!canAnswer" @change="typedWait(i, $event)" />
+                  <input v-for="(w, i) in v.retryEsperas" :key="i" class="aj-wait" :value="w" inputmode="numeric" :aria-label="t('Wait before attempt {n}, in seconds', { n: i + 1 })" :disabled="!canAnswer" @change="typedWait(i, $event)" />
                 </span>
               </div>
               <div class="aj-row" :class="{ dim: !retryOn }">
-                <span class="aj-lab"><b>Erro mais velho que isso fica com você</b></span>
-                <span class="aj-num"><button type="button" aria-label="Menos" :disabled="!canAnswer" @click="step('retryJanela', -1)">−</button><input :value="v.retryJanela" inputmode="numeric" aria-label="Minutos" :disabled="!canAnswer" @change="typed('retryJanela', $event)" /><em>min</em><button type="button" aria-label="Mais" :disabled="!canAnswer" @click="step('retryJanela', 1)">+</button></span>
+                <span class="aj-lab"><b>{{ t('Errors older than this stay with you') }}</b></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('retryJanela', -1)">−</button><input :value="v.retryJanela" inputmode="numeric" :aria-label="t('Minutes')" :disabled="!canAnswer" @change="typed('retryJanela', $event)" /><em>min</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('retryJanela', 1)">+</button></span>
               </div>
             </div>
           </section>
 
           <section id="aj-login" aria-labelledby="aj-h-login">
-            <h2 id="aj-h-login" class="aj-h">Login automático</h2>
+            <h2 id="aj-h-login" class="aj-h">{{ t('Automatic login') }}</h2>
             <div class="aj-card">
               <label class="aj-row pick-row">
-                <span class="aj-lab"><b>Entrar sozinho em telas locais</b><span>localhost e *.localhost, numa aba própria do Jarbas no Chrome.</span></span>
+                <span class="aj-lab"><b>{{ t('Sign in on its own on local screens') }}</b><span>{{ t('localhost and *.localhost, in a dedicated Jarbas tab in Chrome.') }}</span></span>
                 <input type="checkbox" role="switch" :checked="v.login" :disabled="!canAnswer" @change="save({ login: !v.login })" />
                 <span class="tgl" aria-hidden="true"></span>
               </label>
               <div class="aj-row" :class="{ dim: !v.login }">
-                <span class="aj-lab"><b>Tentativas quando falha</b></span>
-                <span class="aj-num"><button type="button" aria-label="Menos" :disabled="!canAnswer" @click="step('loginTentativas', -1)">−</button><input :value="v.loginTentativas" inputmode="numeric" aria-label="Tentativas" :disabled="!canAnswer" @change="typed('loginTentativas', $event)" /><button type="button" aria-label="Mais" :disabled="!canAnswer" @click="step('loginTentativas', 1)">+</button></span>
+                <span class="aj-lab"><b>{{ t('Attempts on failure') }}</b></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('loginTentativas', -1)">−</button><input :value="v.loginTentativas" inputmode="numeric" :aria-label="t('Attempts')" :disabled="!canAnswer" @change="typed('loginTentativas', $event)" /><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('loginTentativas', 1)">+</button></span>
               </div>
               <div class="aj-row" :class="{ dim: !v.login }">
-                <span class="aj-lab"><b>Intervalo entre tentativas</b></span>
-                <span class="aj-num"><button type="button" aria-label="Menos" :disabled="!canAnswer" @click="step('loginIntervalo', -1)">−</button><input :value="v.loginIntervalo" inputmode="numeric" aria-label="Minutos" :disabled="!canAnswer" @change="typed('loginIntervalo', $event)" /><em>min</em><button type="button" aria-label="Mais" :disabled="!canAnswer" @click="step('loginIntervalo', 1)">+</button></span>
+                <span class="aj-lab"><b>{{ t('Interval between attempts') }}</b></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('loginIntervalo', -1)">−</button><input :value="v.loginIntervalo" inputmode="numeric" :aria-label="t('Minutes')" :disabled="!canAnswer" @change="typed('loginIntervalo', $event)" /><em>min</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('loginIntervalo', 1)">+</button></span>
               </div>
               <div class="aj-row">
-                <span class="aj-lab"><b>Login usado</b><span>A senha nunca aparece aqui. Para trocar, edite o arquivo.</span></span>
-                <span class="aj-chip">{{ ajustes.loginEnv ? '~/.jarbas/.env · configurado' : 'sem .env · senha salva no Chrome' }}</span>
+                <span class="aj-lab"><b>{{ t('Login used') }}</b><span>{{ t('The password never shows here. To change it, edit the file.') }}</span></span>
+                <span class="aj-chip">{{ ajustes.loginEnv ? t('~/.jarbas/.env · configured') : t('no .env · password saved in Chrome') }}</span>
               </div>
             </div>
           </section>
 
           <section id="aj-artefatos" aria-labelledby="aj-h-artefatos">
-            <h2 id="aj-h-artefatos" class="aj-h">Artefatos</h2>
+            <h2 id="aj-h-artefatos" class="aj-h">{{ t('Artifacts') }}</h2>
             <div class="aj-card">
               <label class="aj-row pick-row">
-                <span class="aj-lab"><b>Mockups das sessões no Jarbas</b><span>A sessão publica aqui e manda o link, para ver em Desktop e Mobile. Desligado, ela usa o Claude Artifacts.</span></span>
+                <span class="aj-lab"><b>{{ t('Session mockups in Jarbas') }}</b><span>{{ t('The session publishes here and sends the link, to view on Desktop and Mobile. When off, it uses Claude Artifacts.') }}</span></span>
                 <input type="checkbox" role="switch" :checked="v.artefatos" :disabled="!canAnswer" @change="save({ artefatos: !v.artefatos })" />
                 <span class="tgl" aria-hidden="true"></span>
               </label>
               <div class="aj-row">
-                <span class="aj-lab"><b>Publicados</b><span>Os que já estão no Jarbas continuam abrindo mesmo desligado.</span></span>
-                <a class="btn text sm" href="/a">Ver artefatos</a>
+                <span class="aj-lab"><b>{{ t('Published') }}</b><span>{{ t('The ones already in Jarbas keep opening even when off.') }}</span></span>
+                <a class="btn text sm" href="/a">{{ t('View artifacts') }}</a>
               </div>
             </div>
           </section>
 
           <section id="aj-vigia" aria-labelledby="aj-h-vigia">
-            <h2 id="aj-h-vigia" class="aj-h">Vigia e avisos</h2>
+            <h2 id="aj-h-vigia" class="aj-h">{{ t('Watching and alerts') }}</h2>
             <div class="aj-card">
               <div class="aj-row">
-                <span class="aj-lab"><b>Propor /compact com o contexto em</b></span>
-                <span class="aj-num"><button type="button" aria-label="Menos" :disabled="!canAnswer" @click="step('compact', -1)">−</button><input :value="v.compact" inputmode="numeric" aria-label="Por cento do contexto" :disabled="!canAnswer" @change="typed('compact', $event)" /><em>%</em><button type="button" aria-label="Mais" :disabled="!canAnswer" @click="step('compact', 1)">+</button></span>
+                <span class="aj-lab"><b>{{ t('Suggest /compact when context reaches') }}</b></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('compact', -1)">−</button><input :value="v.compact" inputmode="numeric" :aria-label="t('Percent of context')" :disabled="!canAnswer" @change="typed('compact', $event)" /><em>%</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('compact', 1)">+</button></span>
               </div>
               <div class="aj-row">
-                <span class="aj-lab"><b>“Andando em círculos” com o mesmo erro</b><span>Vezes seguidas no mesmo turno.</span></span>
-                <span class="aj-num"><button type="button" aria-label="Menos" :disabled="!canAnswer" @click="step('circulo', -1)">−</button><input :value="v.circulo" inputmode="numeric" aria-label="Vezes" :disabled="!canAnswer" @change="typed('circulo', $event)" /><em>×</em><button type="button" aria-label="Mais" :disabled="!canAnswer" @click="step('circulo', 1)">+</button></span>
+                <span class="aj-lab"><b>{{ t('“Going in circles” with the same error') }}</b><span>{{ t('Times in a row in the same turn.') }}</span></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('circulo', -1)">−</button><input :value="v.circulo" inputmode="numeric" :aria-label="t('Times')" :disabled="!canAnswer" @change="typed('circulo', $event)" /><em>×</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('circulo', 1)">+</button></span>
               </div>
               <div class="aj-row">
-                <span class="aj-lab"><b>Resumo do dia às</b><span>No celular, uma vez por dia.</span></span>
-                <span class="aj-num"><button type="button" aria-label="Menos" :disabled="!canAnswer" @click="step('resumoHora', -1)">−</button><input :value="v.resumoHora" inputmode="numeric" aria-label="Hora" :disabled="!canAnswer" @change="typed('resumoHora', $event)" /><em>h</em><button type="button" aria-label="Mais" :disabled="!canAnswer" @click="step('resumoHora', 1)">+</button></span>
+                <span class="aj-lab"><b>{{ t('Daily summary at') }}</b><span>{{ t('On your phone, once a day.') }}</span></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('resumoHora', -1)">−</button><input :value="v.resumoHora" inputmode="numeric" :aria-label="t('Hour')" :disabled="!canAnswer" @change="typed('resumoHora', $event)" /><em>h</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('resumoHora', 1)">+</button></span>
               </div>
               <div class="aj-row">
-                <span class="aj-lab"><b>Avisos no celular</b><span>{{ PUSH_NOTE[pushState] }} <button v-if="pushState === 'on'" type="button" class="linkish" @click="testPush">Testar</button></span></span>
-                <button v-if="pushState === 'off'" type="button" class="btn text sm" @click="enablePush">Ativar</button>
+                <span class="aj-lab"><b>{{ t('Phone alerts') }}</b><span>{{ t(PUSH_NOTE[pushState]) }} <button v-if="pushState === 'on'" type="button" class="linkish" @click="testPush">{{ t('Test') }}</button></span></span>
+                <button v-if="pushState === 'off'" type="button" class="btn text sm" @click="enablePush">{{ t('Enable') }}</button>
               </div>
             </div>
           </section>
 
           <section id="aj-sempre" aria-labelledby="aj-h-sempre">
-            <h2 id="aj-h-sempre" class="aj-h">Sempre com você</h2>
+            <h2 id="aj-h-sempre" class="aj-h">{{ t('Always with you') }}</h2>
             <div class="aj-card aj-always">
               <p><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
-                Nunca age sozinho nisso, em nenhum ajuste.</p>
-              <span class="aj-chips"><span v-for="w in ALWAYS" :key="w" class="aj-chip">{{ w }}</span></span>
+                {{ t('Never acts on its own on these, under any setting.') }}</p>
+              <span class="aj-chips"><span v-for="w in ALWAYS" :key="w" class="aj-chip">{{ t(w) }}</span></span>
             </div>
           </section>
 
           <p v-if="msg" class="mono note err" role="status">{{ msg }}</p>
           <p class="aj-reset">
-            <button type="button" class="linkish" :disabled="!canAnswer" @click="reset">{{ resetAsk ? 'Clique de novo para voltar tudo ao padrão' : 'Voltar tudo ao padrão' }}</button>
-            <span v-if="resetAsk" class="mono note"> · os níveis das sessões e as pastas ignoradas não mudam · <button type="button" class="linkish" @click="resetAsk = false">cancelar</button></span>
+            <button type="button" class="linkish" :disabled="!canAnswer" @click="reset">{{ resetAsk ? t('Click again to reset everything to default') : t('Reset everything to default') }}</button>
+            <span v-if="resetAsk" class="mono note"> · {{ t('session levels and ignored folders do not change') }} · <button type="button" class="linkish" @click="resetAsk = false">{{ t('cancel') }}</button></span>
           </p>
         </template>
       </div>

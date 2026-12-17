@@ -2,7 +2,7 @@
 import json
 from datetime import datetime
 
-from . import ajustes
+from . import ajustes, i18n
 from .classify import HOME
 
 FILE = HOME / "resumo.json"
@@ -11,7 +11,7 @@ FILE = HOME / "resumo.json"
 def _names(items, n=4):
     names = list(dict.fromkeys(i["name"] for i in items))
     more = len(names) - n
-    return ", ".join(names[:n]) + (f" e mais {more}" if more > 0 else "")
+    return ", ".join(names[:n]) + (i18n.t(" and {n} more", n=more) if more > 0 else "")
 
 
 def text(state):
@@ -19,15 +19,15 @@ def text(state):
     waiting = [p for p in state.get("pending", []) if p.get("source") not in {"proximo", "fechamento", "contexto"} or p.get("yours")]
     stuck = [p for p in state.get("pending", []) if p.get("stuck") or p.get("source") == "circulo"]
     reached = [s for s in state.get("sessions", []) if (s.get("goal") or {}).get("reached")]
-    parts = [f"O Jarbas agiu sozinho {len(acted)} {'vez' if len(acted) == 1 else 'vezes'} hoje."]
+    parts = [i18n.t("Jarbas acted on its own {n} time today." if len(acted) == 1 else "Jarbas acted on its own {n} times today.", n=len(acted))]
     if waiting:
-        parts.append(f"Esperam você: {_names(waiting)}.")
+        parts.append(i18n.t("Waiting for you: {names}.", names=_names(waiting)))
     if stuck:
-        parts.append(f"Travadas: {_names(stuck)}.")
+        parts.append(i18n.t("Stuck: {names}.", names=_names(stuck)))
     if reached:
-        parts.append(f"Objetivo atingido: {_names(reached)}.")
+        parts.append(i18n.t("Goal reached: {names}.", names=_names(reached)))
     if not (waiting or stuck):
-        parts.append("Nada esperando você.")
+        parts.append(i18n.t("Nothing waiting for you."))
     return " ".join(parts)[:240]
 
 

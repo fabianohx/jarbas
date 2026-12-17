@@ -14,6 +14,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import i18n
 from . import regras as regras_mod
 from .classify import HOME, call_haiku
 from .decide import NEVER
@@ -47,6 +48,11 @@ SCHEMA = {"type": "object", "properties": {"sugestoes": {"type": "array", "items
     "quando": {"type": "string"}, "faca": {"type": "string"}, "onde": {"type": "string", "enum": ["todas", "projeto"]},
     "projeto": {"type": "string"}, "ids": {"type": "array", "items": {"type": "integer"}}},
     "required": ["quando", "faca", "onde", "ids"]}}}, "required": ["sugestoes"]}
+
+
+def language_note():
+    return (f"\nIdioma: escreva quando em {i18n.name()}, em vez do idioma indicado acima. "
+            f"Escreva faca no idioma em que o usuário respondeu nas paradas.")
 
 
 def _clean(text, n):
@@ -164,7 +170,7 @@ def learn(days, caller=call_haiku, now=None, mine=True):
     rows = sorted(rows, key=lambda x: x["_at"])[-MAX_ROWS:]
     projects = [regras_mod.project_of(x.get("cwd")) for x in rows]
     names = [os.path.basename(p or x.get("cwd") or "?") for p, x in zip(projects, rows)]
-    found = caller(prompt_of(rows, names), system=SYSTEM, schema=SCHEMA, model=MODEL, timeout=300).get("sugestoes", []) if rows else []
+    found = caller(prompt_of(rows, names), system=SYSTEM + language_note(), schema=SCHEMA, model=MODEL, timeout=300).get("sugestoes", []) if rows else []
     existing = [_key(r.get("faca")) for r in regras_mod.load()]
     with _lock:  # relê aqui: o que você descartou enquanto eu lia não volta
         data = _load()
@@ -179,9 +185,9 @@ def start(days, on_done=None):
     """Roda em segundo plano; o app vê "lendo" no estado e as sugestões quando acabar."""
     global _job
     if days not in DAYS:
-        raise ValueError("Escolha 7, 14 ou 30 dias.")
+        raise ValueError(i18n.t("Choose 7, 14 or 30 days."))
     if _job and _job.is_alive():
-        raise ValueError("Já estou lendo. Espere terminar.")
+        raise ValueError(i18n.t("I am already reading. Wait for it to finish."))
 
     def run():
         try:
@@ -189,7 +195,7 @@ def start(days, on_done=None):
         except Exception as exc:  # o Sonnet ou a mineração falharam: fica o aviso, as sugestões antigas continuam
             with _lock:
                 data = _load()
-                data["erro"] = f"Não consegui ler agora ({_clean(exc, 140)}). Tente de novo."
+                data["erro"] = i18n.t("I could not read right now ({reason}). Try again.", reason=_clean(exc, 140))
                 _save(data)
         if on_done:
             on_done()

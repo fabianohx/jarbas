@@ -27,6 +27,7 @@ SPEC = {
     "circulo": (3, 2, 20),            # mesmo erro N vezes no turno = andando em círculos
     "resumoHora": (18, 0, 23),        # hora do resumo do dia
     "artefatos": (False, None, None), # mockups das sessões vão para o Jarbas (/a/<id>); desligado, para o Claude Artifacts
+    "idioma": ("auto", ("auto", "en", "pt-BR"), None),  # auto: o idioma do navegador que abriu o app
 }
 DEFAULTS = {k: v[0] for k, v in SPEC.items()}
 _lock = threading.Lock()
@@ -37,6 +38,8 @@ def _valid(key, value):
     default, lo, hi = SPEC[key]
     if isinstance(default, bool):
         return value if isinstance(value, bool) else None
+    if isinstance(default, str):
+        return value if value in lo else None
     if isinstance(default, list):
         if not isinstance(value, list) or len(value) != len(default):
             return None
@@ -87,16 +90,18 @@ def _save(data):
 
 def update(changes):
     """Grava as mudanças ({chave: valor}); ValueError na primeira chave ou valor inválido, sem gravar nada."""
+    from . import i18n  # tardio: i18n importa ajustes
     if not isinstance(changes, dict) or not changes:
-        raise ValueError("Nenhum ajuste para mudar.")
+        raise ValueError(i18n.t("No setting to change."))
     clean = {}
     for k, v in changes.items():
         if k not in SPEC:
-            raise ValueError(f"Ajuste desconhecido: {k}.")
+            raise ValueError(i18n.t("Unknown setting: {key}.", key=k))
         ok = _valid(k, v)
         if ok is None:
             _, lo, hi = SPEC[k]
-            raise ValueError(f"Valor fora da faixa em {k}" + (f" ({lo} a {hi})." if lo is not None else "."))
+            raise ValueError(i18n.t("Value out of range for {key} ({lo} to {hi}).", key=k, lo=lo, hi=hi) if hi is not None
+                             else i18n.t("Value out of range for {key}.", key=k))
         clean[k] = ok
     with _lock:
         data = {**_read(), **clean}

@@ -15,7 +15,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import artifacts
+from . import artifacts, i18n
 
 PORT = int(os.environ.get("JARBAS_PUBLIC_PORT", "4791"))
 DIST = Path(__file__).resolve().parent.parent / "app" / "dist"
@@ -69,14 +69,14 @@ def _budget(aid):
     mine = [c for c in artifacts.comments(aid) or [] if str(c.get("author", "")).startswith(LINK)]
     total = len(mine) + sum(1 for c in artifacts.comments(aid) or [] for r in c.get("replies") or [] if str(r.get("author", "")).startswith(LINK))
     if total >= TOTAL:
-        return "Este mockup já recebeu o máximo de comentários pelo link."
+        return i18n.t("This mockup has already received the maximum number of comments through the link.")
     now = time.time()
     with _rlock:
         q = _recent.setdefault(aid, deque())
         while q and now - q[0] > WINDOW:
             q.popleft()
         if len(q) >= PER_WINDOW:
-            return "Muitos comentários em pouco tempo. Tente de novo daqui a alguns minutos."
+            return i18n.t("Too many comments in a short time. Try again in a few minutes.")
         q.append(now)
     return None
 
@@ -97,7 +97,7 @@ class PublicHandler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(body, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
     def _missing(self):
-        self._json(404, {"error": "Não encontrado."})
+        self._json(404, {"error": i18n.t("Not found.")})
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
@@ -147,26 +147,26 @@ class PublicHandler(BaseHTTPRequestHandler):
         except ValueError:
             size = -1
         if not 0 < size <= MAX_BODY:
-            return self._json(413, {"error": "Pedido grande demais."})
+            return self._json(413, {"error": i18n.t("Request too large.")})
         host = self.headers.get("Host") or ""
         if (self.headers.get("Origin") or "") not in {f"https://{host}", f"http://{host}"}:
-            return self._json(403, {"error": "Recusado: origem diferente."})
+            return self._json(403, {"error": i18n.t("Refused: different origin.")})
         if self.headers.get("X-Jarbas") != "1" or not (self.headers.get("Content-Type") or "").startswith("application/json"):
-            return self._json(403, {"error": "Recusado: pedido sem os cabeçalhos do app."})
+            return self._json(403, {"error": i18n.t("Refused: request without the app headers.")})
         try:
             body = json.loads(self.rfile.read(size))
         except ValueError:
-            return self._json(400, {"error": "JSON inválido."})
+            return self._json(400, {"error": i18n.t("Invalid JSON.")})
         if not isinstance(body, dict) or body.get("op") not in {"add", "reply"}:  # o link só comenta e responde
-            return self._json(403, {"error": "Pelo link dá para comentar e responder."})
+            return self._json(403, {"error": i18n.t("Through the link you can comment and reply.")})
         meta = _shared(str(body.get("id") or ""))
         if not meta:
             return self._missing()
         name = artifacts._line(body.get("name"), 40).replace(LINK, "")
         if not name:
-            return self._json(400, {"error": "Diga seu nome para comentar."})
+            return self._json(400, {"error": i18n.t("Say your name to comment.")})
         if name.lower() in RESERVED:
-            return self._json(400, {"error": "Use o seu nome."})
+            return self._json(400, {"error": i18n.t("Use your own name.")})
         why = _budget(meta["id"])
         if why:
             return self._json(429, {"error": why})

@@ -1,3 +1,5 @@
+Português: [README.pt-BR.md](README.pt-BR.md)
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/jarbas-escuro.png">
@@ -5,72 +7,74 @@
   </picture>
 </p>
 
-<p align="center"><b>Suas sessões do Claude Code não param esperando você.</b></p>
+<p align="center"><b>Your Claude Code sessions don't stop waiting for you.</b></p>
 
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="Demonstração do Jarbas: sessões paradas, ele responde o que é seguro e avisa no iPhone o que precisa de você" width="800">
-  <br><sub><a href="docs/assets/jarbas-showreel.mp4">Ver em vídeo, com som (30 s)</a></sub>
+  <img src="docs/assets/demo.gif" alt="Jarbas demo: sessions are stuck, it answers what is safe and notifies your iPhone about what needs you" width="800">
+  <br><sub><a href="docs/assets/jarbas-showreel.mp4">Watch the video, with sound (30 s)</a></sub>
 </p>
 
 # Jarbas
 
-Orquestrador pessoal das sessões do Claude Code no Mac. Ele lê as sessões abertas e mostra num app (Mac e iPhone) o que está parado esperando você. Nas sessões que você liberar, responde sozinho o que é seguro.
+A personal orchestrator for your Claude Code sessions on the Mac. It reads your open sessions and shows, in an app (Mac and iPhone), which ones are stuck waiting for you. In the sessions you allow, it answers on its own whatever is safe.
 
-- **`jarbasd/`**: servidor em Python, com a biblioteca padrão e `cryptography` (o servidor importa a biblioteca ao subir).
-- **`app/`**: o app em Vue 3. É um PWA: no iPhone, instala pela tela de início.
-- **`extension/`**: extensão do Chrome. É o navegador do Jarbas, usado para o login automático e pelas sessões, via MCP.
+Interface in English and Brazilian Portuguese (Settings → Language).
 
-**Para usar o Jarbas, leia o [guia](docs/guia.md).** Ele cobre níveis por sessão, de perto, instruções, servidores, ajustes, avisos no iPhone, login automático, navegador das sessões e artefatos (publicar pasta, `canvas.json`, comentários, link público).
+- **`jarbasd/`**: Python server, using the standard library and `cryptography` (the server imports it on startup).
+- **`app/`**: the Vue 3 app. It is a PWA: on the iPhone, install it from the Home Screen.
+- **`extension/`**: Chrome extension. It is Jarbas's browser, used for auto login and by the sessions, through MCP.
 
-## Requisitos
+**To use Jarbas, read the [guide](docs/guia.md).** It covers per-session levels, Watch closely, Rules, servers, settings, iPhone notifications, auto login, the sessions' browser and artifacts (publishing a folder, `canvas.json`, comments, public link).
 
-- macOS, com sessões do Claude Code rodando no Rex ou no tmux. É por elas que o Jarbas lê e responde.
-- `claude` (Claude Code) no PATH. O Jarbas usa `claude -p --model haiku` para ler cada pendência.
-- Python 3 com `cryptography` e Node (testado com Python 3.13 e Node 22).
-- Opcionais:
-  - Tailscale, para abrir no iPhone;
-  - Google Chrome, para a extensão.
+## Requirements
 
-## Instalar como plugin do Claude Code
+- macOS, with Claude Code sessions running in Rex or tmux. Jarbas reads and answers through them.
+- `claude` (Claude Code) on the PATH. Jarbas uses `claude -p --model haiku` to read each pending item.
+- Python 3 with `cryptography`, and Node (tested with Python 3.13 and Node 22).
+- Optional:
+  - Tailscale, to open it on the iPhone;
+  - Google Chrome, for the extension.
+
+## Install as a Claude Code plugin
 
 ```bash
 claude plugin marketplace add fabianohx/jarbas
 claude plugin install jarbas@jarbas
 ```
 
-Ao abrir uma sessão, o plugin sobe o servidor em segundo plano, em http://127.0.0.1:4790. Na primeira vez de cada versão ele compila o app (precisa de Node). A extensão do Chrome, o iPhone e o resto: [docs/guia.md](docs/guia.md#2-instalar).
+When you open a session, the plugin starts the server in the background at http://127.0.0.1:4790. The first time for each version it builds the app (needs Node). The Chrome extension, the iPhone and the rest: [docs/guia.md](docs/guia.md#2-install).
 
-## Rodar sem o plugin
+## Run without the plugin
 
 ```bash
-pip3 install cryptography   # o servidor importa ao subir
-bin/jarbas up               # compila o app na primeira vez e sobe em http://127.0.0.1:4790
+pip3 install cryptography   # the server imports it on startup
+bin/jarbas up               # builds the app the first time and starts at http://127.0.0.1:4790
 ```
 
-Sem o `srv`, rode `PORT=4790 python3 -m jarbasd serve` e abra http://127.0.0.1:4790. O MCP e a extensão procuram `http://jarbas.localhost` e, depois, `http://127.0.0.1:4790`. Com outra porta, defina `JARBAS_PORT` para o MCP e ajuste `ADDRS` em `extension/background.js`; com outro endereço, defina `JARBAS_URL` para o MCP.
+Without `srv`, run `PORT=4790 python3 -m jarbasd serve` and open http://127.0.0.1:4790. The MCP and the extension look for `http://jarbas.localhost` and then `http://127.0.0.1:4790`. With another port, set `JARBAS_PORT` for the MCP and adjust `ADDRS` in `extension/background.js`; with another address, set `JARBAS_URL` for the MCP.
 
-Para desenvolver o app, rode `cd app && npm run watch`. Ele recompila a cada mudança; depois é só recarregar a página.
+To develop the app, run `cd app && npm run watch`. It rebuilds on every change; then just reload the page.
 
-Sem o plugin, registre os MCPs à mão, uma vez, na pasta do repositório. Com o plugin instalado, não registre: as entradas manuais escondem os MCPs do plugin.
+Without the plugin, register the MCPs by hand, once, in the repository folder. With the plugin installed, don't: the manual entries hide the plugin's MCPs.
 
 ```bash
 claude mcp add jarbas-browser -s user -e PYTHONPATH="$PWD" -- python3 -m jarbasd.browser_mcp
 claude mcp add jarbas-artifacts -s user -e PYTHONPATH="$PWD" -- python3 -m jarbasd.artifacts_mcp
 ```
 
-A extensão carrega pela pasta `extension/` (`chrome://extensions` → Modo do desenvolvedor → Carregar sem compactação).
+Load the extension from the `extension/` folder (`chrome://extensions` → Developer mode → Load unpacked).
 
-## Testes
+## Tests
 
 ```bash
 python3 -m pytest -q tests
 ```
 
-## Comandos úteis
+## Useful commands
 
 ```bash
-python3 -m jarbasd state    # o estado que o app mostra, em JSON
-python3 -m jarbasd sombra   # o que ele teria feito nas sessões em Avisa
+python3 -m jarbasd state    # the state the app shows, as JSON
+python3 -m jarbasd sombra   # what it would have done in sessions set to Notify (Shadow)
 ```
 
-Os dados ficam em `~/.jarbas/`. A lista de arquivos está no [guia](docs/guia.md#8-onde-ficam-os-dados-e-comandos-úteis).
+Data lives in `~/.jarbas/`. The list of files is in the [guide](docs/guia.md#8-where-data-lives-and-useful-commands).

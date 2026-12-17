@@ -7,6 +7,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { post } from './api.js'
 import ErrorArt from './ErrorArt.vue'
+import { locale, t, tn } from './i18n.js'
 
 const LIMIT = 2000 // o que /api/nudge aceita
 const ZMIN = 0.01, ZMAX = 8
@@ -106,7 +107,7 @@ const latest = computed(() => art.value?.versions.at(-1)?.n ?? 0)
 const shown = computed(() => version.value || latest.value)
 const cv = computed(() => art.value?.canvas ?? { boards: [], notes: [], pages: [], launch: { view: 'canvas' }, legacy: true })
 const legacy = computed(() => !!cv.value.legacy)
-const pages = computed(() => (cv.value.pages.length ? cv.value.pages : [{ id: '', name: 'Página 1' }]))
+const pages = computed(() => (cv.value.pages.length ? cv.value.pages : [{ id: '', name: t('Page 1') }]))
 const pageId = ref('')
 const curPage = computed(() => pages.value.find((p) => p.id === pageId.value) ?? pages.value[0])
 const onPage = (x) => !cv.value.pages.length || (x.page || cv.value.pages[0].id) === curPage.value.id
@@ -129,22 +130,22 @@ const interactive = computed(() => boards.value.filter((b) => b.interactive))
 const statics = computed(() => boards.value.filter((b) => !b.interactive))
 const grab = computed(() => tool.value === 'hand' || spaceDown.value)
 
-const when = (t) => new Date(t * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-function ago(t) {
-  const s = Math.max(0, Date.now() / 1000 - (t || 0))
-  if (s < 60) return 'agora'
-  if (s < 3600) return `há ${Math.floor(s / 60)} min`
-  if (s < 86400) return `há ${Math.floor(s / 3600)} h`
+const when = (t) => new Date(t * 1000).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+function ago(ts) {
+  const s = Math.max(0, Date.now() / 1000 - (ts || 0))
+  if (s < 60) return t('now')
+  if (s < 3600) return t('{n} min ago', { n: Math.floor(s / 60) })
+  if (s < 86400) return t('{n} h ago', { n: Math.floor(s / 3600) })
   const d = Math.floor(s / 86400)
-  return `há ${d} dia${d > 1 ? 's' : ''}`
+  return tn(d, '{n} day ago', '{n} days ago')
 }
 const folder = (p) => (p ? p.split('/').filter(Boolean).at(-1) : '')
 // quem escreveu: o dono aparece como Você (ou Dono, para a visita); os outros pelo login do Tailscale
 // quem veio pelo link chega como "link:Nome": aparece só o nome, com a etiqueta "pelo link"
 const viaLink = (x) => String(x.author || '').startsWith('link:')
 const plain = (a) => (String(a || '').startsWith('link:') ? String(a).slice(5) : String(a || '').split('@')[0])
-const who = (x) => (x.owner ? (owner.value ? 'Você' : 'Dono') : me.value.login && x.author === me.value.login ? 'Você' : plain(x.author))
-const where = (c) => c.text || (c.selector && c.selector !== 'body' ? c.selector.split(' > ').at(-1) : 'ponto na página')
+const who = (x) => (x.owner ? (owner.value ? t('You') : t('Owner')) : me.value.login && x.author === me.value.login ? t('You') : plain(x.author))
+const where = (c) => c.text || (c.selector && c.selector !== 'body' ? c.selector.split(' > ').at(-1) : t('point on the page'))
 // o quadro de um comentário: sem board, o primeiro (no artefato de um .html só, os dois quadros mostram o mesmo arquivo)
 const boardOfC = (c) => (legacy.value ? null : c.board || cv.value.boards[0]?.id)
 const boardTitle = (bid) => boardById(bid)?.title || bid
@@ -436,7 +437,7 @@ function onMessage(e) {
     return
   }
   if (d.jarbas === 'nav' && typeof d.href === 'string') return nav(bid, d.href)
-  if (d.jarbas === 'error') { errors[bid] = String(d.msg || 'Erro no script').slice(0, 200); return }
+  if (d.jarbas === 'error') { errors[bid] = String(d.msg || t('Script error')).slice(0, 200); return }
   if (d.jarbas === 'key' && d.key === 'Escape') return escape()
   const num = (v) => (typeof v === 'number' && v >= 0 && v <= 1 ? v : null)
   if (d.jarbas === 'tap') return outside()
@@ -638,19 +639,20 @@ async function sendReply(c) {
 const line = (s) => String(s || '').replace(/\s+/g, ' ').trim()
 const isDir = computed(() => art.value?.kind === 'dir')
 function commentsText() {
-  const head = `Comentários no ${isDir.value ? 'artefato' : 'mockup'} "${line(art.value.title)}" (${art.value.file}${isDir.value ? '/' : ''}, v${shown.value}) feitos no Jarbas:`
-  const tail = isDir.value
-    ? ` Corrija os quadros e publique de novo a mesma pasta com artifact_publish (vira a v${latest.value + 1}).`
-    : ` Corrija o mockup e publique de novo o mesmo arquivo com artifact_publish (vira a v${latest.value + 1}).`
+  const hp = { title: line(art.value.title), file: art.value.file + (isDir.value ? '/' : ''), v: shown.value }
+  const head = isDir.value ? t('Comments on the artifact "{title}" ({file}, v{v}) made in Jarbas:', hp) : t('Comments on the mockup "{title}" ({file}, v{v}) made in Jarbas:', hp)
+  const tail = ' ' + (isDir.value
+    ? t('Fix the boards and republish the same folder with artifact_publish (becomes v{v}).', { v: latest.value + 1 })
+    : t('Fix the mockup and republish the same file with artifact_publish (becomes v{v}).', { v: latest.value + 1 }))
   let text = head
   const cids = []
   for (const c of unsent.value) {
-    const by = c.owner ? '' : `(de ${line(plain(c.author))}${viaLink(c) ? ', pelo link' : ''}) ` // comentário de quem não é o dono vai marcado
+    const by = c.owner ? '' : (viaLink(c) ? t('(from {name}, via link)', { name: line(plain(c.author)) }) : t('(from {name})', { name: line(plain(c.author)) })) + ' ' // comentário de quem não é o dono vai marcado
     const mine = c.replies.filter((r) => !viaLink(r)) // resposta de quem veio pelo link nunca é digitada na sessão
-    const replies = mine.length ? ' Respostas: ' + mine.map((r) => `${r.owner ? 'eu' : line(plain(r.author))}: ${line(r.body)}`).join(' / ') : ''
-    const spot = c.selector === 'body' && c.fx != null ? `ponto a ${Math.round(c.fx * 100)}% da largura e ${Math.round(c.fy * 100)}% da altura da página` : where(c)
+    const replies = mine.length ? ` ${t('Replies:')} ` + mine.map((r) => `${r.owner ? t('me') : line(plain(r.author))}: ${line(r.body)}`).join(' / ') : ''
+    const spot = c.selector === 'body' && c.fx != null ? t('point at {x}% of the page width and {y}% of its height', { x: Math.round(c.fx * 100), y: Math.round(c.fy * 100) }) : where(c)
     const board = isDir.value ? `${line(boardTitle(boardOfC(c)))} › ` : ''
-    const piece = ` ${c.n}) [${lost.value.has(c.n) ? 'item sumiu: ' : ''}${board}${line(spot)}] ${by}${line(c.body)}${replies}`
+    const piece = ` ${c.n}) [${lost.value.has(c.n) ? t('item gone:') + ' ' : ''}${board}${line(spot)}] ${by}${line(c.body)}${replies}`
     if ((text + piece + tail).length > LIMIT) break
     text += piece
     cids.push(c.cid)
@@ -662,13 +664,16 @@ function askSend(kind, extra) {
   menu.value = 'talk'
   if (kind === 'comments') confirm.value = { kind, ...commentsText() }
   else if (kind === 'fix') confirm.value = { kind, cids: [], left: 0,
-    text: `O quadro "${line(extra.title)}" (${extra.file}) do artefato "${line(art.value.title)}" dá erro de script no Jarbas: ${line(extra.err)}. Corrija e publique de novo ${isDir.value ? 'a mesma pasta' : 'o mesmo arquivo'} com artifact_publish.` }
+    text: t(isDir.value ? 'Board "{title}" ({file}) of the artifact "{art}" has a script error in Jarbas: {err}. Fix it and republish the same folder with artifact_publish.'
+      : 'Board "{title}" ({file}) of the artifact "{art}" has a script error in Jarbas: {err}. Fix it and republish the same file with artifact_publish.',
+    { title: line(extra.title), file: extra.file, art: line(art.value.title), err: line(extra.err) }) }
   else if (kind === 'talk') confirm.value = { kind, cids: [], left: 0,
-    text: `Sobre o ${isDir.value ? 'artefato' : 'mockup'} "${line(art.value.title)}" (${art.value.file}, v${shown.value}) no Jarbas: ${line(talk.value)}`.slice(0, LIMIT) }
+    text: t(isDir.value ? 'About the artifact "{title}" ({file}, v{v}) in Jarbas: {text}' : 'About the mockup "{title}" ({file}, v{v}) in Jarbas: {text}',
+      { title: line(art.value.title), file: art.value.file, v: shown.value, text: line(talk.value) }).slice(0, LIMIT) }
   else confirm.value = { kind, cids: [], left: 0,
     text: isDir.value
-      ? `Publique também a pasta ${art.value.file} (a mesma da v${latest.value}) no Claude como Design (Artifact, quickstart com intent design), recriando cada quadro como .dc.html e mantendo o canvas.json, e me mande o link: é para compartilhar com quem não está no Tailscale.`
-      : `Publique também o mockup ${art.value.file} (o mesmo arquivo da v${latest.value}) no Claude Artifacts, com a ferramenta Artifact, e me mande o link: é para compartilhar com quem não está no Tailscale.` }
+      ? t('Also publish the folder {file} (the same one as v{v}) to Claude as a Design (Artifact, quickstart with intent design), recreating each board as .dc.html and keeping canvas.json, and send me the link: it is to share with people who are not on Tailscale.', { file: art.value.file, v: latest.value })
+      : t('Also publish the mockup {file} (the same file as v{v}) to Claude Artifacts, with the Artifact tool, and send me the link: it is to share with people who are not on Tailscale.', { file: art.value.file, v: latest.value }) }
 }
 async function doSend() {
   const c = confirm.value
@@ -685,8 +690,9 @@ async function doSend() {
   if (c.cids.length) await op({ op: 'sent', cids: c.cids })
   confirm.value = null
   if (c.kind === 'talk') talk.value = ''
-  msg.value = { comments: `Mandei ${c.cids.length} comentário${c.cids.length > 1 ? 's' : ''} para a sessão ${session.value.name}.`, claude: `Pedi à sessão ${session.value.name} para publicar no Claude.`,
-    fix: `Pedi à sessão ${session.value.name} para corrigir o quadro.`, talk: `Mandei para a sessão ${session.value.name}.` }[c.kind]
+  const sn = { name: session.value.name }
+  msg.value = { comments: tn(c.cids.length, 'Sent {n} comment to session {name}.', 'Sent {n} comments to session {name}.', sn), claude: t('Asked session {name} to publish to Claude.', sn),
+    fix: t('Asked session {name} to fix the board.', sn), talk: t('Sent to session {name}.', sn) }[c.kind]
 }
 async function copyText(t, what) {
   try {
@@ -839,63 +845,63 @@ const svg = (n) => ICONS[n] || ''
     <template v-if="art">
       <!-- topo: casa, tipo, título, … e Conversar -->
       <header class="ap-top">
-        <a v-if="!pub" href="/a" class="ap-ib" aria-label="Início" title="Artefatos"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('home')"></svg></a>
+        <a v-if="!pub" href="/a" class="ap-ib" :aria-label="t('Home')" :title="t('Artifacts')"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('home')"></svg></a>
         <span class="ap-type" aria-hidden="true"><svg viewBox="0 0 24 24" v-html="svg('type')"></svg></span>
         <h1 class="ap-title" :title="art.title">{{ art.title }}</h1>
         <span class="ap-wrap">
-          <button type="button" class="ap-ib sm" data-menu aria-label="Mais opções" :aria-expanded="menu === 'more'" @click="toggle('more')"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('more')"></svg></button>
+          <button type="button" class="ap-ib sm" data-menu :aria-label="t('More options')" :aria-expanded="menu === 'more'" @click="toggle('more')"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('more')"></svg></button>
           <div v-if="menu === 'more'" class="ap-menu ap-more" role="menu">
-            <p class="ap-mi muted"><svg viewBox="0 0 24 24" v-html="svg('clock')"></svg>Última atualização: {{ ago(art.updated) }}</p>
-            <button type="button" class="ap-mi" role="menuitem" @click="copyText(linkNow, 'link')"><svg viewBox="0 0 24 24" v-html="svg('link')"></svg>{{ copied === 'link' ? 'Copiado' : 'Copiar link' }}</button>
-            <button type="button" class="ap-mi" role="menuitem" @click="openExport(boardById(sel) || boards[0])"><svg viewBox="0 0 24 24" v-html="svg('download')"></svg>Exportar</button>
+            <p class="ap-mi muted"><svg viewBox="0 0 24 24" v-html="svg('clock')"></svg>{{ t('Last updated: {when}', { when: ago(art.updated) }) }}</p>
+            <button type="button" class="ap-mi" role="menuitem" @click="copyText(linkNow, 'link')"><svg viewBox="0 0 24 24" v-html="svg('link')"></svg>{{ copied === 'link' ? t('Copied') : t('Copy link') }}</button>
+            <button type="button" class="ap-mi" role="menuitem" @click="openExport(boardById(sel) || boards[0])"><svg viewBox="0 0 24 24" v-html="svg('download')"></svg>{{ t('Export') }}</button>
             <hr />
-            <p class="ap-mh">Versões</p>
+            <p class="ap-mh">{{ t('Versions') }}</p>
             <button v-for="v in [...art.versions].reverse().slice(0, 12)" :key="v.n" type="button" class="ap-mi" role="menuitemradio" :aria-checked="v.n === shown" @click="pick(v.n)">
               <svg viewBox="0 0 24 24" :style="{ visibility: v.n === shown ? 'visible' : 'hidden' }" v-html="svg('check')"></svg>
-              <span class="ap-mt">v{{ v.n }}<small> · {{ when(v.at) }}<template v-if="v.nBoards > 1"> · {{ v.nBoards }} quadros</template></small></span></button>
+              <span class="ap-mt">v{{ v.n }}<small> · {{ when(v.at) }}<template v-if="v.nBoards > 1"> · {{ t('{n} boards', { n: v.nBoards }) }}</template></small></span></button>
             <hr />
             <p class="ap-mi muted"><svg viewBox="0 0 24 24" v-html="svg('info')"></svg><span class="ap-mt">{{ art.file }}<template v-if="art.cwd"> · {{ folder(art.cwd) }}</template></span></p>
-            <button v-if="owner && session" type="button" class="ap-mi" role="menuitem" @click="askSend('claude')"><svg viewBox="0 0 24 24" v-html="svg('claude')"></svg>Publicar também no Claude</button>
+            <button v-if="owner && session" type="button" class="ap-mi" role="menuitem" @click="askSend('claude')"><svg viewBox="0 0 24 24" v-html="svg('claude')"></svg>{{ t('Also publish to Claude') }}</button>
           </div>
         </span>
         <span class="ap-sp"></span>
-        <span v-if="!conn" class="ap-off" role="status"><ErrorArt kind="inline" />Sem conexão</span>
+        <span v-if="!conn" class="ap-off" role="status"><ErrorArt kind="inline" />{{ t('No connection') }}</span>
         <span v-if="owner" class="ap-wrap">
-          <button type="button" class="ap-ghost" data-menu :aria-expanded="menu === 'talk'" @click="confirm = null; toggle('talk')"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('comment')"></svg><span class="ap-hide-s">Conversar</span></button>
-          <div v-if="menu === 'talk'" class="ap-menu ap-talk" role="dialog" aria-label="Conversar com a sessão">
+          <button type="button" class="ap-ghost" data-menu :aria-expanded="menu === 'talk'" @click="confirm = null; toggle('talk')"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('comment')"></svg><span class="ap-hide-s">{{ t('Chat') }}</span></button>
+          <div v-if="menu === 'talk'" class="ap-menu ap-talk" role="dialog" :aria-label="t('Chat with the session')">
             <template v-if="confirm">
-              <p class="ap-mh">Vai ser digitado na sessão {{ session?.name }}</p>
+              <p class="ap-mh">{{ t('Will be typed into session {name}', { name: session?.name }) }}</p>
               <p class="ap-typed">{{ confirm.text }}</p>
-              <p v-if="confirm.left" class="ap-note">{{ confirm.left }} comentário{{ confirm.left > 1 ? 's' : '' }} não coube{{ confirm.left > 1 ? 'ram' : '' }} (limite de 2000 caracteres). Vão no próximo envio.</p>
+              <p v-if="confirm.left" class="ap-note">{{ tn(confirm.left, '{n} comment did not fit (2000 character limit). It goes in the next send.', '{n} comments did not fit (2000 character limit). They go in the next send.') }}</p>
               <p v-if="msg" class="ap-err" role="alert"><ErrorArt kind="inline" /><span>{{ msg }}</span></p>
               <div class="ap-acts">
-                <button type="button" class="ap-btn" @click="confirm = null">Cancelar</button>
-                <button type="button" class="ap-btn p" :disabled="busy" @click="doSend">{{ busy ? 'Mandando…' : 'Mandar' }}</button>
+                <button type="button" class="ap-btn" @click="confirm = null">{{ t('Cancel') }}</button>
+                <button type="button" class="ap-btn p" :disabled="busy" @click="doSend">{{ busy ? t('Sending…') : t('Send') }}</button>
               </div>
             </template>
-            <template v-else-if="!art.session"><p class="ap-note">Este artefato não veio de uma sessão conhecida.</p></template>
+            <template v-else-if="!art.session"><p class="ap-note">{{ t('This artifact did not come from a known session.') }}</p></template>
             <template v-else-if="!session">
-              <p class="ap-note">A sessão que fez este artefato não está aberta. Copie os comentários e cole onde quiser.</p>
-              <button v-if="unsent.length" type="button" class="ap-btn" @click="copyText(commentsText().text, 'texto')">{{ copied === 'texto' ? 'Copiado' : 'Copiar comentários' }}</button>
+              <p class="ap-note">{{ t('The session that made this artifact is not open. Copy the comments and paste them wherever you like.') }}</p>
+              <button v-if="unsent.length" type="button" class="ap-btn" @click="copyText(commentsText().text, 'texto')">{{ copied === 'texto' ? t('Copied') : t('Copy comments') }}</button>
             </template>
             <template v-else>
-              <p class="ap-mh">Sessão {{ session.name }}</p>
-              <textarea v-model="talk" rows="3" placeholder="O que a sessão deve mudar?" @keydown.meta.enter="talk.trim() && askSend('talk')" @keydown.ctrl.enter="talk.trim() && askSend('talk')"></textarea>
-              <div class="ap-acts"><button type="button" class="ap-btn p" :disabled="!talk.trim()" @click="askSend('talk')">Continuar</button></div>
+              <p class="ap-mh">{{ t('Session {name}', { name: session.name }) }}</p>
+              <textarea v-model="talk" rows="3" :placeholder="t('What should the session change?')" @keydown.meta.enter="talk.trim() && askSend('talk')" @keydown.ctrl.enter="talk.trim() && askSend('talk')"></textarea>
+              <div class="ap-acts"><button type="button" class="ap-btn p" :disabled="!talk.trim()" @click="askSend('talk')">{{ t('Continue') }}</button></div>
               <p v-if="msg" class="ap-msg" role="status">{{ msg }}</p>
-              <button v-if="unsent.length" type="button" class="ap-btn wide" @click="askSend('comments')">Mandar {{ unsent.length }} comentário{{ unsent.length > 1 ? 's' : '' }} com @Claude</button>
-              <p v-else class="ap-note">{{ open.some(toClaude) ? 'Tudo com @Claude já foi mandado. Resolva os que a versão nova atendeu.' : 'Comentários com @Claude vão para a sessão por aqui.' }}</p>
+              <button v-if="unsent.length" type="button" class="ap-btn wide" @click="askSend('comments')">{{ tn(unsent.length, 'Send {n} comment with @Claude', 'Send {n} comments with @Claude') }}</button>
+              <p v-else class="ap-note">{{ open.some(toClaude) ? t('Everything with @Claude has been sent. Resolve the ones the new version addressed.') : t('Comments with @Claude go to the session from here.') }}</p>
             </template>
           </div>
         </span>
-        <button v-else-if="!pub" type="button" class="ap-ghost" @click="copyText(shareUrl, 'link')">{{ copied === 'link' ? 'Copiado' : 'Copiar link' }}</button>
+        <button v-else-if="!pub" type="button" class="ap-ghost" @click="copyText(shareUrl, 'link')">{{ copied === 'link' ? t('Copied') : t('Copy link') }}</button>
       </header>
-      <p v-if="pub" class="ap-banner">O conteúdo é gerado pelo usuário e não verificado.</p>
+      <p v-if="pub" class="ap-banner">{{ t('Content is user-generated and not verified.') }}</p>
 
       <!-- segunda barra: página (ou o quadro no focado) à esquerda; play, comentários e compartilhar à direita -->
       <nav class="ap-sub">
         <template v-if="focused">
-          <button type="button" class="ap-ib" aria-label="Voltar ao canvas" title="Voltar ao canvas (Esc)" @click="closeFocus()"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('back')"></svg></button>
+          <button type="button" class="ap-ib" :aria-label="t('Back to canvas')" :title="t('Back to canvas (Esc)')" @click="closeFocus()"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('back')"></svg></button>
           <span class="ap-wrap">
             <button type="button" class="ap-pg" data-menu :aria-expanded="menu === 'page'" @click="toggle('page')"><span class="ap-mt">{{ focused.title }}</span><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('down')"></svg></button>
             <div v-if="menu === 'page'" class="ap-menu ap-pages" role="menu">
@@ -913,87 +919,87 @@ const svg = (n) => ICONS[n] || ''
         </span>
         <span class="ap-sp"></span>
         <template v-if="focused">
-          <button type="button" class="ap-ib" aria-label="Tela cheia" title="Tela cheia" @click="fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('full')"></svg></button>
-          <span class="ap-fit" role="group" aria-label="Tamanho">
-            <button type="button" :aria-pressed="focus.fit === 'fill'" @click="focus = { ...focus, fit: 'fill' }">Preencher</button>
-            <button type="button" :aria-pressed="focus.fit === 'fit'" @click="focus = { ...focus, fit: 'fit' }">Ajustar</button>
+          <button type="button" class="ap-ib" :aria-label="t('Full screen')" :title="t('Full screen')" @click="fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('full')"></svg></button>
+          <span class="ap-fit" role="group" :aria-label="t('Size')">
+            <button type="button" :aria-pressed="focus.fit === 'fill'" @click="focus = { ...focus, fit: 'fill' }">{{ t('Fill') }}</button>
+            <button type="button" :aria-pressed="focus.fit === 'fit'" @click="focus = { ...focus, fit: 'fit' }">{{ t('Fit') }}</button>
           </span>
         </template>
         <span v-else class="ap-wrap">
-          <button type="button" class="ap-ib ap-chev" data-menu :disabled="!boards.length" :title="boards.length ? 'Reproduzir' : 'Esta página ainda não tem pranchetas para reproduzir.'"
-                  aria-label="Reproduzir" :aria-expanded="menu === 'play'" @click="toggle('play')"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('play')"></svg><svg class="c" viewBox="0 0 24 24" aria-hidden="true" v-html="svg('down')"></svg></button>
+          <button type="button" class="ap-ib ap-chev" data-menu :disabled="!boards.length" :title="boards.length ? t('Play') : t('This page has no artboards to play yet.')"
+                  :aria-label="t('Play')" :aria-expanded="menu === 'play'" @click="toggle('play')"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('play')"></svg><svg class="c" viewBox="0 0 24 24" aria-hidden="true" v-html="svg('down')"></svg></button>
           <div v-if="menu === 'play'" class="ap-menu ap-play" role="menu">
             <template v-if="statics.length">
-              <p class="ap-mh">Pranchetas estáticas</p>
+              <p class="ap-mh">{{ t('Static artboards') }}</p>
               <button v-for="(b, i) in statics" :key="b.id" type="button" class="ap-mi" role="menuitem" @click="openFocus(b.id, { play: true })"><span class="ap-mt">{{ b.title }}</span><kbd v-if="i === 0 && !interactive.length">⌘↵</kbd></button>
             </template>
             <template v-if="interactive.length">
-              <p class="ap-mh">Animadas</p>
+              <p class="ap-mh">{{ t('Animated') }}</p>
               <button v-for="(b, i) in interactive" :key="b.id" type="button" class="ap-mi" role="menuitem" @click="openFocus(b.id, { play: true })"><span class="ap-mt">{{ b.title }}</span><kbd v-if="i === 0">⌘↵</kbd></button>
             </template>
           </div>
         </span>
         <span class="ap-wrap">
-          <button type="button" class="ap-ib ap-chev" :class="{ on: mode === 'comentar' }" data-menu aria-label="Comentários" :aria-expanded="menu === 'comments'" @click="toggle('comments')">
+          <button type="button" class="ap-ib ap-chev" :class="{ on: mode === 'comentar' }" data-menu :aria-label="t('Comments')" :aria-expanded="menu === 'comments'" @click="toggle('comments')">
             <svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('comment')"></svg><span v-if="open.length" class="ap-count">{{ open.length }}</span><svg class="c" viewBox="0 0 24 24" aria-hidden="true" v-html="svg('down')"></svg></button>
-          <div v-if="menu === 'comments'" ref="cpanel" class="ap-menu ap-cpanel" role="dialog" aria-label="Comentários">
+          <div v-if="menu === 'comments'" ref="cpanel" class="ap-menu ap-cpanel" role="dialog" :aria-label="t('Comments')">
             <button type="button" class="ap-mi" :aria-pressed="mode === 'comentar'" @click="mode = mode === 'comentar' ? 'ver' : 'comentar'; menu = ''">
-              <svg viewBox="0 0 24 24" v-html="svg('comment')"></svg><span class="ap-mt">{{ mode === 'comentar' ? 'Parar de comentar' : 'Comentar' }}</span><kbd>C</kbd></button>
+              <svg viewBox="0 0 24 24" v-html="svg('comment')"></svg><span class="ap-mt">{{ mode === 'comentar' ? t('Stop commenting') : t('Comment') }}</span><kbd>C</kbd></button>
             <hr />
-            <p v-if="!items.length" class="ap-note pad">Sem comentários. Em <b>Comentar</b>, clique num item de um quadro.</p>
-            <p v-else class="ap-mh">{{ open.length }} aberto{{ open.length === 1 ? '' : 's' }}<template v-if="done.length"> · {{ done.length }} resolvido{{ done.length === 1 ? '' : 's' }}</template></p>
+            <p v-if="!items.length" class="ap-note pad"><template v-for="x in [t('No comments. In {mode}, click an item on a board.').split('{mode}')]">{{ x[0] }}<b>{{ t('Comment') }}</b>{{ x[1] }}</template></p>
+            <p v-else class="ap-mh">{{ tn(open.length, '{n} open comment', '{n} open comments') }}<template v-if="done.length"> · {{ tn(done.length, '{n} resolved comment', '{n} resolved comments') }}</template></p>
             <article v-for="c in open" :key="c.cid" class="ap-c" :class="{ flash: flash === c.n }" :data-n="c.n">
               <div class="ap-h">
-                <button type="button" class="ap-n" :class="{ lost: lost.has(c.n) }" :title="`Ir ao comentário ${c.n}`" @click="goComment(c)">{{ lost.has(c.n) ? '?' : c.n }}</button>
+                <button type="button" class="ap-n" :class="{ lost: lost.has(c.n) }" :title="t('Go to comment {n}', { n: c.n })" @click="goComment(c)">{{ lost.has(c.n) ? '?' : c.n }}</button>
                 <b>{{ who(c) }}</b>
-                <span v-if="viaLink(c)" class="chip g">pelo link</span>
-                <span class="mono">v{{ c.version }}<template v-if="lost.has(c.n)"> · solto: o item sumiu na v{{ shown }}</template></span>
-                <span v-if="c.sent" class="chip g">enviado na v{{ c.sent }}</span>
+                <span v-if="viaLink(c)" class="chip g">{{ t('via link') }}</span>
+                <span class="mono">v{{ c.version }}<template v-if="lost.has(c.n)"> · {{ t('loose: the item is gone in v{v}', { v: shown }) }}</template></span>
+                <span v-if="c.sent" class="chip g">{{ t('sent in v{v}', { v: c.sent }) }}</span>
                 <span v-else-if="toClaude(c)" class="chip">@Claude</span>
               </div>
               <p class="ap-where"><template v-if="isDir">{{ boardTitle(boardOfC(c)) }} › </template>{{ where(c) }}</p>
               <p class="ap-body">{{ c.body }}</p>
               <p v-for="(r, i) in c.replies" :key="i" class="ap-reply"><b>{{ who(r) }}</b> {{ r.body }}</p>
               <div v-if="replyTo === c.cid" class="ap-replybox">
-                <input v-if="pub && !named" v-model="name" class="ap-name" maxlength="40" placeholder="Seu nome" aria-label="Seu nome" />
-                <textarea v-model="replyBody" rows="2" placeholder="Responder" @keydown.meta.enter="sendReply(c)" @keydown.ctrl.enter="sendReply(c)"></textarea>
+                <input v-if="pub && !named" v-model="name" class="ap-name" maxlength="40" :placeholder="t('Your name')" :aria-label="t('Your name')" />
+                <textarea v-model="replyBody" rows="2" :placeholder="t('Reply')" @keydown.meta.enter="sendReply(c)" @keydown.ctrl.enter="sendReply(c)"></textarea>
                 <div class="ap-acts">
-                  <button type="button" class="ap-btn" @click="replyTo = null">Cancelar</button>
-                  <button type="button" class="ap-btn p" :disabled="busy || !replyBody.trim() || noName" @click="sendReply(c)">Responder</button>
+                  <button type="button" class="ap-btn" @click="replyTo = null">{{ t('Cancel') }}</button>
+                  <button type="button" class="ap-btn p" :disabled="busy || !replyBody.trim() || noName" @click="sendReply(c)">{{ t('Reply') }}</button>
                 </div>
               </div>
               <div v-else class="ap-links">
-                <button type="button" class="linkish" @click="startReply(c)">Responder</button>
-                <button v-if="owner" type="button" class="linkish" @click="op({ op: 'resolve', cid: c.cid })">Resolver</button>
-                <button v-if="owner || c.author === me.login" type="button" class="linkish" @click="op({ op: 'delete', cid: c.cid })">Apagar</button>
+                <button type="button" class="linkish" @click="startReply(c)">{{ t('Reply') }}</button>
+                <button v-if="owner" type="button" class="linkish" @click="op({ op: 'resolve', cid: c.cid })">{{ t('Resolve') }}</button>
+                <button v-if="owner || c.author === me.login" type="button" class="linkish" @click="op({ op: 'delete', cid: c.cid })">{{ t('Delete') }}</button>
               </div>
             </article>
-            <button v-if="done.length" type="button" class="linkish ap-toggle" @click="showDone = !showDone">{{ showDone ? 'Esconder' : 'Mostrar' }} resolvidos</button>
+            <button v-if="done.length" type="button" class="linkish ap-toggle" @click="showDone = !showDone">{{ showDone ? t('Hide resolved') : t('Show resolved') }}</button>
             <template v-if="showDone">
               <article v-for="c in done" :key="c.cid" class="ap-c done" :class="{ flash: flash === c.n }" :data-n="c.n">
-                <div class="ap-h"><span class="ap-n r">{{ c.n }}</span><b>{{ who(c) }}</b><span class="mono">v{{ c.version }} · resolvido</span></div>
+                <div class="ap-h"><span class="ap-n r">{{ c.n }}</span><b>{{ who(c) }}</b><span class="mono">v{{ c.version }} · {{ t('resolved') }}</span></div>
                 <p class="ap-body">{{ c.body }}</p>
-                <div v-if="owner" class="ap-links"><button type="button" class="linkish" @click="op({ op: 'reopen', cid: c.cid })">Reabrir</button></div>
+                <div v-if="owner" class="ap-links"><button type="button" class="linkish" @click="op({ op: 'reopen', cid: c.cid })">{{ t('Reopen') }}</button></div>
               </article>
             </template>
             <p v-if="msg && !draft && !openC" class="ap-msg" role="status">{{ msg }}</p>
-            <button v-if="owner && session && unsent.length" type="button" class="ap-btn p wide" @click="askSend('comments')">Mandar {{ unsent.length }} para a sessão</button>
+            <button v-if="owner && session && unsent.length" type="button" class="ap-btn p wide" @click="askSend('comments')">{{ t('Send {n} to the session', { n: unsent.length }) }}</button>
           </div>
         </span>
         <span v-if="owner" class="ap-wrap">
-          <button type="button" class="ap-share" :class="{ on: art.shared }" data-menu :aria-label="`Compartilhar, ${art.shared ? 'link' : 'privado'}`" :aria-expanded="menu === 'share'" @click="toggle('share')">
-            <svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg(art.shared ? 'globe' : 'share')"></svg><span class="ap-hide-s">Compartilhar</span></button>
-          <div v-if="menu === 'share'" class="ap-menu ap-sharebox" role="dialog" aria-label="Quem pode abrir">
-            <p class="ap-sh-t">Quem pode abrir</p>
+          <button type="button" class="ap-share" :class="{ on: art.shared }" data-menu :aria-label="t('Share, {state}', { state: art.shared ? t('link') : t('private') })" :aria-expanded="menu === 'share'" @click="toggle('share')">
+            <svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg(art.shared ? 'globe' : 'share')"></svg><span class="ap-hide-s">{{ t('Share') }}</span></button>
+          <div v-if="menu === 'share'" class="ap-menu ap-sharebox" role="dialog" :aria-label="t('Who can open')">
+            <p class="ap-sh-t">{{ t('Who can open') }}</p>
             <button type="button" class="ap-choice" :class="{ on: !art.shared }" :aria-pressed="!art.shared" :disabled="sharing" @click="setShared(false)">
-              <span class="ap-radio"></span><span><b>Privado</b><small>Você e quem está no seu Tailscale.</small></span></button>
+              <span class="ap-radio"></span><span><b>{{ t('Private') }}</b><small>{{ t('You and anyone on your Tailscale.') }}</small></span></button>
             <button type="button" class="ap-choice" :class="{ on: art.shared }" :aria-pressed="!!art.shared" :disabled="sharing" @click="setShared(true)">
-              <span class="ap-radio"></span><span><b>Qualquer um com o link</b><small>Vê e comenta pela internet enquanto o Mac estiver ligado. Versões novas aparecem lá na hora.</small></span></button>
+              <span class="ap-radio"></span><span><b>{{ t('Anyone with the link') }}</b><small>{{ t('Can view and comment over the internet while the Mac is on. New versions show up there right away.') }}</small></span></button>
             <div class="ap-linkrow">
-              <input readonly :value="linkNow" aria-label="Link" @focus="$event.target.select()" />
-              <button type="button" class="ap-btn p" @click="copyText(linkNow, 'link')">{{ copied === 'link' ? 'Copiado' : 'Copiar' }}</button>
+              <input readonly :value="linkNow" :aria-label="t('Share link')" @focus="$event.target.select()" />
+              <button type="button" class="ap-btn p" @click="copyText(linkNow, 'link')">{{ copied === 'link' ? t('Copied') : t('Copy') }}</button>
             </div>
-            <p class="ap-note">{{ art.shared ? 'Comentários do link chegam aqui marcados “pelo link” e não vão para a sessão.' : 'Este link só abre para você e o seu Tailscale.' }}</p>
+            <p class="ap-note">{{ art.shared ? t('Comments from the link arrive here marked “via link” and do not go to the session.') : t('This link only opens for you and your Tailscale.') }}</p>
             <p v-if="msg" class="ap-err" role="alert"><ErrorArt kind="inline" /><span>{{ msg }}</span></p>
           </div>
         </span>
@@ -1016,24 +1022,24 @@ const svg = (n) => ICONS[n] || ''
         <template v-if="!focused">
           <div v-for="b in boards" :key="b.id" class="ap-lbl" :class="{ sel: sel === b.id, tiny: b.w * vw.k < 90 }" :style="labelStyle(b)">
             <span class="ap-lt" @click="sel = b.id" @dblclick="openFocus(b.id)">{{ b.title }}</span>
-            <span v-if="b.interactive" class="ap-zap" title="Interativo"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('zap')"></svg></span>
+            <span v-if="b.interactive" class="ap-zap" :title="t('Interactive')"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('zap')"></svg></span>
             <span class="ap-li">
-              <button v-if="!b.interactive" type="button" class="ap-ib xs" title="Abrir em tela cheia" :aria-label="`Abrir ${b.title} em tela cheia`" @click="openFocus(b.id)"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('expand')"></svg></button>
-              <button type="button" class="ap-ib xs" title="Exportar" :aria-label="`Exportar ${b.title}`" @click="openExport(b)"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('download')"></svg></button>
+              <button v-if="!b.interactive" type="button" class="ap-ib xs" :title="t('Open full screen')" :aria-label="t('Open {title} full screen', { title: b.title })" @click="openFocus(b.id)"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('expand')"></svg></button>
+              <button type="button" class="ap-ib xs" :title="t('Export')" :aria-label="t('Export {title}', { title: b.title })" @click="openExport(b)"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('download')"></svg></button>
               <template v-if="b.interactive">
-                <button type="button" class="ap-ib xs" title="Recomeçar" :aria-label="`Recomeçar ${b.title}`" @click="restart(b.id)"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('restart')"></svg></button>
-                <button type="button" class="ap-ib xs" :class="{ on: playing.has(b.id) }" :title="playing.has(b.id) ? 'Pausar' : 'Reproduzir'" :aria-label="`${playing.has(b.id) ? 'Pausar' : 'Reproduzir'} ${b.title}`" @click="togglePlay(b.id)">
+                <button type="button" class="ap-ib xs" :title="t('Restart')" :aria-label="t('Restart {title}', { title: b.title })" @click="restart(b.id)"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('restart')"></svg></button>
+                <button type="button" class="ap-ib xs" :class="{ on: playing.has(b.id) }" :title="playing.has(b.id) ? t('Pause') : t('Play')" :aria-label="playing.has(b.id) ? t('Pause {title}', { title: b.title }) : t('Play {title}', { title: b.title })" @click="togglePlay(b.id)">
                   <svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg(playing.has(b.id) ? 'pause' : 'play')"></svg></button>
-                <button type="button" class="ap-ib xs" title="Abrir em tela cheia" :aria-label="`Abrir ${b.title} em tela cheia`" @click="openFocus(b.id)"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('expand')"></svg></button>
+                <button type="button" class="ap-ib xs" :title="t('Open full screen')" :aria-label="t('Open {title} full screen', { title: b.title })" @click="openFocus(b.id)"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('expand')"></svg></button>
               </template>
             </span>
           </div>
         </template>
         <template v-for="b in boards" :key="'e' + b.id">
           <div v-if="errors[b.id] && (!focused || focused.id === b.id)" class="ap-errband" :style="focused ? { left: fx.x + 'px', bottom: '12px', width: fx.w * fx.k + 'px' } : errStyle(b)" role="alert">
-            <span class="ap-mt">Erro no script: {{ errors[b.id] }}</span>
-            <button v-if="owner && session" type="button" class="ap-btn sm" @click="askSend('fix', { title: b.title, file: b.file, err: errors[b.id] })">Pedir ao Claude para corrigir</button>
-            <button type="button" class="ap-ib xs" aria-label="Fechar" @click="clearErr(b.id)"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('x')"></svg></button>
+            <span class="ap-mt">{{ t('Script error: {msg}', { msg: errors[b.id] }) }}</span>
+            <button v-if="owner && session" type="button" class="ap-btn sm" @click="askSend('fix', { title: b.title, file: b.file, err: errors[b.id] })">{{ t('Ask Claude to fix it') }}</button>
+            <button type="button" class="ap-ib xs" :aria-label="t('Close')" @click="clearErr(b.id)"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('x')"></svg></button>
           </div>
         </template>
 
@@ -1041,126 +1047,126 @@ const svg = (n) => ICONS[n] || ''
         <span v-if="zoomed && !focused" class="ap-wrap ap-zpill">
           <button type="button" class="ap-zbtn" data-menu :aria-expanded="menu === 'zoom'" @click="toggle('zoom')">{{ pct }}</button>
           <div v-if="menu === 'zoom'" class="ap-menu ap-zoom" role="menu">
-            <div class="ap-mi row"><span class="ap-mt">Zoom</span>
-              <button type="button" class="ap-ib xs" aria-label="Diminuir zoom" @click="zoomBy(0.8)"><svg viewBox="0 0 24 24" v-html="svg('minus')"></svg></button>
+            <div class="ap-mi row"><span class="ap-mt">{{ t('Zoom') }}</span>
+              <button type="button" class="ap-ib xs" :aria-label="t('Zoom out')" @click="zoomBy(0.8)"><svg viewBox="0 0 24 24" v-html="svg('minus')"></svg></button>
               <span class="ap-zv">{{ pct }}</span>
-              <button type="button" class="ap-ib xs" aria-label="Aumentar zoom" @click="zoomBy(1.25)"><svg viewBox="0 0 24 24" v-html="svg('plus')"></svg></button></div>
-            <button type="button" class="ap-mi" role="menuitem" @click="fitAll(); menu = ''"><span class="ap-mt">Enquadrar pranchetas</span><kbd>⇧1</kbd></button>
-            <button type="button" class="ap-mi" role="menuitem" :disabled="!sel" @click="fitSel(); menu = ''"><span class="ap-mt">Enquadrar seleção</span><kbd>⇧2</kbd></button>
+              <button type="button" class="ap-ib xs" :aria-label="t('Zoom in')" @click="zoomBy(1.25)"><svg viewBox="0 0 24 24" v-html="svg('plus')"></svg></button></div>
+            <button type="button" class="ap-mi" role="menuitem" @click="fitAll(); menu = ''"><span class="ap-mt">{{ t('Fit artboards') }}</span><kbd>⇧1</kbd></button>
+            <button type="button" class="ap-mi" role="menuitem" :disabled="!sel" @click="fitSel(); menu = ''"><span class="ap-mt">{{ t('Fit selection') }}</span><kbd>⇧2</kbd></button>
             <button type="button" class="ap-mi" role="menuitem" @click="zoomTo(1); menu = ''"><span class="ap-mt">100%</span><kbd>⌘0</kbd></button>
           </div>
         </span>
 
         <!-- barra de baixo: só no Mac do dono -->
-        <div v-if="owner && !small && !focused" class="ap-tools" role="toolbar" aria-label="Ferramentas">
-          <button type="button" class="ap-tool" :class="{ on: tool === 'select' && mode === 'ver' }" title="Selecionar (V)" aria-label="Selecionar" @click="tool = 'select'; mode = 'ver'"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('select')"></svg></button>
-          <button type="button" class="ap-tool" :class="{ on: tool === 'hand' && mode === 'ver' }" title="Mão (H)" aria-label="Mão" @click="tool = 'hand'; mode = 'ver'"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('hand')"></svg></button>
-          <button type="button" class="ap-tool" :class="{ on: mode === 'comentar' }" title="Comentar (C)" aria-label="Comentar" @click="mode = mode === 'comentar' ? 'ver' : 'comentar'"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('comment')"></svg></button>
+        <div v-if="owner && !small && !focused" class="ap-tools" role="toolbar" :aria-label="t('Tools')">
+          <button type="button" class="ap-tool" :class="{ on: tool === 'select' && mode === 'ver' }" :title="t('Select (V)')" :aria-label="t('Select')" @click="tool = 'select'; mode = 'ver'"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('select')"></svg></button>
+          <button type="button" class="ap-tool" :class="{ on: tool === 'hand' && mode === 'ver' }" :title="t('Hand (H)')" :aria-label="t('Hand')" @click="tool = 'hand'; mode = 'ver'"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('hand')"></svg></button>
+          <button type="button" class="ap-tool" :class="{ on: mode === 'comentar' }" :title="t('Comment (C)')" :aria-label="t('Comment')" @click="mode = mode === 'comentar' ? 'ver' : 'comentar'"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('comment')"></svg></button>
           <span class="ap-tsep"></span>
-          <button type="button" class="ap-tool ask" data-menu @click="confirm = null; menu = 'talk'"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('claude')"></svg>Perguntar ao Claude</button>
+          <button type="button" class="ap-tool ask" data-menu @click="confirm = null; menu = 'talk'"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('claude')"></svg>{{ t('Ask Claude') }}</button>
         </div>
-        <p v-if="mode === 'comentar' && !draft && !openC" class="ap-hint" role="status">Clique num item ou em qualquer ponto de um quadro para comentar. <kbd>Esc</kbd> sai.</p>
+        <p v-if="mode === 'comentar' && !draft && !openC" class="ap-hint" role="status"><template v-for="x in [t('Click an item or anywhere on a board to comment. {key} exits.').split('{key}')]">{{ x[0] }}<kbd>Esc</kbd>{{ x[1] }}</template></p>
       </div>
 
       <!-- exportar -->
-      <div v-if="menu === 'export' && exportOf" class="ap-menu ap-export" role="dialog" aria-label="Exportar">
-        <p class="ap-sh-t">Exportar</p>
+      <div v-if="menu === 'export' && exportOf" class="ap-menu ap-export" role="dialog" :aria-label="t('Export')">
+        <p class="ap-sh-t">{{ t('Export') }}</p>
         <p class="ap-note">{{ exportOf.board.title }} · {{ Math.round(exportOf.board.w) }}×{{ Math.round(exportOf.board.h) }}</p>
-        <span class="ap-fit" role="group" aria-label="Formato">
+        <span class="ap-fit" role="group" :aria-label="t('Format')">
           <button type="button" :aria-pressed="exportOf.fmt === 'png'" @click="exportOf.fmt = 'png'">PNG</button>
           <button type="button" :aria-pressed="exportOf.fmt === 'html'" @click="exportOf.fmt = 'html'">HTML</button>
         </span>
-        <span v-if="exportOf.fmt === 'png'" class="ap-fit" role="group" aria-label="Escala">
+        <span v-if="exportOf.fmt === 'png'" class="ap-fit" role="group" :aria-label="t('Scale')">
           <button type="button" :aria-pressed="exportOf.s === 1" @click="exportOf.s = 1">1x</button>
           <button type="button" :aria-pressed="exportOf.s === 2" @click="exportOf.s = 2">2x</button>
         </span>
         <div class="ap-acts">
-          <button type="button" class="ap-btn" @click="menu = ''">Cancelar</button>
-          <a class="ap-btn p" :href="exportUrl" download @click="menu = ''">Baixar</a>
+          <button type="button" class="ap-btn" @click="menu = ''">{{ t('Cancel') }}</button>
+          <a class="ap-btn p" :href="exportUrl" download @click="menu = ''">{{ t('Download') }}</a>
         </div>
       </div>
 
       <!-- o balão do comentário, no ponto em que você clicou -->
-      <div v-if="draft" class="ap-pop" :style="popStyle" role="dialog" aria-label="Novo comentário" @keydown.esc="cancelDraft">
-        <input v-if="pub && !named" v-model="name" class="ap-name" maxlength="40" placeholder="Seu nome" aria-label="Seu nome" />
+      <div v-if="draft" class="ap-pop" :style="popStyle" role="dialog" :aria-label="t('New comment')" @keydown.esc="cancelDraft">
+        <input v-if="pub && !named" v-model="name" class="ap-name" maxlength="40" :placeholder="t('Your name')" :aria-label="t('Your name')" />
         <div v-if="!pub" class="ap-pop-to">
-          <button v-if="draft.claude" type="button" class="ap-mention" title="Tirar: fica só como comentário" @click="draft.claude = false">@Claude<span aria-hidden="true">×</span></button>
+          <button v-if="draft.claude" type="button" class="ap-mention" :title="t('Remove: stays a plain comment')" @click="draft.claude = false">@Claude<span aria-hidden="true">×</span></button>
           <button v-else type="button" class="linkish ap-add" @click="draft.claude = true">+ @Claude</button>
-          <span class="ap-pop-where">{{ draft.text || (draft.selector === 'body' ? 'ponto na página' : draft.selector.split(' > ').at(-1)) }}</span>
+          <span class="ap-pop-where">{{ draft.text || (draft.selector === 'body' ? t('point on the page') : draft.selector.split(' > ').at(-1)) }}</span>
         </div>
-        <textarea id="ap-draft" v-model="draft.body" rows="3" :placeholder="draft.claude && !pub ? 'O que o Claude deve mudar aqui?' : 'Comentário'"
+        <textarea id="ap-draft" v-model="draft.body" rows="3" :placeholder="draft.claude && !pub ? t('What should Claude change here?') : t('Your comment')"
                   @keydown.meta.enter="saveDraft" @keydown.ctrl.enter="saveDraft"></textarea>
-        <p v-if="pub" class="ap-note">Quem fez o artefato vê seu nome e o comentário.<template v-if="named"> Comentando como {{ name }}. <button type="button" class="linkish" @click="named = false">Trocar</button></template></p>
-        <p v-else class="ap-note">{{ draft.claude ? 'Vai para a sessão quando você mandar.' : 'Fica só como comentário, para quem abrir o link.' }}</p>
+        <p v-if="pub" class="ap-note">{{ t('Whoever made the artifact sees your name and your comment.') }}<template v-if="named"> {{ t('Commenting as {name}.', { name }) }} <button type="button" class="linkish" @click="named = false">{{ t('Change name') }}</button></template></p>
+        <p v-else class="ap-note">{{ draft.claude ? t('Goes to the session when you send it.') : t('Stays a plain comment, for whoever opens the link.') }}</p>
         <p v-if="msg" class="ap-err" role="alert"><ErrorArt kind="inline" /><span>{{ msg }}</span></p>
         <div class="ap-acts">
-          <button type="button" class="ap-btn" @click="cancelDraft">Cancelar</button>
-          <button type="button" class="ap-btn p" :disabled="busy || !draft.body.trim() || noName" @click="saveDraft">Comentar</button>
+          <button type="button" class="ap-btn" @click="cancelDraft">{{ t('Cancel') }}</button>
+          <button type="button" class="ap-btn p" :disabled="busy || !draft.body.trim() || noName" @click="saveDraft">{{ t('Comment') }}</button>
         </div>
       </div>
 
       <!-- o balão de um comentário existente, aberto pelo clique no pino -->
-      <div v-else-if="openC" class="ap-pop" :style="popStyle" role="dialog" :aria-label="`Comentário ${openC.n}`" @keydown.esc="closePop">
+      <div v-else-if="openC" class="ap-pop" :style="popStyle" role="dialog" :aria-label="t('Comment {n}', { n: openC.n })" @keydown.esc="closePop">
         <div class="ap-h">
-          <span class="ap-n" :class="{ r: openC.resolved }">{{ openC.n }}</span><b>{{ who(openC) }}</b><span v-if="viaLink(openC)" class="chip g">pelo link</span><span class="mono">v{{ openC.version }}<template v-if="openC.resolved"> · resolvido</template></span>
-          <span v-if="openC.sent" class="chip g">enviado na v{{ openC.sent }}</span>
+          <span class="ap-n" :class="{ r: openC.resolved }">{{ openC.n }}</span><b>{{ who(openC) }}</b><span v-if="viaLink(openC)" class="chip g">{{ t('via link') }}</span><span class="mono">v{{ openC.version }}<template v-if="openC.resolved"> · {{ t('resolved') }}</template></span>
+          <span v-if="openC.sent" class="chip g">{{ t('sent in v{v}', { v: openC.sent }) }}</span>
           <span v-else-if="toClaude(openC) && !openC.resolved" class="chip">@Claude</span>
-          <button type="button" class="ap-x" aria-label="Fechar" @click="closePop">×</button>
+          <button type="button" class="ap-x" :aria-label="t('Close')" @click="closePop">×</button>
         </div>
         <p class="ap-body">{{ openC.body }}</p>
         <p v-for="(r, i) in openC.replies" :key="i" class="ap-reply"><b>{{ who(r) }}</b> {{ r.body }}</p>
-        <input v-if="pub && !named" v-model="name" class="ap-name" maxlength="40" placeholder="Seu nome" aria-label="Seu nome" />
-        <textarea id="ap-pop-reply" v-model="popReply" rows="2" placeholder="Responder" @keydown.meta.enter="sendPopReply" @keydown.ctrl.enter="sendPopReply"></textarea>
+        <input v-if="pub && !named" v-model="name" class="ap-name" maxlength="40" :placeholder="t('Your name')" :aria-label="t('Your name')" />
+        <textarea id="ap-pop-reply" v-model="popReply" rows="2" :placeholder="t('Reply')" @keydown.meta.enter="sendPopReply" @keydown.ctrl.enter="sendPopReply"></textarea>
         <p v-if="msg" class="ap-err" role="alert"><ErrorArt kind="inline" /><span>{{ msg }}</span></p>
         <div class="ap-acts ap-pop-acts">
-          <button v-if="owner" type="button" class="linkish" @click="op({ op: openC.resolved ? 'reopen' : 'resolve', cid: openC.cid })">{{ openC.resolved ? 'Reabrir' : 'Resolver' }}</button>
-          <button v-if="owner || openC.author === me.login" type="button" class="linkish" @click="op({ op: 'delete', cid: openC.cid })">Apagar</button>
+          <button v-if="owner" type="button" class="linkish" @click="op({ op: openC.resolved ? 'reopen' : 'resolve', cid: openC.cid })">{{ openC.resolved ? t('Reopen') : t('Resolve') }}</button>
+          <button v-if="owner || openC.author === me.login" type="button" class="linkish" @click="op({ op: 'delete', cid: openC.cid })">{{ t('Delete') }}</button>
           <span class="ap-sp"></span>
-          <button type="button" class="ap-btn p" :disabled="busy || !popReply.trim() || noName" @click="sendPopReply">Responder</button>
+          <button type="button" class="ap-btn p" :disabled="busy || !popReply.trim() || noName" @click="sendPopReply">{{ t('Reply') }}</button>
         </div>
       </div>
     </template>
 
     <main v-else-if="missing && pub" class="ap-empty ap-oops">
       <ErrorArt kind="gone" />
-      <p class="eyebrow">Artefato</p>
-      <h1>Este link não existe ou não é mais público</h1>
-      <p>Peça um link novo a quem te mandou.</p>
+      <p class="eyebrow">{{ t('Artifact') }}</p>
+      <h1>{{ t('This link does not exist or is no longer public') }}</h1>
+      <p>{{ t('Ask whoever sent it for a new link.') }}</p>
     </main>
 
     <main v-else-if="missing" class="ap-empty ap-oops">
       <ErrorArt kind="gone" />
-      <p class="eyebrow">Artefatos</p>
-      <h1>Esse artefato não existe mais</h1>
-      <p>O link pode estar errado.</p>
-      <a v-if="owner" href="/a" class="ap-btn">Ver todos os artefatos</a>
+      <p class="eyebrow">{{ t('Artifacts') }}</p>
+      <h1>{{ t('This artifact no longer exists') }}</h1>
+      <p>{{ t('The link may be wrong.') }}</p>
+      <a v-if="owner" href="/a" class="ap-btn">{{ t('See all artifacts') }}</a>
     </main>
 
     <main v-else-if="offline" class="ap-empty ap-oops">
       <ErrorArt kind="offline" />
-      <p class="eyebrow">{{ id ? 'Artefato' : 'Artefatos' }}</p>
-      <h1>Não deu para falar com o Jarbas</h1>
-      <p>A rede caiu ou o Mac está reiniciando. Tentando de novo sozinho.</p>
-      <button type="button" class="ap-btn p" @click="load">Tentar agora</button>
+      <p class="eyebrow">{{ id ? t('Artifact') : t('Artifacts') }}</p>
+      <h1>{{ t('Could not reach Jarbas') }}</h1>
+      <p>{{ t('The network dropped or the Mac is restarting. Retrying on its own.') }}</p>
+      <button type="button" class="ap-btn p" @click="load">{{ t('Try now') }}</button>
     </main>
 
     <main v-else-if="onlyOwner" class="ap-empty ap-oops">
       <ErrorArt kind="owner" />
-      <p class="eyebrow">Artefatos</p>
-      <h1>A lista de artefatos é só do dono</h1>
-      <p>Abra o link do artefato que te mandaram.</p>
+      <p class="eyebrow">{{ t('Artifacts') }}</p>
+      <h1>{{ t('The artifact list is for the owner only') }}</h1>
+      <p>{{ t('Open the link to the artifact you were sent.') }}</p>
     </main>
 
     <main v-else-if="list" class="ap-empty" :class="{ 'ap-oops': !list.length }">
       <ErrorArt v-if="!list.length" kind="empty" />
-      <p class="eyebrow">Artefatos</p>
-      <h1>{{ list.length ? 'Mockups publicados pelas sessões' : 'Nenhum mockup ainda' }}</h1>
-      <p v-if="!enabled" class="ap-offmsg">Desligado em Ajustes: as sessões publicam no Claude Artifacts. Os que já estão aqui continuam abrindo.</p>
-      <p v-if="!list.length">Quando uma sessão publicar um mockup, ele aparece aqui.</p>
+      <p class="eyebrow">{{ t('Artifacts') }}</p>
+      <h1>{{ list.length ? t('Mockups published by sessions') : t('No mockups yet') }}</h1>
+      <p v-if="!enabled" class="ap-offmsg">{{ t('Turned off in Settings: sessions publish to Claude Artifacts. The ones already here still open.') }}</p>
+      <p v-if="!list.length">{{ t('When a session publishes a mockup, it shows up here.') }}</p>
       <ul v-else class="ap-index">
         <li v-for="a in list" :key="a.id">
           <a :href="`/a/${encodeURIComponent(a.id)}`"><b>{{ a.title }}</b>
-            <span class="mono">{{ folder(a.cwd) || a.file }} · v{{ a.versions.at(-1)?.n }}<template v-if="a.versions.at(-1)?.nBoards > 1"> · {{ a.versions.at(-1).nBoards }} quadros</template> · {{ when(a.updated) }}<span v-if="a.shared" class="chip ap-pubchip">público</span></span></a>
+            <span class="mono">{{ folder(a.cwd) || a.file }} · v{{ a.versions.at(-1)?.n }}<template v-if="a.versions.at(-1)?.nBoards > 1"> · {{ t('{n} boards', { n: a.versions.at(-1).nBoards }) }}</template> · {{ when(a.updated) }}<span v-if="a.shared" class="chip ap-pubchip">{{ t('public') }}</span></span></a>
         </li>
       </ul>
     </main>

@@ -20,7 +20,7 @@ import stat
 import time
 from collections import OrderedDict
 
-from . import ajustes, canvas as canvas_mod
+from . import ajustes, canvas as canvas_mod, i18n
 from .classify import HOME
 from .preview import _allowed
 
@@ -126,7 +126,7 @@ def set_shared(aid, on):
     with _locked():  # o sync regrava o meta a cada versão: sem a trava, a chave podia voltar ao valor antigo
         meta = _meta(aid)
         if not meta:
-            raise LookupError("Artefato não encontrado.")
+            raise LookupError(i18n.t("Artifact not found."))
         meta["shared"] = bool(on)
         meta["sharedAt"] = time.time() if on else None
         _write(DIR / aid / "meta.json", json.dumps(meta, ensure_ascii=False, indent=1).encode())
@@ -144,12 +144,12 @@ def public_url(aid):
 
 def _publish(path, title, session, cwd):
     if not enabled():
-        raise Off("Artefatos no Jarbas está desligado em Ajustes.")
+        raise Off(i18n.t("Artifacts in Jarbas is turned off in Settings."))
     if path and os.path.isdir(path):
         return _publish_dir(path, title, session, cwd)
     if not _allowed(path):
-        raise ValueError("Só publico um .html, ou uma pasta com canvas.json e um .html por quadro, "
-                         "que exista na sua pasta pessoal ou no rascunho das sessões.")
+        raise ValueError(i18n.t("I only publish an .html, or a folder with canvas.json and one .html per board, "
+                                 "that exists in your home folder or in the sessions scratchpad."))
     src = os.path.realpath(path)
     if os.path.getsize(src) > MAX_BYTES:
         raise ValueError("O arquivo passa de 5 MB.")
@@ -229,7 +229,7 @@ def _scan(src):
             if e.name.startswith(".") or e.name in SKIP_DIRS:
                 continue
             if e.is_symlink():
-                ignored.append({"path": rel, "why": "link simbólico"})
+                ignored.append({"path": rel, "why": i18n.t("symbolic link")})
                 continue
             if e.is_dir(follow_symlinks=False):
                 if depth < 3 and NAME.fullmatch(e.name):
@@ -237,35 +237,35 @@ def _scan(src):
                 continue
             st = e.stat(follow_symlinks=False)
             if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
-                ignored.append({"path": rel, "why": "não é arquivo comum"})
+                ignored.append({"path": rel, "why": i18n.t("not a regular file")})
                 continue
             low = e.name.lower()
             if low.endswith(".dc.html"):
-                raise ValueError(f"{rel} está no formato do editor do Claude (.dc.html), que o Jarbas não roda. "
-                                 "Publique cada quadro como .html comum.")
+                raise ValueError(i18n.t("{path} is in the Claude editor format (.dc.html), which Jarbas does not run. "
+                                         "Publish each board as a plain .html.", path=rel))
             if rel == "canvas.json":
                 if st.st_size <= 1024 * 1024:
                     try:
                         raw_canvas = json.loads(_read_nofollow(e.path).decode("utf-8"))
                     except (OSError, ValueError) as exc:
-                        raise ValueError(f"canvas.json inválido: {exc}")
+                        raise ValueError(i18n.t("Invalid canvas.json: {error}", error=exc))
                 continue
             ext = os.path.splitext(low)[1]
             if ext not in BOARD_EXT and ext not in MEDIA and ext not in INLINE:
-                ignored.append({"path": rel, "why": "tipo de arquivo que o quadro não usa"})
+                ignored.append({"path": rel, "why": i18n.t("file type the board does not use")})
                 continue
             if not NAME.fullmatch(e.name) or rel.lower() in seen_lower:
-                ignored.append({"path": rel, "why": "nome com caractere fora de [A-Za-z0-9._-] ou repetido"})
+                ignored.append({"path": rel, "why": i18n.t("name with a character outside [A-Za-z0-9._-] or repeated")})
                 continue
             if st.st_size > MAX_BYTES:
-                ignored.append({"path": rel, "why": "passa de 5 MB"})
+                ignored.append({"path": rel, "why": i18n.t("over 5 MB")})
                 continue
             if len(files) >= MAX_FILES:
-                raise ValueError(f"A pasta passa de {MAX_FILES} arquivos.")
+                raise ValueError(i18n.t("The folder has more than {n} files.", n=MAX_FILES))
             data = _read_nofollow(e.path)
             total += len(data)
             if total > MAX_TOTAL:
-                raise ValueError("A pasta passa de 20 MB.")
+                raise ValueError(i18n.t("The folder is over 20 MB."))
             files[rel] = data
             seen_lower.add(rel.lower())
 
@@ -280,12 +280,12 @@ def _blob(aid, sha, ext):
 def _publish_dir(path, title, session, cwd):
     src = _allowed_dir(path)
     if not src:
-        raise ValueError("Só publico uma pasta dentro da sua pasta pessoal ou do rascunho das sessões (nem escondida, nem ~/Library).")
+        raise ValueError(i18n.t("I only publish a folder inside your home folder or the sessions scratchpad (not hidden, not ~/Library)."))
     files, raw_canvas, ignored = _scan(src)
     titles = {f: _title(b, f) for f, b in files.items() if f.lower().endswith(BOARD_EXT)}
     cv = canvas_mod.normalize(raw_canvas, set(files), titles)
     if not cv["boards"]:
-        raise ValueError("A pasta não tem nenhum .html para virar quadro.")
+        raise ValueError(i18n.t("The folder has no .html to turn into a board."))
     shas = {f: hashlib.sha256(b).hexdigest() for f, b in files.items()}
     digest = hashlib.sha256(json.dumps({"files": shas, "canvas": cv}, sort_keys=True).encode()).hexdigest()
     now = time.time()
@@ -338,14 +338,14 @@ def _retain(meta):
 def _warnings(cv, files):
     out = []
     if len(cv["boards"]) > 12:
-        out.append(f"{len(cv['boards'])} quadros: acima de 12 a página fica pesada no celular.")
+        out.append(i18n.t("{n} boards: above 12 the page gets heavy on the phone.", n=len(cv["boards"])))
     for b in cv["boards"]:
         head = files.get(b["file"], b"")[:4096].decode("utf-8", "replace").lower()
         if re.search(r"<meta[^>]+viewport[^>]+width\s*=\s*\d", head):
-            out.append(f"{b['file']}: <meta viewport> com largura fixa; o quadro já tem a largura dele ({int(b['w'])} px).")
+            out.append(i18n.t("{file}: <meta viewport> with a fixed width; the board already has its own width ({w} px).", file=b["file"], w=int(b["w"])))
     total = _disk()
     if total > WARN_DISK:
-        out.append(f"Os artefatos do Jarbas ocupam {total // 2**20} MB em {DIR}: apague os que não usa mais.")
+        out.append(i18n.t("Jarbas artifacts take up {mb} MB in {dir}: delete the ones you no longer use.", mb=total // 2**20, dir=DIR))
     return out
 
 
@@ -509,18 +509,18 @@ def comment(aid, body, author, owner):
     with _clock:
         items = comments(aid)
         if items is None:
-            raise LookupError("Artefato não encontrado.")
+            raise LookupError(i18n.t("Artifact not found."))
         meta = _meta(aid)
         if op == "add":
             text_body = _line(body.get("body"), 1000)
             if not text_body:
-                raise ValueError("Escreva o comentário.")
+                raise ValueError(i18n.t("Write the comment."))
             version = body.get("version")
             if not isinstance(version, int) or not any(v["n"] == version for v in meta["versions"]):
-                raise ValueError("Versão inválida.")
+                raise ValueError(i18n.t("Invalid version."))
             board = body.get("board")
             if board is not None and board not in {b["id"] for b in version_canvas(meta, version)["boards"]}:
-                raise ValueError("Quadro inválido.")
+                raise ValueError(i18n.t("Invalid board."))
             items.append({"cid": secrets.token_hex(4), "n": max([c["n"] for c in items] or [0]) + 1, "version": version,
                           "board": _line(board, 120) if board is not None else None,
                           "selector": _line(body.get("selector"), 300), "text": _line(body.get("text"), 80),
@@ -530,7 +530,7 @@ def comment(aid, body, author, owner):
         elif op in {"reply", "resolve", "reopen", "delete"}:
             c = next((c for c in items if c["cid"] == body.get("cid")), None)
             if not c:
-                raise ValueError("Comentário não encontrado.")
+                raise ValueError(i18n.t("Comment not found."))
             if op == "reply":
                 text_body = _line(body.get("body"), 1000)
                 if not text_body:
@@ -538,22 +538,22 @@ def comment(aid, body, author, owner):
                 c["replies"].append({"author": author, "owner": bool(owner), "body": text_body, "at": time.time()})
             elif op == "delete":
                 if not owner and c["author"] != author:
-                    raise PermissionError("Só o dono ou quem escreveu apaga.")
+                    raise PermissionError(i18n.t("Only the owner or the author can delete."))
                 items.remove(c)
             else:
                 if not owner:
-                    raise PermissionError("Só o dono resolve.")
+                    raise PermissionError(i18n.t("Only the owner can resolve."))
                 c["resolved"] = op == "resolve"
         elif op == "sent":
             if not owner:
-                raise PermissionError("Só o dono manda para a sessão.")
+                raise PermissionError(i18n.t("Only the owner can send to the session."))
             cids = set(body.get("cids") or [])
             version = meta["versions"][-1]["n"] if meta["versions"] else 0
             for c in items:
                 if c["cid"] in cids:
                     c["sent"] = version
         else:
-            raise ValueError("Operação desconhecida.")
+            raise ValueError(i18n.t("Unknown operation."))
         _csave(aid, items)
         return items
 
@@ -768,16 +768,16 @@ def embed(raw, rel, load):
 def board_response(aid, n, rel, query):
     """(status, bytes|None, content-type|erro, cabeçalhos extras) de um quadro, para o app e para o link público."""
     if not re.fullmatch(r"[1-9][0-9]{0,4}", n or "") or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._/-]{0,300}", rel or "") or ".." in rel:
-        return 404, None, "Quadro não encontrado.", ()
+        return 404, None, i18n.t("Board not found."), ()
     n = int(n)
     fmt = (query.get("download") or [""])[0]
     if not fmt:
         data = serve(aid, n, rel)
-        return (200, data, "text/html; charset=utf-8", ()) if data is not None else (404, None, "Quadro não encontrado.", ())
+        return (200, data, "text/html; charset=utf-8", ()) if data is not None else (404, None, i18n.t("Board not found."), ())
     page = serve(aid, n, rel, bridge=False)
     board = board_of(aid, n, rel)
     if page is None or not board:
-        return 404, None, "Quadro não encontrado.", ()
+        return 404, None, i18n.t("Board not found."), ()
     meta = _meta(aid)
     plain = unicodedata.normalize("NFKD", f"{meta.get('title') or 'artefato'}-{board['title']}").encode("ascii", "ignore").decode()
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", plain).strip("-")[:80] or "quadro"  # "número" → "numero", não "n-mero"
@@ -788,7 +788,7 @@ def board_response(aid, n, rel, query):
         scale = 2 if (query.get("s") or ["1"])[0] == "2" else 1
         png = preview.render_png(page, board["w"], board["h"], scale)
         if not png:
-            return 503, None, "Não consegui gerar a imagem agora (o Chrome está ocupado ou não respondeu). Tente de novo.", ()
+            return 503, None, i18n.t("I could not generate the image right now (Chrome is busy or did not respond). Try again."), ()
         return 200, png, "image/png", (("Content-Disposition", f'attachment; filename="{name}.png"'),)
-    return 404, None, "Formato desconhecido.", ()
+    return 404, None, i18n.t("Unknown format."), ()
 

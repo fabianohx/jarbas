@@ -2,6 +2,7 @@
 // O print de um ponto com as ferramentas de riscar. Os riscos ficam em `strokes` (do pai), em pixels da imagem.
 import { onMounted, ref, watch } from 'vue'
 import { paint } from './draw.js'
+import { t, tn } from './i18n.js'
 
 const props = defineProps({ src: { type: String, required: true }, strokes: { type: Array, required: true } })
 const tool = ref('circle')
@@ -43,26 +44,26 @@ function undo() { props.strokes.pop(); redraw() }
 watch(() => props.strokes.length, redraw)
 watch(() => props.src, () => { cur = null })
 onMounted(redraw)
-const TOOLS = [['arrow', 'Seta'], ['circle', 'Círculo'], ['pen', 'Caneta']]
+const TOOLS = [['arrow', 'Arrow'], ['circle', 'Circle'], ['pen', 'Pen']]
 </script>
 
 <template>
   <div class="ds">
     <div class="ds-pic">
       <div class="ds-in">
-        <img ref="img" :src="src" alt="Print do ponto" draggable="false" @load="redraw" />
-        <canvas ref="cv" aria-label="Riscar no print" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up"></canvas>
+        <img ref="img" :src="src" :alt="t('Screenshot of the spot')" draggable="false" @load="redraw" />
+        <canvas ref="cv" :aria-label="t('Draw on the screenshot')" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up"></canvas>
       </div>
     </div>
-    <div class="ds-tools" role="toolbar" aria-label="Riscar no print">
-      <button v-for="[k, nm] in TOOLS" :key="k" type="button" class="tool" :class="{ on: tool === k }" :title="nm" :aria-label="nm" :aria-pressed="tool === k" @click="tool = k">
+    <div class="ds-tools" role="toolbar" :aria-label="t('Draw on the screenshot')">
+      <button v-for="[k, nm] in TOOLS" :key="k" type="button" class="tool" :class="{ on: tool === k }" :title="t(nm)" :aria-label="t(nm)" :aria-pressed="tool === k" @click="tool = k">
         <svg v-if="k === 'arrow'" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 12 L12 2 M7 2h5v5" /></svg>
         <svg v-else-if="k === 'circle'" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6"><ellipse cx="7" cy="7" rx="5.5" ry="4" /></svg>
         <svg v-else viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 11 C 4 6, 6 12, 8 7 S 11 4, 12 3" /></svg>
       </button>
       <span class="sep"></span>
-      <button type="button" class="tool" title="Desfazer" aria-label="Desfazer o último risco" :disabled="!strokes.length" @click="undo">↶</button>
-      <small class="mono">{{ strokes.length ? `${strokes.length} risco${strokes.length > 1 ? 's' : ''}` : 'risque no print' }}</small>
+      <button type="button" class="tool" :title="t('Undo')" :aria-label="t('Undo the last stroke')" :disabled="!strokes.length" @click="undo">↶</button>
+      <small class="mono">{{ strokes.length ? tn(strokes.length, '{n} stroke', '{n} strokes') : t('draw on the screenshot') }}</small>
     </div>
   </div>
 </template>

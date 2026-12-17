@@ -5,7 +5,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from . import scope, sessions, sessionview, terminal
+from . import i18n, scope, sessions, sessionview, terminal
 from .classify import HOME
 
 LOG = HOME / "answers.jsonl"
@@ -22,11 +22,11 @@ def clean(text, slash=False):
     """slash: o card de contexto cheio pode mandar /compact (e só ele)."""
     text = " ".join(CONTROL.sub(" ", text or "").split())
     if not text:
-        raise Refused("Resposta vazia.")
+        raise Refused(i18n.t("Empty answer."))
     if text.startswith(MODE_PREFIX) and not (slash and (text == "/compact" or text.startswith("/compact "))):
-        raise Refused("A resposta não pode começar com !, / ou #. Responda no terminal.")
+        raise Refused(i18n.t("The answer cannot start with !, / or #. Answer in the terminal."))
     if len(text) > 2000:
-        raise Refused("Resposta longa demais para mandar pelo app.")
+        raise Refused(i18n.t("Answer too long to send from the app."))
     return text
 
 
@@ -76,30 +76,30 @@ def send(item, agent, label=None, text=None, auto=False, slash=False):
     with _lock:
         try:
             if scope.load().get("paused"):
-                raise Refused("O Jarbas está desligado. Ligue em “Atua em”, no topo.")
+                raise Refused(i18n.t("Jarbas is off. Turn it on in “Acts on”, at the top."))
             if not scope.acts(agent):  # confere de novo na hora: o escopo pode ter mudado
-                raise Refused("O Jarbas não atua nesta sessão. Ligue a chave dela em Sessões.")
+                raise Refused(i18n.t("Jarbas does not act on this session. Turn on its switch in Sessions."))
             if auto and sessionview.typing(sid):
-                raise Refused("Você está digitando nesta sessão pelo app; o Jarbas espera.")
+                raise Refused(i18n.t("You are typing in this session from the app; Jarbas is waiting."))
             if not item.get("answerable"):
-                raise Refused("Esta pergunta precisa ser respondida no terminal.")
+                raise Refused(i18n.t("This question has to be answered in the terminal."))
             if _already_sent(sid, since):
-                raise Refused("Essa pergunta já foi respondida pelo app.")
+                raise Refused(i18n.t("This question was already answered from the app."))
             if agent is None or agent.get("status") not in {"idle", "waiting"}:
-                raise Refused("A sessão voltou a trabalhar. Atualize a tela.")
+                raise Refused(i18n.t("The session is working again. Refresh the screen."))
             path = sessions.transcript_path(sid)
             turn = sessions.read_turn(path) if path else None
             if not turn or sessions.turn_since(turn) != since:
-                raise Refused("A sessão mudou desde que você abriu a pergunta. Atualize a tela.")
+                raise Refused(i18n.t("The session changed since you opened the question. Refresh the screen."))
 
             option = None
             if label is not None:
                 option = next((o for o in item.get("options", []) if o["label"] == label), None)
                 if option is None:
-                    raise Refused("Essa opção não existe mais.")
+                    raise Refused(i18n.t("That option no longer exists."))
             if item["source"] == "ask":
                 if option is None:
-                    raise Refused("Para este diálogo, escolha uma das opções ou responda no terminal.")
+                    raise Refused(i18n.t("For this dialog, pick one of the options or answer in the terminal."))
                 typed = None
             else:
                 typed = clean(option["label"] if option else text, slash=slash and option is None)
@@ -107,29 +107,29 @@ def send(item, agent, label=None, text=None, auto=False, slash=False):
 
             target = terminal.find(agent["pid"])
             if not target or terminal.foreground_pid(target) != agent["pid"]:
-                raise Refused("Não achei o terminal desta sessão.")
+                raise Refused(i18n.t("I could not find this session's terminal."))
             vt = terminal.screen(target)
 
             if item["source"] == "ask":
                 q = (turn["ask"].get("questions") or [{}])[0]
                 if not _ask_on_screen(vt, q.get("question", ""), option["index"], option["raw"]):
-                    raise Refused("O diálogo na tela não é o que você viu. Responda no terminal.")
+                    raise Refused(i18n.t("The dialog on screen is not the one you saw. Answer in the terminal."))
                 terminal.type_text(target, str(option["index"]))
                 ok = _wait(lambda: not (sessions.read_turn(path) or {}).get("ask"))
             else:
                 if terminal.input_box(vt) != "":
-                    raise Refused("Tem texto na caixa do terminal. Responda por lá para não misturar.")
+                    raise Refused(i18n.t("There is text in the terminal box. Answer there so they do not mix."))
                 terminal.type_text(target, typed)
                 same = lambda: " ".join((terminal.input_box(terminal.screen(target)) or "").split()) == typed
                 if not _wait(same, 3):
-                    raise Refused("Digitei, mas a caixa do terminal não mostrou o texto certo. Ele ficou lá sem Enter: confira no terminal.")
+                    raise Refused(i18n.t("I typed it, but the terminal box did not show the right text. It stayed there without Enter: check the terminal."))
                 terminal.press(target, "enter")
                 if typed.startswith("/"):  # comando não vira pedido no transcript: basta a caixa esvaziar
                     ok = _wait(lambda: " ".join((terminal.input_box(terminal.screen(target)) or "").split()) != typed)
                 else:
                     ok = _wait(lambda: (sessions.read_turn(path) or {}).get("prompt") == typed)
             if not ok:
-                raise Refused("Digitei, mas a sessão ainda não registrou a resposta. Confira no terminal.")
+                raise Refused(i18n.t("I typed it, but the session has not recorded the answer yet. Check the terminal."))
             entry["ok"] = True
             return {"ok": True}
         except Refused as exc:

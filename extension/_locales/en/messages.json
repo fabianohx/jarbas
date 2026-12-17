@@ -1,0 +1,14 @@
+{
+  "extDescription": {
+    "message": "Jarbas browser: opens, reads, clicks, measures and signs in to local screens (localhost) and, for Claude Code sessions, any site, in their own tabs and without touching your mouse."
+  },
+  "actionTitle": {
+    "message": "Jarbas: servers and fix requests (⌥⇧J)"
+  },
+  "cmdOpenPanel": {
+    "message": "Open the Jarbas panel"
+  },
+  "cmdSelect": {
+    "message": "Select an element and send a fix request to the session"
+  }
+}

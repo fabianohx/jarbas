@@ -1,0 +1,14 @@
+{
+  "extDescription": {
+    "message": "Navegador do Jarbas: abre, lê, clica, mede e entra nas telas locais (localhost) e, para as sessões do Claude Code, em qualquer site, em abas próprias e sem mexer no seu mouse."
+  },
+  "actionTitle": {
+    "message": "Jarbas: servidores e pedido de correção (⌥⇧J)"
+  },
+  "cmdOpenPanel": {
+    "message": "Abrir o painel do Jarbas"
+  },
+  "cmdSelect": {
+    "message": "Selecionar um elemento e pedir correção à sessão"
+  }
+}
