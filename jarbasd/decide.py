@@ -12,8 +12,8 @@ from .locales import pt_BR
 LOG = HOME / "decisions.jsonl"
 RETRY_ERRORS = {"server_error"}  # conexão caiu; limite de uso e login não melhoram com "continua"
 # trava extra além do julgamento do Haiku: isso nunca é decidido pelo Jarbas
-NEVER = re.compile(r"commit|push|deploy|merge|rebase|apag|delet|remov|drop|produ[çc]|\bprod\b|force|publica|"
-                   r"envi[ao] |e-?mail|whatsapp|mensage|\bpag(ar|amento)|cobr|senha|login|logar|token|migra|"
+NEVER = re.compile(r"commit|push|deploy|merge|rebase|apag|delet|remov|drop|produ[çc]|\bprod\b|force|publica|\btags?\b|"
+                   r"envi(?:[ao]|ar|ou|ando)\b|e-?mail|whatsapp|mensage|\bpag(ar|amento)|cobr|senha|login|logar|logu|token|migra|"
                    r"\bsend|\bpublish|\bmessag|\bpay\b|payment|\bbilling|\bcharg|password|sign[- ]?in", re.I)
 # "sigo sem commit" não autoriza commit: tira as menções negadas antes da trava
 NEGATED = re.compile(r"\b(sem|n[ãa]o|nada de|nada (?:é|ser[áa]|vai ser|foi)|nenhum|antes de qualquer|"

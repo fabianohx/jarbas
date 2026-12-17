@@ -6,6 +6,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
+import tests  # noqa: F401  (antes do jarbasd: pasta tmp, nunca o ~/.jarbas de verdade)
 answer = ask = i18n = regras = None
 
 

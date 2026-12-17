@@ -1882,6 +1882,11 @@ class GateTest(unittest.TestCase):
         self.assertIn("seu", g("Faço o commit?", "Sim", rec("Sim")))
         self.assertEqual(g("Sigo sem commit?", "Sim", rec("Sim")), "")
         self.assertIn("só você sabe", g("Quais campos não apareceram para você?", "Ainda não sei", rec("Ainda não sei")))
+        # sugestões reais do Aprender (11/12) que passavam: "enviar." sem espaço, tag de versão, login que você não fez
+        for faca in ("Pode gerar a tag vYY.QUARTER.MAJOR.MINOR e enviar.",
+                     "Já loguei/reconectei. Pode continuar a validação usando a extensão do Chrome."):
+            self.assertTrue(self.d.NEVER.search(faca), faca)
+        self.assertFalse(self.d.NEVER.search("Continua de onde parou. Foi erro de rede, não da tarefa."))
 
     def test_teto_so_uma_vez_por_sessao(self):
         q = "Amplio o máximo para 18 e rodo os ciclos 16 a 18, ou fecho aqui?"

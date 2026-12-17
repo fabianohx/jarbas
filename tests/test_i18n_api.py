@@ -2,6 +2,7 @@ import os
 import unittest
 from unittest import mock
 
+import tests  # noqa: F401  (antes do jarbasd: pasta tmp, nunca o ~/.jarbas de verdade)
 from jarbasd import ajustes, login, scope
 
 

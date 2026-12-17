@@ -13,6 +13,7 @@ from pathlib import Path
 if "jarbasd.classify" not in __import__("sys").modules:  # nunca a pasta real: test_jarbasd já pode ter fixado a dele
     os.environ["JARBAS_HOME"] = str(Path(tempfile.mkdtemp()) / "home")
 
+import tests  # noqa: F401,E402  (antes do jarbasd: pasta tmp, nunca o ~/.jarbas de verdade)
 from jarbasd import ajustes, artifacts, artifacts_mcp  # noqa: E402
 
 ROOT = Path(os.path.realpath(f"/tmp/claude-{os.getuid()}"))
