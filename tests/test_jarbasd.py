@@ -1069,6 +1069,19 @@ class GoalRouteTest(unittest.TestCase):
         self.assertEqual(self.post({"sessionId": "x", "on": True}, {**ok, "Origin": "http://evil"}, "/api/auto")[0], 403)
         self.assertEqual(self.post({"sessionId": "x", "since": "T", "cancel": True}, ok, "/api/auto")[0], 409)
 
+    def test_dispensar_tira_o_card_na_hora(self):
+        from jarbasd import server
+        ok = {"Host": self.host, "Origin": f"http://{self.host}", "X-Jarbas": "1", "Content-Type": "application/json"}
+        agent = {"sessionId": "dc1", "pid": 9, "cwd": "/p", "name": "flow"}
+        before = server._snapshot
+        server._snapshot = {**before, "pending": [{"sessionId": "dc1", "since": "T1"}, {"sessionId": "dc2", "since": "T2"}]}
+        try:
+            with mock.patch.object(server.sessions, "list_sessions", return_value=[agent]):
+                self.assertEqual(self.post({"sessionId": "dc1", "hideCard": "T1"}, ok)[0], 200)
+            self.assertEqual([p["sessionId"] for p in server._snapshot["pending"]], ["dc2"])
+        finally:
+            server._snapshot = before
+
 
 class SessionViewTest(unittest.TestCase):
     def test_acoes_mais_nova_primeiro(self):

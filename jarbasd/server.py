@@ -35,6 +35,17 @@ def _content(snap):
     return json.dumps({k: v for k, v in snap.items() if k != "generatedAt"}, sort_keys=True, ensure_ascii=False)
 
 
+def _drop_pending(match):
+    """"Dispensar": o card sai da tela na hora, sem esperar a próxima leitura das sessões (que leva minutos)."""
+    global _snapshot, _version
+    with _cond:
+        keep = [p for p in _snapshot.get("pending", []) if not match(p)]
+        if len(keep) != len(_snapshot.get("pending", [])):
+            _snapshot = {**_snapshot, "pending": keep}
+            _version += 1
+            _cond.notify_all()
+
+
 def _notify(pending):
     try:
         for p, results in push.notify_new(pending):
@@ -931,8 +942,10 @@ class Handler(BaseHTTPRequestHandler):
             goals.dismiss(agent, str(body.get("keep") or ""))
         elif "hideCard" in body:
             goals.hide_card(agent, body.get("hideCard"))
+            _drop_pending(lambda p: p["sessionId"] == agent["sessionId"] and p.get("since") == body.get("hideCard"))
         elif "hideClose" in body:
             goals.hide_close(agent, str(body.get("hideClose") or ""))
+            _drop_pending(lambda p: p["sessionId"] == agent["sessionId"] and p.get("source") == "fechamento")
         else:
             goals.edit(agent, str(body.get("text") or ""))
         _refresh_now.set()

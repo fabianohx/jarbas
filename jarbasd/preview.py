@@ -7,6 +7,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -30,10 +31,23 @@ def _key(path):
     return hashlib.sha1(f"{path}|{st.st_mtime_ns}|{st.st_size}".encode()).hexdigest()[:16]
 
 
+def roots():
+    """Pasta pessoal e o rascunho das sessões. O /tmp é de todos: o rascunho só vale se for pasta de verdade (não link)
+    e minha, senão outro usuário poderia apontar /tmp/claude-<uid> para onde quisesse."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    scratch = os.path.join(os.path.realpath("/tmp"), f"claude-{os.getuid()}")
+    try:
+        st = os.lstat(scratch)
+        mine = stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid()
+    except OSError:
+        mine = False
+    return (home, scratch) if mine else (home,)
+
+
 def _allowed(path):
     p = os.path.realpath(path or "")
-    roots = (os.path.realpath(os.path.expanduser("~")), os.path.realpath(f"/tmp/claude-{os.getuid()}"))
-    return any(p.startswith(r + "/") for r in roots) and p.lower().endswith((".html", ".htm")) and os.path.isfile(p)
+    roots_ = roots()
+    return any(p.startswith(r + "/") for r in roots_) and p.lower().endswith((".html", ".htm")) and os.path.isfile(p)
 
 
 def _render(path, key):

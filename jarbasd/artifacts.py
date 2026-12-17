@@ -22,7 +22,7 @@ from collections import OrderedDict
 
 from . import ajustes, canvas as canvas_mod, i18n
 from .classify import HOME
-from .preview import _allowed
+from .preview import _allowed, roots as preview_roots
 
 DIR = HOME / "artifacts"
 MAX_BYTES = 5 * 1024 * 1024
@@ -191,7 +191,7 @@ SKIP_DIRS = {"node_modules", "__pycache__"}
 
 
 def _roots():
-    return (os.path.realpath(os.path.expanduser("~")), os.path.realpath(f"/tmp/claude-{os.getuid()}"))
+    return preview_roots()
 
 
 def _allowed_dir(path):

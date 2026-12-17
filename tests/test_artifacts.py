@@ -321,5 +321,19 @@ class ArtifactsTest(unittest.TestCase):
             httpd.shutdown()
 
 
+class ScratchRootTest(unittest.TestCase):
+    def test_rascunho_que_nao_e_meu_ou_e_link_nao_vale(self):
+        from jarbasd import preview
+        home = os.path.realpath(os.path.expanduser("~"))
+        real = os.lstat
+
+        def fake(st):  # só o rascunho finge outro dono ou link; o resto (realpath) vê o disco de verdade
+            return lambda path: st if str(path).endswith(f"claude-{os.getuid()}") else real(path)
+        for mode, uid in ((0o120777, os.getuid()), (0o040700, os.getuid() + 1)):  # link; de outro usuário
+            with mock.patch.object(preview.os, "lstat", side_effect=fake(os.stat_result((mode, 0, 0, 0, uid, 0, 0, 0, 0, 0)))):
+                self.assertEqual(preview.roots(), (home,))
+        with mock.patch.object(preview.os, "lstat", side_effect=fake(os.stat_result((0o040700, 0, 0, 0, os.getuid(), 0, 0, 0, 0, 0)))):
+            self.assertEqual(len(preview.roots()), 2)
+
 if __name__ == "__main__":
     unittest.main()
