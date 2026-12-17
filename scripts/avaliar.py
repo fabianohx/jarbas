@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from jarbasd import decide, push  # noqa: E402
+from jarbasd import copias, decide, push  # noqa: E402
 from jarbasd.classify import HOME  # noqa: E402
 import minerar  # noqa: E402
 
@@ -64,6 +64,7 @@ def signals(rows, stops, now, outcome=decide.outcome):
 
 def main(send=True, now=None):
     now = now or datetime.now(timezone.utc)
+    copias.snapshot()  # cópia do dia do que você escreveu, antes de qualquer outra coisa
     with contextlib.redirect_stdout(io.StringIO()):
         minerar.main(set())
     stops = [json.loads(line) for line in open(minerar.OUT / "paradas.jsonl")]
