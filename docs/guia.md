@@ -28,13 +28,25 @@ Requirements:
 
 | Item | What it is for |
 | --- | --- |
-| macOS | Jarbas reads the sessions and opens Chrome through the Mac. |
+| macOS or Linux (on Windows, WSL 2: see 1.1) | Jarbas reads the sessions and opens Chrome on the same machine. |
 | `claude` (Claude Code) on the PATH | Lists the sessions (`claude agents --json --all`) and reads each pending item with `claude -p --model haiku`. |
 | Claude Code sessions in Rex or tmux | Jarbas reads the screen and types the answer through them. |
 | Python 3 with `cryptography` | The server imports `cryptography` on startup (phone notifications). Install it with `pip3 install cryptography`. Tested with Python 3.13. |
 | Node (tested with 22) | Builds the app on the first start of each version (`npm ci` and `npm run build`). |
-| Google Chrome (optional) | Extension, auto login, the sessions' browser and PNG export (`/Applications/Google Chrome.app`). |
+| Google Chrome (optional) | Extension, auto login, the sessions' browser and PNG export (`/Applications/Google Chrome.app`, or `google-chrome`/`chromium` on the PATH). |
 | Tailscale (optional) | Open it on the iPhone and share artifacts. |
+
+### 1.1 Windows (WSL 2)
+
+Jarbas reads and types into the sessions through tmux, which on Windows only exists inside WSL. This is the same path Claude Code itself uses for agent teams on Windows.
+
+1. Install WSL 2 with Ubuntu (`wsl --install` in PowerShell) and, inside it, Claude Code, Python 3, Node and tmux (`sudo apt install tmux python3-cryptography`).
+2. Keep your projects inside WSL (`~/projects/...`), not under `/mnt/c`: it is much faster.
+3. Open every Claude Code session inside tmux (`tmux new -s my-project`, then `claude`). A session outside tmux shows up in the app, but Jarbas cannot read its screen or answer it.
+4. Install the plugin and start Jarbas inside WSL, as in section 2. `jarbas open` opens the app in the Windows browser.
+5. Chrome and the extension stay on Windows. WSL 2 forwards `localhost`, so the address `jarbas up` prints works there.
+
+PNG export only works if Chrome or Chromium is also installed inside WSL; without it, the rest works. Native Windows (PowerShell, Windows Terminal) is not supported.
 
 ## 2. Install
 

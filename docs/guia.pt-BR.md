@@ -28,13 +28,25 @@ Requisitos:
 
 | Item | Para quê |
 | --- | --- |
-| macOS | O Jarbas lê as sessões e abre o Chrome pelo Mac. |
+| macOS ou Linux (no Windows, WSL 2: veja 1.1) | O Jarbas lê as sessões e abre o Chrome na mesma máquina. |
 | `claude` (Claude Code) no PATH | Lista as sessões (`claude agents --json --all`) e lê cada pendência com `claude -p --model haiku`. |
 | Sessões do Claude Code no Rex ou no tmux | É por eles que o Jarbas lê a tela e digita a resposta. |
 | Python 3 com `cryptography` | O servidor importa `cryptography` ao subir (aviso no celular). Instale com `pip3 install cryptography`. Testado com Python 3.13. |
 | Node (testado com 22) | Compila o app na primeira subida de cada versão (`npm ci` e `npm run build`). |
-| Google Chrome (opcional) | Extensão, login automático, navegador das sessões e exportar PNG (`/Applications/Google Chrome.app`). |
+| Google Chrome (opcional) | Extensão, login automático, navegador das sessões e exportar PNG (`/Applications/Google Chrome.app`, ou `google-chrome`/`chromium` no PATH). |
 | Tailscale (opcional) | Abrir no iPhone e compartilhar artefatos. |
+
+### 1.1 Windows (WSL 2)
+
+O Jarbas lê e digita nas sessões pelo tmux, que no Windows só existe dentro do WSL. É o mesmo caminho que o próprio Claude Code usa para os times de agentes no Windows.
+
+1. Instale o WSL 2 com Ubuntu (`wsl --install` no PowerShell) e, dentro dele, o Claude Code, Python 3, Node e tmux (`sudo apt install tmux python3-cryptography`).
+2. Deixe os projetos dentro do WSL (`~/projetos/...`), não em `/mnt/c`: é bem mais rápido.
+3. Abra toda sessão do Claude Code dentro do tmux (`tmux new -s meu-projeto`, depois `claude`). Sessão fora do tmux aparece no app, mas o Jarbas não lê a tela nem responde.
+4. Instale o plugin e suba o Jarbas dentro do WSL, como na seção 2. `jarbas open` abre o app no navegador do Windows.
+5. O Chrome e a extensão ficam no Windows. O WSL 2 repassa o `localhost`, então o endereço que o `jarbas up` mostra funciona lá.
+
+Exportar PNG só funciona se houver Chrome ou Chromium instalado também dentro do WSL; sem ele, o resto funciona. Windows nativo (PowerShell, Windows Terminal) não é suportado.
 
 ## 2. Instalar
 

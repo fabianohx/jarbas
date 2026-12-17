@@ -191,7 +191,7 @@ SKIP_DIRS = {"node_modules", "__pycache__"}
 
 
 def _roots():
-    return (os.path.realpath(os.path.expanduser("~")), f"/private/tmp/claude-{os.getuid()}")
+    return (os.path.realpath(os.path.expanduser("~")), os.path.realpath(f"/tmp/claude-{os.getuid()}"))
 
 
 def _allowed_dir(path):

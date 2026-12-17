@@ -15,7 +15,7 @@ if "jarbasd.classify" not in __import__("sys").modules:  # nunca a pasta real: t
 
 from jarbasd import ajustes, artifacts, artifacts_mcp  # noqa: E402
 
-ROOT = Path(f"/private/tmp/claude-{os.getuid()}")
+ROOT = Path(os.path.realpath(f"/tmp/claude-{os.getuid()}"))
 
 
 class ArtifactsTest(unittest.TestCase):

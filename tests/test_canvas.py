@@ -12,7 +12,7 @@ if "jarbasd.classify" not in __import__("sys").modules:
 
 from jarbasd import ajustes, artifacts, canvas, public  # noqa: E402
 
-ROOT = Path(f"/private/tmp/claude-{os.getuid()}")
+ROOT = Path(os.path.realpath(f"/tmp/claude-{os.getuid()}"))
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000")
 CLAUDE = {"v": 3, "title": "Fatia 2 · Onde atende", "launch": {"view": "canvas"}, "pages": [],
           "boards": {"Main.html": {"x": 0, "y": 0, "w": 1280, "h": 1060, "title": "A · Ficha"},

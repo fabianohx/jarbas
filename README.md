@@ -28,7 +28,7 @@ Interface in English and Brazilian Portuguese (Settings → Language).
 
 ## Requirements
 
-- macOS, with Claude Code sessions running in Rex or tmux. Jarbas reads and answers through them.
+- macOS or Linux, with Claude Code sessions running in Rex or tmux. Jarbas reads and answers through them. On Windows, use WSL 2 with tmux ([guide](docs/guia.md#11-windows-wsl-2)).
 - `claude` (Claude Code) on the PATH. Jarbas uses `claude -p --model haiku` to read each pending item.
 - Python 3 with `cryptography`, and Node (tested with Python 3.13 and Node 22).
 - Optional:

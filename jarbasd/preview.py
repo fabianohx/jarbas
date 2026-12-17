@@ -1,11 +1,12 @@
 """Prévia do protótipo que a sessão publicou para você aprovar: um print do HTML local e o link do artifact.
 
 O print sai do arquivo no disco, pelo Chrome headless num perfil à parte: nada de abrir o claude.ai nem usar o seu login.
-Só vale um .html na sua pasta pessoal ou no rascunho das sessões (/private/tmp/claude-<uid>). O print fica em ~/.jarbas/previews, um por versão do arquivo.
+Só vale um .html na sua pasta pessoal ou no rascunho das sessões (/tmp/claude-<uid>). O print fica em ~/.jarbas/previews, um por versão do arquivo.
 """
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -13,7 +14,9 @@ import threading
 from .classify import HOME
 
 DIR = HOME / "previews"
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+CHROME = next((c for c in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                          *(shutil.which(n) for n in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")))
+               if c and os.path.exists(c)), "")
 KEY = re.compile(r"[0-9a-f]{16}")
 _busy = set()
 _lock = threading.Lock()
@@ -29,7 +32,7 @@ def _key(path):
 
 def _allowed(path):
     p = os.path.realpath(path or "")
-    roots = (os.path.realpath(os.path.expanduser("~")), f"/private/tmp/claude-{os.getuid()}")
+    roots = (os.path.realpath(os.path.expanduser("~")), os.path.realpath(f"/tmp/claude-{os.getuid()}"))
     return any(p.startswith(r + "/") for r in roots) and p.lower().endswith((".html", ".htm")) and os.path.isfile(p)
 
 

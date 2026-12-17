@@ -13,7 +13,10 @@ SELF_NAMES = {n for n in os.environ.get("JARBAS_SELF", "jarbas").split(",") if n
 
 def list_sessions():
     """Sessões interativas e em background ainda ativas, sem a própria sessão do Jarbas."""
-    out = subprocess.run(["claude", "agents", "--json", "--all"], capture_output=True, text=True, timeout=30)
+    try:
+        out = subprocess.run(["claude", "agents", "--json", "--all"], capture_output=True, text=True, timeout=30)
+    except FileNotFoundError:
+        return []
     agents = json.loads(out.stdout or "[]")
     alive = []
     for a in agents:

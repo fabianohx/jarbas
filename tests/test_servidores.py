@@ -131,9 +131,9 @@ class ListaSrvTest(unittest.TestCase):
         servers._cache.update(at=0.0, list=[])
 
     def test_falha_do_srv_mantem_a_lista_anterior(self):
-        with mock.patch.object(servers, "_read_srv", return_value=[srv("a")]):
+        with mock.patch.object(servers, "MODE", "srv"), mock.patch.object(servers, "_read_srv", return_value=[srv("a")]):
             self.assertEqual([s["name"] for s in servers.srv_list()], ["a"])
-        with mock.patch.object(servers, "_read_srv", return_value=None):
+        with mock.patch.object(servers, "MODE", "srv"), mock.patch.object(servers, "_read_srv", return_value=None):
             self.assertEqual([s["name"] for s in servers.srv_list(fresh=True)], ["a"])
 
     def test_lista_velha_volta_na_hora_e_atualiza_atras(self):
@@ -143,7 +143,7 @@ class ListaSrvTest(unittest.TestCase):
         def slow():
             ran.set()
             return [srv("novo")]
-        with mock.patch.object(servers, "_read_srv", side_effect=slow):
+        with mock.patch.object(servers, "MODE", "srv"), mock.patch.object(servers, "_read_srv", side_effect=slow):
             self.assertEqual([s["name"] for s in servers.srv_list()], ["velho"])
             self.assertTrue(ran.wait(2))
             for _ in range(50):
