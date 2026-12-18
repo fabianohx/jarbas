@@ -203,6 +203,7 @@ async function reevaluate() {
   reevalBusy.value = true
   await act('/api/reevaluate', { sessionId: props.session.sessionId }, { retry: true })
   reevalBusy.value = false
+  changed.value = false
 }
 const focusTerm = () => act('/api/session/focus', { sessionId: props.session.sessionId })
 // Nível do Jarbas nesta sessão: Observa ou Age; "Ignorar" (fora) é a saída à parte
@@ -211,10 +212,42 @@ const levelWant = ref(null)
 const level = computed(() => levelWant.value ?? props.session.level ?? (props.session.scope === 'atua' ? 'avisa' : 'fora'))
 watch(() => props.session.level, () => (levelWant.value = null))
 async function setLevel(l) {
+  modeOpen.value = false
   if (!props.canAnswer || props.session.scope === 'ignorada' || l === level.value) return
   levelWant.value = l
   try { await post('/api/scope', { sessionId: props.session.sessionId, level: l }) } catch (e) { levelWant.value = null; note.value = e.message }
 }
+// Modo (mockup B, docs/mockups/modo-sessao): botão ao lado do nome com Observa, Age e De perto num menu.
+// Trocar o modo acende o Reavaliar: a parada atual foi lida no modo de antes.
+const modeOpen = ref(false)
+const helpOpen = ref(false)
+const changed = ref(false)
+watch(() => props.session.since, () => (changed.value = false))
+const mode = computed(() => (perto.value ? 'perto' : props.session.scope === 'ignorada' ? 'ignorada' : level.value))
+const modeLabel = computed(() => ({ avisa: t('Watch'), age: t('Act'), perto: t('Close watch') + ' · ' + left(perto.value?.restanteMin ?? 0), fora: t('Ignored'), ignorada: t('Ignored folder') })[mode.value])
+function pickPerto() { modeOpen.value = false; pertoOpen.value = true }
+const modeWrap = ref(null)
+const menuTop = ref(0) // no celular o menu é fixo na largura da tela, logo abaixo do botão (o topo quebra em linhas)
+const closeMode = (e) => { if (!modeWrap.value?.contains(e.target)) modeOpen.value = false }
+const escMode = (e) => { if (e.key === 'Escape') modeOpen.value = false }
+function toggleMode() {
+  menuTop.value = modeWrap.value.getBoundingClientRect().bottom + 8
+  modeOpen.value = !modeOpen.value
+  helpOpen.value = false
+}
+watch(modeOpen, (o) => {
+  const f = o ? 'addEventListener' : 'removeEventListener'
+  document[f]('pointerdown', closeMode)
+  document[f]('keydown', escMode)
+})
+onBeforeUnmount(() => { document.removeEventListener('pointerdown', closeMode); document.removeEventListener('keydown', escMode) })
+// "Qual a diferença?": [linha, Observa, Age, De perto]
+const MODE_HELP = computed(() => [
+  [t('Answers'), t('Nothing, only shows what it would do'), t('What is safe'), t('Everything toward the goal')],
+  [t('What is yours'), t('Card for you'), t('Card for you'), t('Goes on without asking')],
+  [t('When'), '—', t('After a short wait'), t('Right away, and insists more')],
+  [t('Until'), t('You change it'), t('You change it'), t('A set time (30 min to 8 h), then back to the previous mode')],
+])
 const actsOpen = ref(false)
 // Aparência do terminal: tema, fonte e tamanho, guardados neste aparelho (o iPhone pode querer outro tamanho)
 // [chave, nome, fundo, texto, destaque]: o destaque pinta o prompt, as linhas de marcação e o cursor
@@ -239,6 +272,8 @@ const termVars = computed(() => {
   const f = TERM_FONTS.find(([k]) => k === termLook.value.fonte) || TERM_FONTS[0]
   return { '--tb': th[2], '--tf': th[3], '--ta': th[4], '--tff': f[1], ...(termLook.value.tam ? { '--tfs': termLook.value.tam + 'px', '--tlh': Math.round(termLook.value.tam * 1.5) + 'px' } : {}) }
 })
+// tabela ou caixa desenhada: quebrar a linha desmonta o desenho; essas linhas rolam para o lado
+const BOX = /[│┃┌┐└┘├┤┬┴┼]/
 const closeLook = (e) => { if (!e.target.closest('.term-look, .term-aa')) lookOpen.value = false }
 watch(lookOpen, (o) => (o ? document.addEventListener('pointerdown', closeLook) : document.removeEventListener('pointerdown', closeLook)))
 onBeforeUnmount(() => document.removeEventListener('pointerdown', closeLook))
@@ -249,6 +284,8 @@ const perto = computed(() => props.session.deperto)
 const pertoOpen = ref(false)
 const stopping = ref(false)
 const left = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`)
+// qualquer troca para um modo que age acende (menu, De perto ligando ou acabando); Ignorar não
+watch([() => props.session.sessionId, mode], ([id, m], [was, old]) => { changed.value = id === was && m !== 'fora' && m !== 'ignorada' }) // outra sessão: apaga
 const pertoDone = (msg) => { pertoOpen.value = false; note.value = msg }
 async function stopPerto() {
   stopping.value = true
@@ -265,13 +302,36 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style="stroke: var(--ink)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
       </button>
       <h1 class="sp-name">{{ session.name }}</h1>
+      <span ref="modeWrap" class="mode-wrap">
+        <button type="button" class="mode-pill" :class="mode" :aria-expanded="modeOpen" aria-haspopup="true" :aria-label="t('Jarbas mode in this session: {mode}', { mode: modeLabel })" @click="toggleMode">
+          <i v-if="mode === 'perto'" class="mode-dot" aria-hidden="true"></i>{{ modeLabel }}
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+        </button>
+        <div v-if="modeOpen" class="mode-menu" :class="{ wide: helpOpen }" :style="{ '--mt': menuTop + 'px' }" role="group" :aria-label="t('Jarbas mode in this session')">
+          <p v-if="session.scope === 'ignorada'" class="mono mode-note">{{ t('Ignored folder: Jarbas does not touch it.') }}</p>
+          <template v-else>
+            <p v-if="level === 'fora'" class="mono mode-note">{{ t('Ignored: Jarbas does not read or notify. Pick a level to bring it back.') }}</p>
+            <button v-for="[k, lb, hint] in LEVELS" :key="k" type="button" class="mode-opt" :aria-pressed="mode === k" :disabled="!canAnswer || !!perto" @click="setLevel(k)"><span class="rd" aria-hidden="true"></span><b>{{ lb }}</b><small>{{ hint }}</small></button>
+            <button type="button" class="mode-opt" :aria-pressed="mode === 'perto'" :disabled="!canAnswer" @click="pickPerto"><span class="rd" aria-hidden="true"></span><b>{{ t('Close watch') }}</b><small>{{ perto ? t('{time} left · adjust or stop', { time: left(perto.restanteMin) }) : t('Answers every stop right away, for a while') }}</small></button>
+          </template>
+          <hr />
+          <p class="mono mode-note">{{ t('Commit, push, deploy and delete stay with you.') }}</p>
+          <div class="mode-foot">
+            <button type="button" class="linkish" :aria-expanded="helpOpen" @click="helpOpen = !helpOpen">{{ t('What is the difference?') }}</button>
+            <button v-if="mode === 'avisa' || mode === 'age'" type="button" class="linkish" :disabled="!canAnswer" @click="setLevel('fora')">{{ t('Ignore this session') }}</button>
+          </div>
+          <table v-if="helpOpen" class="mode-help">
+            <thead><tr><th></th><th>{{ t('Watch') }}</th><th>{{ t('Act') }}</th><th>{{ t('Close watch') }}</th></tr></thead>
+            <tbody><tr v-for="[row, ...cols] in MODE_HELP" :key="row"><th>{{ row }}</th><td v-for="(c, i) in cols" :key="i">{{ c }}</td></tr></tbody>
+          </table>
+        </div>
+      </span>
+      <button type="button" class="btn sm reeval-btn" :class="changed ? 'rec pulse' : 'text'" :disabled="!canAnswer || reevalBusy" :aria-busy="reevalBusy" :title="changed ? t('This stop was read in the previous mode. Reevaluate so it acts on it.') : ''" @click="reevaluate"><span v-if="reevalBusy" class="rl-spin" aria-hidden="true"></span>{{ reevalBusy ? t('Rereading…') : t('Reevaluate') }}</button>
       <span class="tag" :class="{ quiet: session.state !== 'espera' }">{{ session.apiWait ? t('waiting for the API') : STATE_LABEL[session.state] }}</span>
       <span class="mono sp-where">{{ home(session.cwd) }}<template v-if="view?.branch"> · {{ view.branch }}</template><template v-if="session.since"> · {{ ago(session.since) }}</template></span>
       <span class="sp-tools">
-        <button type="button" class="btn text sm reeval-btn" :disabled="!canAnswer || reevalBusy" :aria-busy="reevalBusy" @click="reevaluate"><span v-if="reevalBusy" class="rl-spin" aria-hidden="true"></span>{{ reevalBusy ? t('Rereading…') : t('Reevaluate') }}</button>
         <button type="button" class="btn text sm" :disabled="!canAnswer" @click="focusTerm">{{ t('Open in terminal') }}</button>
         <button type="button" class="btn text sm" @click="emit('ask', session.sessionId)">{{ t('Ask Jarbas') }}</button>
-        <button v-if="!perto" type="button" class="btn rec sm" :disabled="!canAnswer || session.scope === 'ignorada'" :title="session.scope === 'ignorada' ? t('Ignored folder: Jarbas does not touch it.') : t('Jarbas answers every stop right away, toward the goal, for a while')" @click="pertoOpen = true">{{ t('Watch closely') }}</button>
       </span>
     </header>
     <section v-if="perto" class="perto-band" :aria-label="t('Watching closely')">
@@ -340,7 +400,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
           <input v-if="canAnswer" ref="keyIn" class="term-in" :aria-label="t('Keys for the session terminal')" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" @keydown="onKey" @input="onInput" />
           <div ref="termEl" class="term-body mono" @click="typing ? keyIn?.focus() : startTyping()">
             <template v-if="view?.screen?.length">
-              <div v-for="(l, i) in view.screen" :key="i" class="tl" :class="{ dim: l.dim, rule: /^\s*─{8,}/.test(l.t), mark: /^\s*[❯⏺●✻※*]\s/.test(l.t) }">{{ l.t || ' ' }}<span v-if="typing && i === caretAt" class="caret"></span></div>
+              <div v-for="(l, i) in view.screen" :key="i" class="tl" :class="{ dim: l.dim, rule: /^\s*─{8,}/.test(l.t), box: BOX.test(l.t), mark: /^\s*[❯⏺●✻※*]\s/.test(l.t) }">{{ l.t || ' ' }}<span v-if="typing && i === caretAt" class="caret"></span></div>
             </template>
             <p v-else-if="view" class="tl dim">{{ t('Could not find this session’s terminal (it must be in Rex or tmux).') }}</p>
             <p v-else class="tl dim">{{ loadErr || t('Reading the terminal…') }}</p>
@@ -422,14 +482,6 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
         </div>
 
         <div :class="{ hide: pane !== 'objetivo' }" class="sp-stack">
-          <section class="block lvl-ctl" aria-labelledby="sp-lvl">
-            <h3 id="sp-lvl" class="lvl-t">{{ t('Jarbas in this session') }}</h3>
-            <div class="two" role="group" :aria-label="t('Jarbas level in this session')">
-              <button v-for="[k, lb, hint] in LEVELS" :key="k" type="button" :class="{ age: k === 'age' }" :aria-pressed="level === k" :disabled="!canAnswer || session.scope === 'ignorada'" @click="setLevel(k)"><b>{{ lb }}</b><span>{{ hint }}</span></button>
-            </div>
-            <p class="mono lvl-h">{{ session.scope === 'ignorada' ? t('Ignored folder: Jarbas does not touch it.') : level === 'fora' ? t('Ignored: Jarbas does not read or notify. Pick a level to bring it back.') : t('Commit, push, deploy and delete stay with you.') }}</p>
-            <button v-if="level !== 'fora' && session.scope !== 'ignorada'" type="button" class="linkish lvl-ign" :disabled="!canAnswer" @click="setLevel('fora')">{{ t('Ignore this session') }}</button>
-          </section>
           <section class="block" aria-labelledby="sp-rules">
             <h3 id="sp-rules" class="eyebrow rl-eyebrow"><span>{{ t('Rules that apply here') }}</span><span class="mono">{{ (session.rules ?? []).length || '' }}</span></h3>
             <RulesPanel :rules="regras" :sessions="sessions" :can-answer="canAnswer" :session="session" />
