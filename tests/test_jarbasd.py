@@ -2979,3 +2979,32 @@ class EnderecoTest(unittest.TestCase):
             self.assertEqual(endereco.base(), "http://jarbas.localhost")
         with mock.patch.object(endereco, "responde", side_effect=lambda u, timeout=2.0: u.startswith("http://127.0.0.1")), mock.patch.dict(os.environ, {"JARBAS_URL": ""}):
             self.assertEqual(endereco.base(), f"http://127.0.0.1:{endereco.PORT}")
+
+
+class TerminalPainelMortoTest(unittest.TestCase):
+    """Painel tmux morto guarda o tty antigo e o macOS reusa o número: não pode virar o terminal de outra sessão."""
+
+    def _fake(self, outs):
+        import subprocess
+        from jarbasd import terminal
+
+        def run(args, timeout=10):
+            key = next(k for k in outs if k in args)
+            return subprocess.CompletedProcess(args, 0, outs[key], "")
+        return mock.patch.object(terminal, "_run", side_effect=run)
+
+    def test_find_pula_painel_morto(self):
+        from jarbasd import terminal
+        outs = {"block": '{"blocks": []}', "ps": "ttys014\n", "list-panes": "%64 1 /dev/ttys014\n%70 0 /dev/ttys014\n"}
+        with self._fake(outs):
+            self.assertEqual(terminal.find(90077), ("tmux", "%70"))
+        outs["list-panes"] = "%64 1 /dev/ttys014\n"
+        with self._fake(outs):
+            self.assertIsNone(terminal.find(90077))
+
+    def test_foreground_de_painel_morto_e_none(self):
+        from jarbasd import terminal
+        with self._fake({"display-message": "1 /dev/ttys014\n", "ps": "90077 S+ claude\n"}):
+            self.assertIsNone(terminal.foreground_pid(("tmux", "%64")))
+        with self._fake({"display-message": "0 /dev/ttys014\n", "ps": "90077 S+ claude\n"}):
+            self.assertEqual(terminal.foreground_pid(("tmux", "%64")), 90077)

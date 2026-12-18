@@ -26,10 +26,11 @@ def find(pid):
             return ("rex", b["block_id"])
     tty = _run(["ps", "-o", "tty=", "-p", str(pid)]).stdout.strip()
     if tty and tty != "??":
-        panes = _run(["tmux", "list-panes", "-a", "-F", "#{pane_id} #{pane_tty}"]).stdout.splitlines()
+        # painel morto guarda o tty antigo, e o macOS reusa o número: casaria com a sessão errada
+        panes = _run(["tmux", "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_tty}"]).stdout.splitlines()
         for line in panes:
-            pane_id, _, pane_tty = line.partition(" ")
-            if pane_tty == f"/dev/{tty}":
+            pane_id, dead, pane_tty = (line.split(" ", 2) + ["", ""])[:3]
+            if dead == "0" and pane_tty == f"/dev/{tty}":
                 return ("tmux", pane_id)
     return None
 
@@ -39,7 +40,9 @@ def foreground_pid(target):
     if kind == "rex":
         proc = json.loads(_run(["rex", "block", "call", "process", "--block", ref]).stdout or "{}")
         return (proc.get("foreground") or {}).get("pid")
-    tty = _run(["tmux", "display-message", "-p", "-t", ref, "#{pane_tty}"]).stdout.strip()
+    dead, _, tty = _run(["tmux", "display-message", "-p", "-t", ref, "#{pane_dead} #{pane_tty}"]).stdout.strip().partition(" ")
+    if dead != "0":  # morto ou sumiu: o tty pode ser de outra sessão agora
+        return None
     # o processo em primeiro plano do tty: o grupo que controla o terminal
     out = _run(["ps", "-t", tty.replace("/dev/", ""), "-o", "pid=,stat=,comm="]).stdout.splitlines()
     fg = [l.split() for l in out if "+" in (l.split()[1:2] or [""])[0]]
