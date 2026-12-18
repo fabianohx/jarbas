@@ -15,7 +15,14 @@ _lock = threading.Lock()
 
 
 class Refused(Exception):
-    """A resposta não foi enviada; a mensagem vai para a tela."""
+    """A resposta não foi enviada; a mensagem vai para a tela. code: o motivo, para quem decide se tenta de novo."""
+
+    def __init__(self, msg, code=""):
+        super().__init__(msg)
+        self.code = code
+
+
+AGAIN = {"digitando", "caixa", "terminal"}  # passageiros: tentar de novo depois não digita em dobro
 
 
 def clean(text, slash=False):
@@ -80,7 +87,7 @@ def send(item, agent, label=None, text=None, auto=False, slash=False):
             if not scope.acts(agent):  # confere de novo na hora: o escopo pode ter mudado
                 raise Refused(i18n.t("Jarbas does not act on this session. Turn on its switch in Sessions."))
             if auto and sessionview.typing(sid):
-                raise Refused(i18n.t("You are typing in this session from the app; Jarbas is waiting."))
+                raise Refused(i18n.t("You are typing in this session from the app; Jarbas is waiting."), "digitando")
             if not item.get("answerable"):
                 raise Refused(i18n.t("This question has to be answered in the terminal."))
             if _already_sent(sid, since):
@@ -107,7 +114,7 @@ def send(item, agent, label=None, text=None, auto=False, slash=False):
 
             target = terminal.find(agent["pid"])
             if not target or terminal.foreground_pid(target) != agent["pid"]:
-                raise Refused(i18n.t("I could not find this session's terminal."))
+                raise Refused(i18n.t("I could not find this session's terminal."), "terminal")
             vt = terminal.screen(target)
 
             if item["source"] == "ask":
@@ -118,7 +125,7 @@ def send(item, agent, label=None, text=None, auto=False, slash=False):
                 ok = _wait(lambda: not (sessions.read_turn(path) or {}).get("ask"))
             else:
                 if terminal.input_box(vt) != "":
-                    raise Refused(i18n.t("There is text in the terminal box. Answer there so they do not mix."))
+                    raise Refused(i18n.t("There is text in the terminal box. Answer there so they do not mix."), "caixa")
                 terminal.type_text(target, typed)
                 same = lambda: " ".join((terminal.input_box(terminal.screen(target)) or "").split()) == typed
                 if not _wait(same, 3):

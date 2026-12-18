@@ -162,9 +162,9 @@ class BuildStateTest(unittest.TestCase):
         self.assertEqual(feed["done"], "fez a tela")
         self.assertEqual(feed["request"], "faz a tela do feed")
         self.assertEqual(feed["jarbas"], {"choice": "Sim", "why": "testes passaram", "safe": False})
-        self.assertEqual(feed["options"][1], {"label": "Não", "recommended": False, "effect": "espera"})
+        self.assertEqual(feed["options"][1], {"label": "Não", "recommended": False, "effect": "espera", "risk": ""})
         self.assertEqual(cores["options"][0], {"label": "Azul", "recommended": True, "effect": "pinta de azul",
-                                               "index": 2, "raw": "Azul (Recomendado)"})
+                                               "index": 2, "raw": "Azul (Recomendado)", "risk": ""})
         self.assertTrue(cores["answerable"] and feed["answerable"])
         self.assertEqual(cores["options"][1]["label"], "Verde")
         states = {s["name"]: s["state"] for s in state["sessions"]}
@@ -607,6 +607,42 @@ class AjustesTest(unittest.TestCase):
         ajustes.update({"login": False})
         st = {"pending": [{"sessionId": "s", "since": "x", "login": {"ready": True}}]}
         self.assertEqual(decide.logins(st), [])
+
+class IdiomaVistoTest(unittest.TestCase):
+    def test_lembra_o_idioma_do_navegador_depois_de_reiniciar(self):
+        from jarbasd import i18n
+        i18n.SEEN_FILE.unlink(missing_ok=True)
+        old = i18n._client["lang"]
+        try:
+            i18n._client["lang"] = None
+            self.assertIsNone(i18n._last_seen())
+            i18n.seen("pt-BR,pt;q=0.9,en;q=0.8")
+            i18n._client["lang"] = None  # reinício: só o arquivo sobra
+            self.assertEqual(i18n._last_seen(), "pt-BR")
+            i18n.seen("")  # pedido sem cabeçalho não apaga
+            self.assertEqual(i18n._last_seen(), "pt-BR")
+        finally:
+            i18n._client["lang"] = old
+            i18n.SEEN_FILE.unlink(missing_ok=True)
+
+
+class RiskTest(unittest.TestCase):
+    """O app pede segundo clique só no que apaga, vai para produção ou sai da máquina; commit local e "sem push" não."""
+
+    def test_risco_por_resposta(self):
+        from jarbasd.decide import risk_of
+        self.assertEqual(risk_of("Sim, commitar e dar push"), "remoto")
+        self.assertEqual(risk_of("Só commitar, sem push"), "")
+        self.assertEqual(risk_of("Não, deixar sem commit"), "")
+        self.assertEqual(risk_of("Apagar os 7.493 vídeos"), "apaga")
+        self.assertEqual(risk_of("Fazer o deploy em produção"), "producao")
+        self.assertEqual(risk_of("Roda mais um loop de validação"), "")
+        self.assertEqual(risk_of("Ainda não | Nothing is committed or pushed. The change stays local."), "")
+        self.assertEqual(risk_of("Não commita nem dá push ainda. Me mostra o diff."), "")
+        self.assertEqual(risk_of("Ainda não sei | Nothing is published; it only works on your machine."), "")
+        self.assertEqual(risk_of("Vai | Deletes all listed videos. Deletion cannot be undone."), "apaga")
+        self.assertEqual(risk_of("Faz o push sem esperar o CI"), "remoto")
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -1181,6 +1217,89 @@ class SessionRouteTest(unittest.TestCase):
             send.assert_not_called()
 
 
+class RedoTest(unittest.TestCase):
+    """Resposta que não pegou por motivo passageiro: tenta de novo a cada 2 min, até 3 vezes; esgotou, fica com você."""
+
+    def setUp(self):
+        from datetime import datetime, timezone
+        from jarbasd import answer, decide
+        self.d, self.a = decide, answer
+        decide._logged = decide._auto = None
+        decide._scheduled.clear()
+        decide._redo_tried.clear()
+        if decide.LOG.exists():
+            decide.LOG.unlink()
+        set_scope(TODAS())
+        self.t0 = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
+        self.p = {"sessionId": "r1", "name": "flow", "since": "T1", "source": "texto", "answerable": True, "options": [],
+                  "question": "Sigo?", "proposal": "Roda os testes."}
+        self.agent = {"sessionId": "r1", "pid": 1, "cwd": "/p", "status": "idle"}
+
+    def st(self, p, auto=True):
+        return {"pending": [p], "sessions": [{"sessionId": "r1", "auto": auto}]}
+
+    def later(self, s):
+        from datetime import timedelta
+        return self.t0 + timedelta(seconds=s)
+
+    def first(self, code):
+        self.d._scheduled[("r1", "T1")] = {"due": self.t0, "answer": "Roda os testes.", "cancelled": False, "close": None}
+        fail = mock.Mock(side_effect=self.a.Refused("x", code))
+        return self.d.answer_auto({**self.p, "rule": None}, list_fn=lambda: [self.agent], send_fn=fail, now=self.t0)
+
+    def test_passageiro_tenta_de_novo_e_esgota(self):
+        row = self.first("caixa")
+        self.assertEqual((row["ok"], row["again"]), (False, {"label": "Roda os testes."}))
+        st = self.st(dict(self.p))
+        self.assertEqual(self.d.redo_due(st, now=self.later(60)), ([], []))  # espera 2 min
+        self.assertEqual(st["pending"][0]["redoN"], 1)
+        for n in (1, 2):
+            redo, give = self.d.redo_due(self.st(dict(self.p)), now=self.later(150 * n))
+            self.assertEqual((len(redo), give), (1, []), n)
+            fail = mock.Mock(side_effect=self.a.Refused("x", "digitando"))
+            got = self.d.redo(redo[0], list_fn=lambda: [self.agent], send_fn=fail, now=self.later(150 * n))
+            self.assertEqual(fail.call_args.kwargs["label"], "Roda os testes.")
+            self.assertEqual((got["ok"], got["tentativa"]), (False, n + 1))
+        redo, give = self.d.redo_due(self.st(dict(self.p)), now=self.later(600))
+        self.assertEqual((redo, len(give)), ([], 1))
+        out = self.d.redo_give_up(give[0], now=self.later(600))
+        self.assertTrue(out["gaveUp"])
+        self.assertIn("3 vezes", out["error"])
+        self.assertEqual(self.d.redo_due(self.st(dict(self.p)), now=self.later(3600)), ([], []))  # avisou e parou
+
+    def test_pegou_na_segunda(self):
+        self.first("terminal")
+        redo, _ = self.d.redo_due(self.st(dict(self.p)), now=self.later(130))
+        ok = self.d.redo(redo[0], list_fn=lambda: [self.agent], send_fn=mock.Mock(), now=self.later(130))
+        self.assertTrue(ok["ok"])
+        self.assertEqual(self.d.redo_due(self.st(dict(self.p)), now=self.later(900)), ([], []))
+
+    def test_digitou_pela_metade_ou_motivo_fixo_nunca_repete(self):
+        for code in ("", "digitou"):
+            self.setUp()
+            row = self.first(code)
+            self.assertNotIn("again", row)
+            self.assertEqual(self.d.redo_due(self.st(dict(self.p)), now=self.later(900)), ([], []), code)
+
+    def test_saiu_da_parada_conta_como_feito(self):
+        self.first("caixa")
+        self.assertEqual(self.d.redo_due(self.st({**self.p, "since": "T2"}), now=self.later(900)), ([], []))
+
+    def test_sem_age_ou_com_cota_alta_nao_tenta(self):
+        self.first("caixa")
+        self.assertEqual(self.d.redo_due(self.st(dict(self.p), auto=False), now=self.later(130)), ([], []))
+        with mock.patch.object(self.d.quota, "held", return_value="cota alta"):
+            self.assertEqual(self.d.redo_due(self.st(dict(self.p)), now=self.later(130)), ([], []))
+
+    def test_pausado_nao_tenta_nem_grava(self):
+        self.first("caixa")
+        redo, _ = self.d.redo_due(self.st(dict(self.p)), now=self.later(130))
+        size = self.d.LOG.stat().st_size
+        with mock.patch.object(self.d.scope, "load", return_value={"paused": True}):
+            self.assertIsNone(self.d.redo(redo[0], list_fn=lambda: [self.agent], send_fn=mock.Mock(), now=self.later(130)))
+        self.assertEqual(self.d.LOG.stat().st_size, size)
+
+
 class LoginTest(unittest.TestCase):
     """Fase 10: login de teste só em host local, pela extensão, com o login do ~/.jarbas/.env; nunca no log."""
 
@@ -1270,8 +1389,15 @@ class LoginTest(unittest.TestCase):
             self.assertEqual(bool(got[0].get("loginRetry")), n > 0)
             self.assertFalse(self.d.login_now(got[0], list_fn=lambda: [agent], sign_fn=fail, send_fn=mock.Mock(),
                                               now=t0 + timedelta(minutes=10 * n))["ok"])
-            self.assertEqual(self.d.logins(state, now=t0 + timedelta(minutes=10 * n + 5)), [])  # espera 10 min
-        self.assertEqual(self.d.logins(state, now=t0 + timedelta(hours=2)), [])  # 3 falhas: fica com você
+            if n < 2:
+                self.assertEqual(self.d.logins(state, now=t0 + timedelta(minutes=10 * n + 5)), [])  # espera 10 min
+        tell = self.d.logins(state, now=t0 + timedelta(minutes=25))  # 3 falhas: pode ser o backend, conta para a sessão
+        self.assertEqual(tell[0]["loginTell"], "a tela de login continua")
+        sent = mock.Mock()
+        with mock.patch.object(self.d.scope, "acts", return_value=True):
+            self.assertEqual(self.d.login_now(tell[0], list_fn=lambda: [agent], send_fn=sent, now=t0 + timedelta(minutes=25))["what"], "login-aviso")
+        self.assertIn("srv logs", sent.call_args.kwargs["text"])
+        self.assertEqual(self.d.logins(state, now=t0 + timedelta(hours=2)), [])  # avisou uma vez e para
         self.d._logged = self.d._auto = None
         self.d._login_tried.clear()  # o Jarbas reiniciou: o log ainda segura
         self.assertEqual(self.d.logins(state, now=t0 + timedelta(hours=2)), [])
@@ -1366,8 +1492,17 @@ class NudgeTest(unittest.TestCase):
         self.write("s1", self.later(600), "1/3")
         p = self.item(sid="s1", since="T3")
         self.d.schedule(self.st(p), now=self.later(1200))
-        self.assertTrue(p["stuck"])
-        self.assertNotIn("autoAt", p)
+        self.assertNotIn("stuck", p)  # "travou" só depois da devolutiva
+        self.assertIn("o objetivo não andou", p["autoAnswer"])  # parou de andar: devolve para a sessão, uma vez
+        due = self.d.schedule(self.st(dict(p)), now=self.later(1300))
+        send = mock.Mock()
+        row = self.d.answer_auto(due[0], list_fn=lambda: [{"sessionId": "s1"}], send_fn=send, now=self.later(1300))
+        self.assertEqual((row["what"], row["ok"]), ("devolutiva", True))
+        self.assertTrue(send.call_args.kwargs["text"].endswith(self.d.NUDGE_GUARD))
+        again = self.item(sid="s1", since="T3b")
+        self.d.schedule(self.st(again), now=self.later(1400))
+        self.assertTrue(again["stuck"])
+        self.assertNotIn("autoAt", again)  # já devolveu: para e espera você
         moved = self.item(sid="s1", since="T4", done=2, left=2)
         self.d.schedule(self.st(moved), now=self.later(1200))
         self.assertIn("autoAt", moved)  # o objetivo andou: segue
@@ -1598,7 +1733,7 @@ class ExtLoginTest(unittest.TestCase):
             self.assertEqual(login.ext_sign_in(t, timeout=5), "logou")
             th.join()
             self.assertEqual((seen["job"]["email"], seen["job"]["senha"]), ("qa@teste.local", "s3nh4-teste"))
-            th, _ = self.ext({"error": "continua"})
+            th, _ = self.ext({"error": "continua"})  # a extensão já tentou 2 vezes na mesma aba
             with self.assertRaises(login.Failed) as e:
                 login.ext_sign_in(t, timeout=5)
             th.join()
@@ -2492,6 +2627,50 @@ class RegrasTest(unittest.TestCase):
         self.d._rule_cache["key"] = None
         self.assertEqual(self.d.promote_rules(), [rule["id"]])
         self.assertFalse(self.r.get(rule["id"])["sombra"])
+
+    def _shadow(self, rule, n, verdict="igual", start=0):
+        rows = [{"mode": "sombra", "sessionId": "s1", "since": f"T{i}", "ruleId": rule["id"], "answer": rule["faca"],
+                 "at": f"2026-12-1{i % 10}T10:00:00Z"} for i in range(start, start + n)]
+        with open(self.d.LOG, "a") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows))
+        self.d._outcomes = {**(self.d._outcomes or {}),
+                            **{f"s1|T{i}": {"reply": "x", "verdict": verdict} for i in range(start, start + n)}}
+        self.d._rule_cache["key"] = None
+
+    def test_vida_fica_na_instrucao_quando_o_log_some(self):
+        rule = self.add({"tipo": "todas"}, sombra=True)
+        self._shadow(rule, 2)
+        self.assertEqual(self.d.rule_stats()[rule["id"]]["iguais"], 2)
+        self.d._rule_cache["key"] = None
+        self.assertEqual(self.d.rule_stats()[rule["id"]]["iguais"], 2)  # contar de novo não soma
+        self.d.LOG.unlink()  # o apagão de 16/12
+        self.d._rule_cache["key"] = None
+        st = self.d.rule_stats()[rule["id"]]
+        self.assertEqual((st["iguais"], st["casou"]), (2, "2026-12-11T10:00:00Z"))
+        self._shadow(rule, 1, start=5)
+        self.assertEqual(self.d.promote_rules(), [rule["id"]])
+
+    def test_texto_novo_guarda_versao_e_recomeca_a_prova(self):
+        rule = self.add({"tipo": "todas"}, sombra=True)
+        self._shadow(rule, 2)
+        self.d.rule_stats()
+        self.r.update(rule["id"], {"quando": rule["quando"], "faca": "Outro texto."}, [])
+        r = self.r.get(rule["id"])
+        self.assertEqual((r["versoes"][-1]["faca"], r["versoes"][-1]["iguais"]), (rule["faca"], 2))
+        self.d._rule_cache["key"] = None
+        self.assertEqual(self.d.rule_stats()[rule["id"]]["iguais"], 0)  # as 2 antigas não voltam a contar
+        for i in range(12):
+            self.r.update(rule["id"], {"quando": rule["quando"], "faca": f"Texto {i}."}, [])
+        self.assertEqual(len(self.r.get(rule["id"])["versoes"]), self.r.KEEP_VERSIONS)
+
+    def test_criada_pelo_jarbas_espera_seu_toque(self):
+        rule = self.r.add({"quando": "a sessão pedir X", "faca": "Faz X.", "onde": {"tipo": "todas"}}, [], origem="jarbas")
+        self.assertEqual((rule["origem"], rule["sombra"]), ("jarbas", True))
+        self._shadow(rule, 3)
+        self.assertEqual(self.d.promote_rules(), [])
+        self.assertTrue(self.r.get(rule["id"])["sombra"])
+        mine = self.r.add({"quando": "a sessão pedir Y", "faca": "Faz Y.", "onde": {"tipo": "todas"}, "origem": "jarbas"}, [])
+        self.assertEqual(mine["origem"], "voce")  # origem nunca vem do pedido do app
 
 
 class AprenderTest(unittest.TestCase):

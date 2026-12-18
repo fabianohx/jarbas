@@ -130,7 +130,7 @@ const busy = computed(() => props.session.state === 'trabalhando')
 const askOpen = computed(() => props.pending?.source === 'ask')
 const why = computed(() => {
   if (!props.canAnswer) return t('Only the owner of this machine can send from the app.')
-  if (props.session.scope !== 'atua') return t('Jarbas does not act on this session. Turn it on in “Acts on”.')
+  if (props.session.scope !== 'atua') return t('Jarbas ignores this session. Pick Watch or Act below to bring it back.')
   if (busy.value) return t('The shortcuts come back when the session stops.')
   if (askOpen.value) return t('An options dialog is open. Answer it first.')
   return ''
@@ -205,11 +205,10 @@ async function reevaluate() {
   reevalBusy.value = false
 }
 const focusTerm = () => act('/api/session/focus', { sessionId: props.session.sessionId })
-// Nível do Jarbas nesta sessão (Fora · Avisa · Age), o mesmo de "Atua em"
-const LEVELS = computed(() => [['fora', t('Off'), t('Jarbas does not touch this session')], ['avisa', t('Notify'), t('suggests and notifies; you are the one who answers')], ['age', t('Act'), t('answers what is safe; never commit, push or delete')]])
+// Nível do Jarbas nesta sessão: Observa ou Age; "Ignorar" (fora) é a saída à parte
+const LEVELS = computed(() => [['avisa', t('Watch'), t('Only shows what it would do')], ['age', t('Act'), t('Answers what is safe')]])
 const levelWant = ref(null)
 const level = computed(() => levelWant.value ?? props.session.level ?? (props.session.scope === 'atua' ? 'avisa' : 'fora'))
-const levelHint = computed(() => LEVELS.value.find(([k]) => k === level.value)?.[2] || '')
 watch(() => props.session.level, () => (levelWant.value = null))
 async function setLevel(l) {
   if (!props.canAnswer || props.session.scope === 'ignorada' || l === level.value) return
@@ -217,6 +216,33 @@ async function setLevel(l) {
   try { await post('/api/scope', { sessionId: props.session.sessionId, level: l }) } catch (e) { levelWant.value = null; note.value = e.message }
 }
 const actsOpen = ref(false)
+// Aparência do terminal: tema, fonte e tamanho, guardados neste aparelho (o iPhone pode querer outro tamanho)
+// [chave, nome, fundo, texto, destaque]: o destaque pinta o prompt, as linhas de marcação e o cursor
+const TERM_THEMES = [
+  ['escuro', 'Graphite', '#141314', '#d9d7d9', '#ff5900'],
+  ['claro', 'Paper', '#f6f5f2', '#232223', '#c94a00'],
+  ['ambar', 'Amber', '#0d0a07', '#ffb070', '#ffe2bd'],
+  ['fosforo', 'Phosphor', '#06110b', '#7ee2a8', '#d4ffe4'],
+  ['oceano', 'Ocean', '#0b1620', '#cfe3f2', '#4fc3f7'],
+  ['ameixa', 'Plum', '#1a1022', '#e6d7f2', '#c792ea'],
+  ['neon', 'Neon', '#0a0a14', '#e8e8ff', '#ff3ea5'],
+  ['areia', 'Sand', '#f7eedc', '#4a3b2a', '#a8551b'],
+  ['gelo', 'Ice', '#eef4f8', '#1d2b36', '#1f6fb0'],
+  ['contraste', 'High contrast', '#000000', '#ffffff', '#ffd400'],
+]
+const TERM_FONTS = [['IBM Plex Mono', "'IBM Plex Mono', monospace"], ['SF Mono', 'ui-monospace, monospace'], ['Menlo', 'Menlo, monospace'], ['Courier', "'Courier New', Courier, monospace"]]
+const termLook = ref({ tema: 'escuro', fonte: 'IBM Plex Mono', tam: 0, ...JSON.parse(localStorage.getItem('jarbas.terminal') || '{}') })
+watch(termLook, (v) => localStorage.setItem('jarbas.terminal', JSON.stringify(v)), { deep: true })
+const lookOpen = ref(false)
+const termVars = computed(() => {
+  const th = TERM_THEMES.find(([k]) => k === termLook.value.tema) || TERM_THEMES[0]
+  const f = TERM_FONTS.find(([k]) => k === termLook.value.fonte) || TERM_FONTS[0]
+  return { '--tb': th[2], '--tf': th[3], '--ta': th[4], '--tff': f[1], ...(termLook.value.tam ? { '--tfs': termLook.value.tam + 'px', '--tlh': Math.round(termLook.value.tam * 1.5) + 'px' } : {}) }
+})
+const closeLook = (e) => { if (!e.target.closest('.term-look, .term-aa')) lookOpen.value = false }
+watch(lookOpen, (o) => (o ? document.addEventListener('pointerdown', closeLook) : document.removeEventListener('pointerdown', closeLook)))
+onBeforeUnmount(() => document.removeEventListener('pointerdown', closeLook))
+const bump = (d) => { const cur = termLook.value.tam || (matchMedia('(max-width: 720px)').matches ? 10 : 12); termLook.value.tam = Math.min(20, Math.max(8, cur + d)) }
 const PROPOSAL = ['texto', 'proximo', 'circulo', 'contexto', 'fechamento']
 // Acompanhar de perto: o diálogo liga/ajusta; a faixa mostra o que falta e para na hora
 const perto = computed(() => props.session.deperto)
@@ -275,7 +301,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
             <button v-else type="button" class="btn rec" @click="emit('explain', pending)">{{ t('Answer') }}</button>
           </span>
         </section>
-        <div class="term" :class="{ hide: pane !== 'agora', typing }" @focusout="(e) => { if (!e.currentTarget.contains(e.relatedTarget)) stopTyping() }">
+        <div class="term" :class="['t-' + termLook.tema, { hide: pane !== 'agora', typing }]" :style="termVars" @focusout="(e) => { if (!e.currentTarget.contains(e.relatedTarget)) stopTyping() }">
           <div class="term-head">
             <span class="term-dot" :style="{ background: session.state === 'espera' ? '#ff5900' : session.state === 'trabalhando' ? '#7fd18b' : '#8b8b8b' }"></span>
             <span class="mono">{{ t('terminal · live') }} · {{ session.apiWait ? t('waiting for the API') : STATE_LABEL[session.state] }}</span>
@@ -287,11 +313,34 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
               <svg width="14" height="10" viewBox="0 0 14 10" aria-hidden="true"><rect x="0.6" y="0.6" width="12.8" height="8.8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.1" /><path d="M3 3.5h1M6 3.5h1M9 3.5h1M4 6.5h6" stroke="currentColor" stroke-width="1.1" /></svg>
               {{ t('Type') }}
             </button>
+            <button type="button" class="term-btn term-aa" :aria-expanded="lookOpen" :aria-label="t('Terminal appearance')" :title="t('Terminal appearance')" @click="lookOpen = !lookOpen">
+              <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.4" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M8 1.6a6.4 6.4 0 0 1 0 12.8z" fill="currentColor" /></svg>
+            </button>
+            <div v-if="lookOpen" class="term-look" role="dialog" :aria-label="t('Terminal appearance')" @keydown.esc="lookOpen = false">
+              <span class="tl-lab">{{ t('Theme') }}</span>
+              <div class="tl-themes">
+                <button v-for="[k, lb, bg, fg, ac] in TERM_THEMES" :key="k" type="button" :aria-pressed="termLook.tema === k" :style="{ background: bg, color: fg }" @click="termLook.tema = k">
+                  <span class="tl-sample" aria-hidden="true"><i :style="{ color: ac }">❯</i> git status</span>
+                  <span class="tl-name">{{ t(lb) }}</span>
+                </button>
+              </div>
+              <label class="tl-lab" for="tl-font">{{ t('Font') }}</label>
+              <select id="tl-font" v-model="termLook.fonte">
+                <option v-for="[k, css] in TERM_FONTS" :key="k" :value="k" :style="{ fontFamily: css }">{{ k }}</option>
+              </select>
+              <span class="tl-lab">{{ t('Size') }}</span>
+              <div class="tl-size">
+                <button type="button" :aria-label="t('Smaller')" @click="bump(-1)">A−</button>
+                <span class="mono">{{ termLook.tam ? termLook.tam + ' px' : t('auto') }}</span>
+                <button type="button" :aria-label="t('Bigger')" @click="bump(1)">A+</button>
+                <button v-if="termLook.tam" type="button" class="linkish" @click="termLook.tam = 0">{{ t('auto') }}</button>
+              </div>
+            </div>
           </div>
           <input v-if="canAnswer" ref="keyIn" class="term-in" :aria-label="t('Keys for the session terminal')" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" @keydown="onKey" @input="onInput" />
           <div ref="termEl" class="term-body mono" @click="typing ? keyIn?.focus() : startTyping()">
             <template v-if="view?.screen?.length">
-              <div v-for="(l, i) in view.screen" :key="i" class="tl" :class="{ dim: l.dim, rule: /^\s*─{8,}/.test(l.t) }">{{ l.t || ' ' }}<span v-if="typing && i === caretAt" class="caret"></span></div>
+              <div v-for="(l, i) in view.screen" :key="i" class="tl" :class="{ dim: l.dim, rule: /^\s*─{8,}/.test(l.t), mark: /^\s*[❯⏺●✻※*]\s/.test(l.t) }">{{ l.t || ' ' }}<span v-if="typing && i === caretAt" class="caret"></span></div>
             </template>
             <p v-else-if="view" class="tl dim">{{ t('Could not find this session’s terminal (it must be in Rex or tmux).') }}</p>
             <p v-else class="tl dim">{{ loadErr || t('Reading the terminal…') }}</p>
@@ -373,11 +422,13 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
         </div>
 
         <div :class="{ hide: pane !== 'objetivo' }" class="sp-stack">
-          <section class="block level-row" aria-labelledby="sp-lvl">
-            <span><h3 id="sp-lvl" class="lvl-t">{{ t('Jarbas in this session') }}</h3><span class="mono lvl-h">{{ levelHint }}</span></span>
-            <span class="seg" role="group" :aria-label="t('Jarbas level in this session')">
-              <button v-for="[k, lb] in LEVELS" :key="k" type="button" :class="{ on: level === k, age: k === 'age' }" :aria-pressed="level === k" :disabled="!canAnswer || session.scope === 'ignorada'" @click="setLevel(k)">{{ lb }}</button>
-            </span>
+          <section class="block lvl-ctl" aria-labelledby="sp-lvl">
+            <h3 id="sp-lvl" class="lvl-t">{{ t('Jarbas in this session') }}</h3>
+            <div class="two" role="group" :aria-label="t('Jarbas level in this session')">
+              <button v-for="[k, lb, hint] in LEVELS" :key="k" type="button" :class="{ age: k === 'age' }" :aria-pressed="level === k" :disabled="!canAnswer || session.scope === 'ignorada'" @click="setLevel(k)"><b>{{ lb }}</b><span>{{ hint }}</span></button>
+            </div>
+            <p class="mono lvl-h">{{ session.scope === 'ignorada' ? t('Ignored folder: Jarbas does not touch it.') : level === 'fora' ? t('Ignored: Jarbas does not read or notify. Pick a level to bring it back.') : t('Commit, push, deploy and delete stay with you.') }}</p>
+            <button v-if="level !== 'fora' && session.scope !== 'ignorada'" type="button" class="linkish lvl-ign" :disabled="!canAnswer" @click="setLevel('fora')">{{ t('Ignore this session') }}</button>
           </section>
           <section class="block" aria-labelledby="sp-rules">
             <h3 id="sp-rules" class="eyebrow rl-eyebrow"><span>{{ t('Rules that apply here') }}</span><span class="mono">{{ (session.rules ?? []).length || '' }}</span></h3>
@@ -388,7 +439,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
             <h3 class="eyebrow">{{ t('Jarbas in this session today') }}</h3>
             <div v-for="d in decided" :key="d.at" class="act">
               <span class="mono act-at">{{ clock(d.at) }}</span>
-              <span class="act-text">{{ d.mode === 'sombra' ? t('Would have answered “{answer}”', { answer: d.answer }) : d.gaveUp ? t('Gave up resuming') : d.what === 'login' ? (d.ok ? t('Logged in to {host} and told the session', { host: d.host }) : t('Could not log in to {host}: {error}', { host: d.host, error: d.error })) : d.ok ? t(d.what === 'answer' ? 'Answered on its own “{answer}”' : d.what === 'nudge' ? 'Sent the next step “{answer}”' : 'Resumed with “{answer}”', { answer: d.answer }) : t('Could not type: {error}', { error: d.error }) }}</span>
+              <span class="act-text">{{ d.mode === 'sombra' ? t('Would have answered “{answer}”', { answer: d.answer }) : d.gaveUp ? t('Gave up resuming') : d.what === 'login' ? (d.ok ? t('Logged in to {host} and told the session', { host: d.host }) : t('Could not log in to {host}: {error}', { host: d.host, error: d.error })) : d.ok ? t(d.what === 'answer' ? 'Answered on its own “{answer}”' : d.what === 'devolutiva' ? 'Told the session the goal stopped moving' : d.what === 'nudge' ? 'Sent the next step “{answer}”' : 'Resumed with “{answer}”', { answer: d.answer }) : t('Could not type: {error}', { error: d.error }) }}</span>
             </div>
           </section>
         </div>

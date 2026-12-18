@@ -1,13 +1,13 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AskJarbas from './AskJarbas.vue'
-import GoalPanel from './GoalPanel.vue'
-import InteractiveMode from './InteractiveMode.vue'
+import Feito from './Feito.vue'
+import Fila from './Fila.vue'
 import SessionPage from './SessionPage.vue'
 import SettingsPage from './SettingsPage.vue'
 import ServersPage from './ServersPage.vue'
 import StateDot from './StateDot.vue'
-import { post, previewLabel } from './api.js'
+import { post } from './api.js'
 import { nowOf } from './status.js'
 import { locale, setIdioma, t, tn } from './i18n.js'
 
@@ -15,20 +15,12 @@ const state = ref(null)
 const live = ref(false)
 const tab = ref('pending')
 const now = ref(Date.now())
-const openId = ref(null)
-const closeBtn = ref(null)
 let source, ticker
 
 const me = ref({ canAnswer: false })
 const sending = ref(null) // pergunta enviando agora
-const feedback = ref({}) // pergunta -> { ok, text }
 const pushState = ref('unsupported') // on | off | denied | install | unsupported
 const pushMsg = ref('')
-const PUSH_TEXT = computed(() => ({
-  off: t('Get a notification on this device when a session needs you.'),
-  install: t('To get notifications on iPhone, open Jarbas from the Home Screen: Share → Add to Home Screen.'),
-  denied: t('Notifications are blocked in this browser. Allow them in the site settings and reload.'),
-}))
 const appHeaders = { 'Content-Type': 'application/json', 'X-Jarbas': '1' }
 const b64ToBytes = (b64) => Uint8Array.from(atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
 const device = () => (/iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Mac/.test(navigator.userAgent) ? 'Mac' : 'outro') + ' · ' + location.host
@@ -40,7 +32,7 @@ async function saveSubscription(sub) {
 async function initPush() {
   if (!('serviceWorker' in navigator)) return
   const reg = await navigator.serviceWorker.register('/sw.js')
-  navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.open) openById(e.data.open); else if (e.data?.hash) { location.hash = e.data.hash; fromHash() } })
+  navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.open) focusOn(e.data.open); else if (e.data?.hash) { location.hash = e.data.hash; fromHash() } })
   const ios = /iPhone|iPad/.test(navigator.userAgent)
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone
   if (!('PushManager' in window) || !('Notification' in window)) {
@@ -82,18 +74,8 @@ async function testPush() {
     pushMsg.value = t('No connection to Jarbas.')
   }
 }
-function openById(id) {
-  if (pending.value.some((p) => p.sessionId === id)) explain({ sessionId: id })
-}
-
-const shadowOnly = computed(() => decided.value.length > 0 && decided.value.every((d) => d.mode === 'sombra'))
-const differ = (d) => d.contested || d.verdict === 'diferente'
-const short = (t) => (t && t.length > 80 ? t.slice(0, 79) + '…' : t || '')
-const verdictText = (d) => ({ igual: t('you answered the same'), diferente: t('you answered “{reply}”', { reply: short(d.reply) }), pendente: t('no answer from you yet'), auto: t('Jarbas answered') })[d.verdict] || ''
 
 const qkey = (p) => p.sessionId + '|' + p.since // uma pergunta: a sessão e o marco dela
-const other = ref(false) // campo "Outra resposta…" aberto na barra
-const otherText = ref('')
 
 // por que não dá para responder pelo app; '' quando dá
 function blocked(p) {
@@ -102,17 +84,16 @@ function blocked(p) {
   if (!p.canSend) return t('Answering from the app is not allowed for this session.')
   return ''
 }
-const busy = (p) => sending.value === qkey(p) || feedback.value[qkey(p)]?.ok
 
 async function reply(p, body) {
-  if (blocked(p) || busy(p)) return
   const k = qkey(p)
+  if (blocked(p) || sending.value === k) return
   sending.value = k
-  feedback.value = { ...feedback.value, [k]: null }
   let res
   try {
     const r = await fetch('/api/answer', {
       method: 'POST',
+      keepalive: true, // a fila manda ao fechar a página, no meio dos 5 s do Desfazer
       headers: { 'Content-Type': 'application/json', 'X-Jarbas': '1' },
       body: JSON.stringify({ sessionId: p.sessionId, since: p.since, ...body }),
     })
@@ -121,9 +102,7 @@ async function reply(p, body) {
   } catch {
     res = { ok: false, text: t('No connection to Jarbas.') }
   }
-  feedback.value = { ...feedback.value, [k]: res }
   sending.value = null
-  if (res.ok) { other.value = false; otherText.value = '' }
   return res
 }
 // objetivo da sessão, proposta do Jarbas e responder sozinho
@@ -135,10 +114,8 @@ function autoLeft(p) {
 }
 // tela da sessão
 const sessionOpen = ref(null)
-const interactive = ref(false) // modo interativo: a fila em tela cheia
 const openSession = computed(() => sessions.value.find((s) => s.sessionId === sessionOpen.value) ?? null)
 function showSession(id) {
-  openId.value = null
   scopeOpen.value = false
   sessionOpen.value = id
 }
@@ -147,65 +124,26 @@ function rowClick(e, s) {
   if (e.target.closest('button:not(.name-btn), a, input')) return
   showSession(s.sessionId)
 }
+// os dois jogam o erro para a fila mostrar junto da pendência
 async function cancelAuto(p) {
-  try {
-    await post('/api/auto', { sessionId: p.sessionId, since: p.since, cancel: true })
-    p.autoAt = null
-  } catch (e) {
-    feedback.value = { ...feedback.value, [qkey(p)]: { ok: false, text: e.message } }
-  }
+  await post('/api/auto', { sessionId: p.sessionId, since: p.since, cancel: true })
+  p.autoAt = null
 }
 // cards que o Jarbas abre sozinho (sessão parada sem pergunta): o botão manda a proposta
 const SEND_LABEL = computed(() => ({ regra: t('Send the rule'), proximo: t('Send the next step'), circulo: t('Ask for another approach'), contexto: t('Compact now'), fechamento: t('Check and close') }))
-// "Reavaliar" e "Dispensar" em qualquer card: relê a sessão do zero, ou esconde o card até a próxima parada
-const cardBusy = ref('')
-async function reevalCard(p) {
-  cardBusy.value = qkey(p)
-  try {
-    const r = await post('/api/reevaluate', { sessionId: p.sessionId })
-    feedback.value = { ...feedback.value, [qkey(p)]: { ok: true, text: r?.note || t('Rereading the session…') } }
-  } catch (e) {
-    feedback.value = { ...feedback.value, [qkey(p)]: { ok: false, text: e.message } }
-  } finally {
-    cardBusy.value = ''
-  }
-}
-async function dismissCard(p) {
-  try {
-    await post('/api/goal', { sessionId: p.sessionId, hideCard: p.since })
-  } catch (e) {
-    feedback.value = { ...feedback.value, [qkey(p)]: { ok: false, text: e.message } }
-  }
-}
-async function hideClose(p) {
-  try {
-    await post('/api/goal', { sessionId: p.sessionId, hideClose: p.goal?.text || '' })
-  } catch (e) {
-    feedback.value = { ...feedback.value, [qkey(p)]: { ok: false, text: e.message } }
-  }
-}
-function editProposal(p) {
-  otherText.value = p.proposal
-  other.value = true
-}
+const hideClose = (p) => post('/api/goal', { sessionId: p.sessionId, hideClose: p.goal?.text || '' })
 
-function sendOther(p) {
-  const text = otherText.value.trim()
-  if (text) reply(p, { text })
-}
-
-// quanto o Jarbas faz: nível por sessão (Fora, Avisa, Age), nível de sessão nova e pastas ignoradas
+// quanto o Jarbas faz: nível por sessão (Observa, Age; fora = ignorada só esta sessão), nível de sessão nova e pastas ignoradas
 const levelWant = ref({}) // sessionId -> nível enquanto o servidor não confirma
 const defaultWant = ref(null)
 const scopeMsg = ref('')
 const ignorePath = ref('')
 const scopeInfo = computed(() => state.value?.scope ?? { default: 'fora', ignored: [], home: '' })
 const defaultLevel = computed(() => defaultWant.value ?? scopeInfo.value.default)
-const newSessionsIn = computed(() => defaultLevel.value !== 'fora')
 const lvl = (s) => (s.scope === 'ignorada' ? 'ignorada' : levelWant.value[s.sessionId] ?? s.level ?? (s.scope === 'atua' ? 'avisa' : 'fora'))
 // o efeito vem do servidor (desligado = fora); só a escolha ainda não confirmada é deduzida aqui
 const where = (s) => (s.scope !== 'ignorada' && levelWant.value[s.sessionId] ? (levelWant.value[s.sessionId] === 'fora' ? 'fora' : 'atua') : s.scope)
-const LEVELS = computed(() => [['fora', t('Off')], ['avisa', t('Notify')], ['age', t('Act')]])
+const LEVELS = computed(() => [['avisa', t('Watch')], ['age', t('Act')]])
 // acerto da sombra: igual ao que você fez, nas últimas vezes
 const TRUST_MIN = 5
 const meter = (sh) => [...(sh?.last ?? []), ...Array(Math.max(0, TRUST_MIN - (sh?.last?.length ?? 0))).fill(null)]
@@ -239,26 +177,7 @@ async function postScope(body) {
     return false
   }
 }
-// Reavaliar: relê a sessão do zero, olha a tela e retoma se caiu por erro de conexão
-const reevalMsg = ref({})
-const reevalBusy = ref({})
-async function reevaluate(s) {
-  const id = s.sessionId
-  reevalBusy.value = { ...reevalBusy.value, [id]: true }
-  let msg
-  try {
-    const r = await fetch('/api/reevaluate', { method: 'POST', headers: appHeaders, body: JSON.stringify({ sessionId: id }) })
-    const data = await r.json().catch(() => ({}))
-    msg = r.ok ? data.note : data.error || t('Could not re-evaluate.')
-  } catch {
-    msg = t('No connection to Jarbas.')
-  }
-  reevalBusy.value = { ...reevalBusy.value, [id]: false }
-  reevalMsg.value = { ...reevalMsg.value, [id]: msg }
-  setTimeout(() => {
-    if (reevalMsg.value[id] === msg) reevalMsg.value = { ...reevalMsg.value, [id]: '' }
-  }, 15000)
-}
+
 const pausedWant = ref(null)
 const paused = computed(() => pausedWant.value ?? !!scopeInfo.value.paused)
 async function setPaused() {
@@ -273,13 +192,7 @@ async function setRetry() {
   retryWant.value = !retryOn.value
   if (!(await postScope({ retry: retryWant.value }))) retryWant.value = null
 }
-// o card inteiro abre o Entender; botões, links e campos seguem fazendo o que fazem
-function cardClick(e, p) {
-  if (e.target.closest('button, a, input, textarea, select, label')) return
-  if (window.getSelection()?.toString()) return
-  explain(p)
-}
-const decText = (d) => (d.mode === 'sombra' ? t('would have answered “{answer}”', d) : d.gaveUp ? t('gave up retrying') : d.what === 'login' ? (d.ok ? t('logged in to {host} and told the session', d) : t('could not log in to {host}: {error}', d)) : d.ok ? (d.what === 'answer' ? t('answered on its own “{answer}”', d) : d.what === 'nudge' ? t('sent the next step “{answer}”', d) : t('resumed with “{answer}”', d)) : t('could not type “{answer}”', d))
+
 async function setDefault(l) {
   if (!me.value.canAnswer || l === defaultLevel.value) return
   defaultWant.value = l
@@ -293,6 +206,9 @@ async function setLevel(s, l) {
     levelWant.value = rest
   }
 }
+// Feito fala por sessionId
+const levelOf = (sid) => { const s = sessions.value.find((x) => x.sessionId === sid); return s ? lvl(s) : '' }
+const setLevelOf = (sid, l) => { const s = sessions.value.find((x) => x.sessionId === sid); if (s) setLevel(s, l) }
 async function addIgnore() {
   const path = ignorePath.value.trim()
   if (path && (await postScope({ ignore: path, on: true }))) ignorePath.value = ''
@@ -300,13 +216,7 @@ async function addIgnore() {
 const removeIgnore = (path) => postScope({ ignore: path, on: false })
 const scopeOpen = ref(false)
 const scopeClose = ref(null)
-const attachedCount = computed(() => sessions.value.filter((s) => where(s) === 'atua').length)
-// o que o chip do topo diz: quantas sessões abertas o Jarbas cobre agora e, à parte, onde as novas entram sozinhas
-const modeSummary = computed(() => (attachedCount.value === 0 ? t('none') : t('{n} of {total}', { n: attachedCount.value, total: sessions.value.length })))
-const newLevelLabel = computed(() => (newSessionsIn.value ? LEVELS.value.find(([k]) => k === defaultLevel.value)?.[1] : ''))
-const scopeTitle = computed(() => t('Jarbas acts on {summary} open sessions. {rest}', { summary: modeSummary.value, rest: newLevelLabel.value ? t('Every new session joins on its own at {level}.', { level: newLevelLabel.value }) : t('New sessions stay out until you include them.') }))
 async function openScope() {
-  openId.value = null
   scopeOpen.value = true
   scopeMsg.value = ''
   await nextTick()
@@ -331,73 +241,19 @@ const decided = computed(() => state.value?.decided ?? [])
 const sessions = computed(() => state.value?.sessions ?? [])
 // Sessões em grupos pelo estado; as que estão fora do Jarbas vão para o fim, apagadas
 const SES_GROUPS = computed(() => [['espera', t('Waiting for you')], ['trabalhando', t('Working')], ['parada', t('Stopped')], ['fora', t('Outside Jarbas')]])
-const LEVEL_LABEL = computed(() => ({ age: t('Act'), avisa: t('Notify'), fora: t('Off'), ignorada: t('Ignored') }))
+const LEVEL_LABEL = computed(() => ({ age: t('Act'), avisa: t('Watch'), fora: t('Ignored'), ignorada: t('ignored folder') }))
 const groupOf = (s) => (where(s) !== 'atua' ? 'fora' : ['espera', 'trabalhando'].includes(s.state) ? s.state : 'parada')
 const sessionGroups = computed(() => SES_GROUPS.value.map(([key, label]) => ({ key, label, items: sessions.value.filter((s) => groupOf(s) === key) })).filter((g) => g.items.length))
 const projectOf = (s) => s.project?.name || (s.cwd || '').split('/').filter(Boolean).pop() || ''
 
-const headline = computed(() => {
-  const n = pending.value.length
-  if (!state.value || state.value.warming) return [t('Reading'), t('the sessions…')]
-  if (n === 0) return [t('Nothing'), t('needs you.')]
-  return [tn(n, '{n} decision', '{n} decisions'), tn(n, 'needs you.', 'need you.')]
-})
-
 const sessionsSummary = computed(() => {
   const count = (w) => sessions.value.filter((s) => where(s) === w).length
-  const parts = [t('{n} with Jarbas', { n: count('atua') }), t('{n} off', { n: count('fora') }), tn(count('ignorada'), '{n} ignored', '{n} ignored sessions')]
-  return parts.filter((_, i) => [count('atua'), count('fora'), count('ignorada')][i]).join(' · ')
+  const parts = [t('{n} with Jarbas', { n: count('atua') }), tn(count('fora') + count('ignorada'), '{n} ignored', '{n} ignored sessions')]
+  return parts.filter((_, i) => [count('atua'), count('fora') + count('ignorada')][i]).join(' · ')
 })
-const ageLine = computed(() => {
-  const n = sessions.value.filter((s) => lvl(s) === 'age').length
-  return n ? ' ' + t('Acts on its own in {n}.', { n }) : ''
-})
-const scopeLine = computed(() => {
-  if (!state.value || state.value.warming) return ''
-  if (paused.value) return t('Jarbas is off: it does not read, notify or type in any session.')
-  const on = sessions.value.filter((s) => where(s) === 'atua').length
-  const waitingOut = sessions.value.filter((s) => where(s) !== 'atua' && s.state === 'espera').map((s) => s.name)
-  const names = waitingOut.slice(0, 2).join(' ' + t('and') + ' ') + (waitingOut.length > 2 ? ' ' + t('and {n} more', { n: waitingOut.length - 2 }) : '')
-  const out = waitingOut.length ? ' ' + tn(waitingOut.length, '{names} is also waiting, but is off.', '{names} are also waiting, but are off.', { names }) : ''
-  if (newSessionsIn.value) {
-    const n = scopeInfo.value.ignored.length
-    const off = sessions.value.filter((s) => where(s) === 'fora').length
-    const but = [off && t('{n} you turned off', { n: off }), n && tn(n, 'those in {n} ignored folder', 'those in {n} ignored folders')].filter(Boolean)
-    return (but.length ? t('Jarbas acts on all sessions, except {list}.', { list: but.join(' ' + t('and') + ' ') }) : t('Jarbas acts on all sessions.')) + ageLine.value + out
-  }
-  if (!on) return t('Jarbas does not act on any session yet.') + out
-  return tn(on, 'Jarbas acts on {n} session you chose.', 'Jarbas acts on {n} sessions you chose.') + ageLine.value + out
-})
-
-// Faixa de fichas: quantas sessões em cada nível e o estado dos avisos, no lugar das frases
-const levelCount = computed(() => {
-  const c = { age: 0, avisa: 0, fora: 0 }
-  for (const s of sessions.value) if (lvl(s) in c) c[lvl(s)]++
-  return c
-})
-const outWaiting = computed(() => sessions.value.filter((s) => where(s) !== 'atua' && s.state === 'espera').length)
-const PUSH_PILL = computed(() => ({ off: t('turn on notifications'), install: t('notifications: open from the Home Screen'), denied: t('notifications blocked in this browser') }))
-const pushPill = () => (pushState.value === 'off' ? enablePush() : (pushMsg.value = pushMsg.value === PUSH_TEXT.value[pushState.value] ? '' : PUSH_TEXT.value[pushState.value]))
-
-// Jarbas decidiu: uma linha por decisão; o pedido e a regra só abrem no clique
-const decOpen = ref('')
-const decKey = (d) => d.at + d.sessionId
-const decGlyph = (d) => (d.mode === 'sombra' ? '◌' : d.gaveUp || !d.ok ? '✕' : d.what === 'login' || d.what === 'answer' || d.what === 'nudge' ? '✓' : '↻')
-const decBad = (d) => (d.mode === 'sombra' ? differ(d) : d.gaveUp || !d.ok)
-const decShort = (d) => {
-  if (d.mode === 'sombra') return t('would have answered “{answer}”', { answer: short(d.answer) }) + (d.verdict === 'igual' ? ' · ' + t('same as you') : differ(d) ? ' · ' + t('different from you') : '')
-  if (d.what === 'login') return d.ok ? t('logged in to {host}', d) : t('did not log in: {error}', { error: (d.error || '').replace(/^./, (c) => c.toLowerCase()) })
-  return decText(d)
-}
+const PUSH_PILL = computed(() => ({ off: t('turn on notifications'), install: t('notifications: open from the Home Screen') }))  // bloqueado: só em Ajustes, aqui não há o que fazer
 
 const clock = (iso) => (iso ? new Date(iso) : new Date()).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-
-const dateLine = computed(() => {
-  const d = state.value?.generatedAt ? new Date(state.value.generatedAt) : new Date()
-  const day = d.toLocaleDateString(locale(), { weekday: 'long' }).replace('-feira', '')
-  const month = d.toLocaleDateString(locale(), { month: 'short' }).replace('.', '')
-  return `${day}, ${d.getDate()} ${month} · ${clock(d)}`
-})
 
 function ago(iso) {
   if (!iso) return ''
@@ -408,53 +264,23 @@ function ago(iso) {
   return t('{n} d ago', { n: Math.round(min / 1440) })
 }
 
-const rec = (p) => p.options.find((o) => o.recommended) ?? p.options[0]
-// card: as respostas com o que cada uma faz; até 3 em rádio, mais que isso num menu
-const choices = (p) => (p.options?.length ? (p.options.length > 3 ? 'select' : 'radio') : '')
-const picks = ref({})
-const cardPick = (p) => picks.value[qkey(p)] ?? primary(p)?.label
-const setPick = (p, label) => (picks.value = { ...picks.value, [qkey(p)]: label })
-const cardOpt = (p) => p.options.find((o) => o.label === cardPick(p))
-
-const current = computed(() => pending.value.find((p) => p.sessionId === openId.value) ?? null)
-const claudeRec = (p) => p.options.find((o) => o.recommended)
-const agreement = (p) => {
-  const c = claudeRec(p)
-  if (!c || !p.jarbas?.choice) return ''
-  return c.label === p.jarbas.choice ? t('same as Claude') : t('Claude recommends “{label}”', c)
-}
-const primary = (p) => p.options.find((o) => p.rule?.label && o.label === p.rule.answer) ?? p.options.find((o) => o.label === p.jarbas?.choice) ?? rec(p)
-const chosen = ref(null) // opção tocada na barra; começa na do Jarbas
-const selected = (p) => p.options.find((o) => o.label === chosen.value) ?? primary(p)
-
-async function explain(p) {
+// abre a pendência dessa sessão na fila (push, ?open=, tela da sessão)
+const focus = ref(null)
+function focusOn(id) {
+  sessionOpen.value = null
   scopeOpen.value = false
-  openId.value = p.sessionId
-  await nextTick()
-  closeBtn.value?.focus()
-}
-function closeExplain() {
-  openId.value = null
-  other.value = false
+  tab.value = 'pending'
+  focus.value = { id, n: (focus.value?.n ?? 0) + 1 }
 }
 function onKey(e) {
   if (e.key !== 'Escape' || askOpen.value) return // o diálogo do Ask Jarbas cuida do próprio Esc
   if (scopeOpen.value) scopeOpen.value = false
-  else if (interactive.value) interactive.value = false
-  else if (openId.value) closeExplain()
   else if (sessionOpen.value) sessionOpen.value = null
 }
-// a pergunta foi respondida e saiu da lista: fecha a barra
-watch(current, (c) => { if (!c) openId.value = null })
-watch([openId, scopeOpen, sessionOpen, interactive], ([id, sc, so, im]) => {
-  document.body.style.overflow = id || sc || so || im ? 'hidden' : ''
-  other.value = false
-  otherText.value = ''
-  chosen.value = null
-})
-watch(() => current.value?.since, () => (chosen.value = null)) // pergunta nova na mesma sessão
+// painel aberto por cima: a página de trás não rola
+watch([scopeOpen, sessionOpen], ([sc, so]) => { document.body.style.overflow = sc || so ? 'hidden' : '' })
 
-// "Precisa de você" mostra as três listas; "Jarbas decidiu" e "Sessões" viram telas só com a lista delas (no Mac e no celular)
+// Para você · Feito · Sessões: cada aba é uma tela (no Mac e no celular); Servidores abre por Ajustes
 function go(name) {
   tab.value = name
   window.scrollTo({ top: 0 })
@@ -477,7 +303,6 @@ function fromHash() {
   settingsOpen.value = h === 'ajustes'
   const m = h.match(/^sessao\/(.+)$/)
   sessionOpen.value = m ? decodeURIComponent(m[1]) : null
-  interactive.value = h === 'responder'
   const sv = h.match(/^servidores(?:\/(.+))?$/)
   serverOpen.value = sv && sv[1] ? decodeURIComponent(sv[1]) : null
   const pd = h.match(/^pedido\/([\w-]+)$/)
@@ -485,11 +310,11 @@ function fromHash() {
   tab.value = m ? 'sessions' : sv || pd ? 'servers' : (Object.keys(HASH).find((k) => HASH[k] === h) ?? 'pending')
 }
 function toHash() {
-  const want = settingsOpen.value ? '#/ajustes' : interactive.value ? '#/responder' : sessionOpen.value ? `#/sessao/${encodeURIComponent(sessionOpen.value)}` : tab.value === 'servers' && serverOpen.value ? `#/servidores/${encodeURIComponent(serverOpen.value)}` : tab.value === 'servers' && pedidoOpen.value ? `#/pedido/${pedidoOpen.value}` : HASH[tab.value] ? `#/${HASH[tab.value]}` : ''
+  const want = settingsOpen.value ? '#/ajustes' : sessionOpen.value ? `#/sessao/${encodeURIComponent(sessionOpen.value)}` : tab.value === 'servers' && serverOpen.value ? `#/servidores/${encodeURIComponent(serverOpen.value)}` : tab.value === 'servers' && pedidoOpen.value ? `#/pedido/${pedidoOpen.value}` : HASH[tab.value] ? `#/${HASH[tab.value]}` : ''
   if (location.hash !== want) history.pushState(null, '', want || location.pathname + location.search)
 }
 fromHash()
-watch([tab, sessionOpen, interactive, settingsOpen, serverOpen, pedidoOpen], toHash)
+watch([tab, sessionOpen, settingsOpen, serverOpen, pedidoOpen], toHash)
 
 onMounted(async () => {
   window.addEventListener('popstate', fromHash)
@@ -503,7 +328,7 @@ onMounted(async () => {
   const wanted = new URLSearchParams(location.search).get('open')
   if (wanted) {
     history.replaceState(null, '', '/')
-    openById(wanted)
+    focusOn(wanted)
   }
   initPush().catch(() => {})
   connect()
@@ -552,21 +377,10 @@ onBeforeUnmount(() => {
       <span>jarbas</span>
     </a>
     <nav class="tabs" :aria-label="t('Lists')">
-      <button type="button" class="tab" :class="{ on: tab === 'pending' }" @click="go('pending')">
-        <span class="full">{{ t('Needs you') }}</span><span class="short">{{ t('For you') }}</span> <span class="n">{{ pending.length }}</span>
-      </button>
-      <button type="button" class="tab" :class="{ on: tab === 'decided' }" @click="go('decided')">
-        <span class="full">{{ t('Jarbas decided') }}</span><span class="short">{{ t('Decided') }}</span> <span class="n">{{ decided.length }}</span>
-      </button>
-      <button type="button" class="tab" :class="{ on: tab === 'sessions' }" @click="go('sessions')">
-        {{ t('Sessions') }} <span class="n">{{ sessions.length }}</span>
-      </button>
-      <button type="button" class="tab" :class="{ on: tab === 'servers' }" @click="go('servers')">{{ t('Servers') }}</button>
+      <button type="button" class="tab" :class="{ on: tab === 'pending' }" @click="go('pending')">{{ t('For you') }} <span class="n">{{ pending.length }}</span></button>
+      <button type="button" class="tab" :class="{ on: tab === 'decided' }" @click="go('decided')">{{ t('Handled') }} <span class="n">{{ decided.length }}</span></button>
+      <button type="button" class="tab" :class="{ on: tab === 'sessions' }" @click="go('sessions')">{{ t('Sessions') }} <span class="n">{{ sessions.length }}</span></button>
     </nav>
-    <button type="button" class="scope-btn" :class="{ none: (attachedCount === 0 && !newLevelLabel) || paused }" aria-haspopup="dialog" :title="paused ? '' : scopeTitle" @click="openScope">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4" /><circle cx="12" cy="12" r="0.6" fill="currentColor" /></svg>
-      <template v-if="paused"><span class="mono">{{ t('turned off') }}</span></template><template v-else><span class="scope-word">{{ t('Acts on') }}</span><span class="mono">{{ modeSummary }}</span><span v-if="newLevelLabel" class="mono scope-new"><span class="scope-word">{{ t('· new: ') }}</span><span class="scope-plus">+</span>{{ newLevelLabel }}</span></template>
-    </button>
     <button type="button" class="scope-btn set-btn" :aria-label="t('Settings')" @click="settingsOpen = true">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>
       <span class="scope-word">{{ t('Settings') }}</span>
@@ -584,114 +398,20 @@ onBeforeUnmount(() => {
                  @open="(n) => { serverOpen = n; pedidoOpen = null }" @pedido="(id) => { pedidoOpen = id; serverOpen = null }" />
 
   <main v-else class="main" :class="{ solo: tab !== 'pending' }">
-    <section id="pending" class="pending view" :class="{ on: tab === 'pending' }" aria-labelledby="pend">
-      <p class="mono date">
-        {{ dateLine }}<template v-if="pushState === 'on'"> · {{ t('notifications on') }} · <button type="button" class="linkish" @click="testPush">{{ t('test') }}</button></template>
-      </p>
-      <h1 id="pend">{{ headline[0] }}<br />{{ headline[1] }}</h1>
-      <div v-if="scopeLine" class="strip mono" :title="scopeLine">
-        <template v-if="paused"><span class="pill warn">{{ t('Jarbas off') }}</span></template>
-        <template v-else>
-          <span class="pill"><span class="d age" aria-hidden="true"></span>{{ t('Act') }} {{ levelCount.age }}</span>
-          <span class="pill"><span class="d" aria-hidden="true"></span>{{ t('Notify') }} {{ levelCount.avisa }}</span>
-          <span class="pill"><span class="d off" aria-hidden="true"></span>{{ t('Off') }} {{ levelCount.fora }}</span>
-        </template>
-        <button type="button" class="linkish" @click="openScope">{{ t('Change') }}</button>
-        <span v-if="outWaiting" class="pill warn">{{ tn(outWaiting, '{n} is waiting outside Jarbas', '{n} are waiting outside Jarbas') }}</span>
-        <button v-if="me.canAnswer && PUSH_PILL[pushState]" type="button" class="pill" :class="{ warn: pushState === 'denied' }" @click="pushPill">{{ PUSH_PILL[pushState] }}</button>
-      </div>
-      <button v-if="pending.length >= 2" type="button" class="im-go" @click="interactive = true">
-        <span class="im-go-tx"><b>{{ t('Answer in sequence') }}</b><small class="mono">{{ t('one at a time, full screen') }}</small></span>
-        <span class="im-go-n mono">{{ pending.length }}</span>
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
-      </button>
+    <section id="pending" class="pending view" :class="{ on: tab === 'pending' }" :aria-label="t('Needs you')">
       <p v-if="state?.quota?.weekly >= 80" class="push-row quota-row" role="status">{{ t('Weekly quota at {pct}%: Jarbas held back what it does on its own. Answers and next steps are left to you', { pct: state.quota.weekly }) }}<template v-if="state.quota.weekly <= 95 && state.sessions?.some((x) => x.deperto)">{{ t(', except in sessions you watch closely (they stop above 95%)') }}</template>.</p>
+      <p v-if="me.canAnswer && PUSH_PILL[pushState]" class="fq-notice"><span>{{ PUSH_PILL[pushState] }}</span><button v-if="pushState === 'off'" type="button" class="linkish" @click="enablePush">{{ t('Turn on') }}</button></p>
       <p v-if="pushMsg" class="mono note" role="status">{{ pushMsg }}</p>
-
-      <article v-for="p in pending" :key="p.sessionId" class="card" @click="cardClick($event, p)">
-        <div class="meta">
-          <span class="sq-name" aria-hidden="true"></span>
-          <span class="mono name">{{ p.name }}</span>
-          <span class="mono">· {{ ago(p.since) }}</span>
-          <button v-if="p.others?.length" type="button" class="mono more" :aria-label="tn(p.others.length, '{n} more pending item', '{n} more pending items')" @click="explain(p)">+{{ p.others.length }}<span class="more-word">&nbsp;{{ tn(p.others.length, 'pending item', 'pending items') }}</span></button>
-        </div>
-        <h2 :id="`q-${p.sessionId}`">{{ p.question }}</h2>
-        <p v-if="p.context && !choices(p)" class="ctx">{{ p.context }}</p>
-        <fieldset v-if="choices(p) === 'radio'" class="choices" :disabled="!!blocked(p) || busy(p)">
-          <legend class="mono">{{ t('Pick one') }}</legend>
-          <label v-for="o in p.options" :key="o.label" class="choice" :class="{ on: cardPick(p) === o.label }">
-            <input type="radio" :name="`c-${p.sessionId}`" :value="o.label" :checked="cardPick(p) === o.label" @change="setPick(p, o.label)" />
-            <span class="t">{{ o.label }}<span v-if="o === primary(p)" class="mono rec-tag">{{ t('Jarbas recommends') }}</span></span>
-            <span v-if="o.effect" class="e">{{ o.effect }}</span>
-          </label>
-        </fieldset>
-        <div v-else-if="choices(p) === 'select'" class="choice-select">
-          <label class="mono" :for="`s-${p.sessionId}`">{{ t('Pick one of {n}', { n: p.options.length }) }}</label>
-          <select :id="`s-${p.sessionId}`" :value="cardPick(p)" :disabled="!!blocked(p) || busy(p)" @change="setPick(p, $event.target.value)">
-            <option v-for="o in p.options" :key="o.label" :value="o.label">{{ o.label }}{{ o === primary(p) ? ' · ' + t('Jarbas recommends') : '' }}</option>
-          </select>
-          <p v-if="cardOpt(p)?.effect" class="e">{{ cardOpt(p).effect }}</p>
-        </div>
-        <a v-if="p.preview" class="preview" :href="p.preview.url" target="_blank" rel="noopener">
-          <img v-if="p.preview.img" :src="p.preview.img" :alt="t('Preview of the prototype the session published')" loading="lazy" />
-          <span v-else class="preview-wait mono">{{ t('Generating the preview…') }}</span>
-          <span class="preview-link"><span>{{ previewLabel(p.preview)[0] }}</span><span class="mono">{{ previewLabel(p.preview)[1] }}</span><span aria-hidden="true">↗</span></span>
-        </a>
-        <p v-if="p.proposal && !choices(p)" class="prop-line"><span class="mono prop-tag" :class="{ mine: p.rule }">{{ p.rule ? t('Your rule') + (p.rule.sombra ? ' · ' + t('in shadow') : '') : t('Jarbas proposes') }}</span><span class="prop-text">{{ p.proposal }}</span></p>
-        <div v-if="autoLeft(p) !== null" class="auto-bar" role="status">
-          <span class="mono auto-sec">{{ autoLeft(p) }}s</span>
-          <span v-if="p.rule">{{ t('I will send your rule:') }} <b>“{{ p.autoAnswer }}”</b>.</span>
-          <span v-else>{{ t('I will answer') }} <b>“{{ p.autoAnswer }}”</b>: {{ t('a simple, reversible decision.') }}</span>
-          <button type="button" class="auto-cancel" :disabled="!me.canAnswer" @click="cancelAuto(p)">{{ t('Cancel') }}</button>
-        </div>
-        <div v-if="p.login" class="login-box" role="status">
-          <span v-if="!p.login.ready">{{ t('For me to log in on my own to') }} <b>{{ p.login.host }}</b>, {{ t('turn on the Jarbas extension in Chrome (folder') }} <code class="mono">jarbas/extension</code>).</span>
-          <span v-else-if="p.login.via === 'env'">{{ t('I will log in to') }} <b>{{ p.login.host }}</b> {{ t('with the login from') }} <code class="mono">~/.jarbas/.env</code>, {{ t('through the Jarbas extension, in a background tab, and tell the session.') }}</span>
-          <span v-else>{{ t('I will log in to') }} <b>{{ p.login.host }}</b> {{ t('with the password saved in Chrome, through the Jarbas extension, in a background tab, and tell the session.') }} {{ t('To apply to every worktree, put the login in') }} <code class="mono">~/.jarbas/.env</code>.</span>
-        </div>
-        <p v-if="p.conflict" class="mono note warn">{{ t('On the same folder and branch ({branch}) as {others}.', { branch: p.conflict.branch, others: p.conflict.with.join(', ') }) }}</p>
-        <p v-if="p.stuck" class="mono note err">{{ t('Stuck: {reason}. Check the session.', { reason: p.autoHeld }) }}</p>
-        <p v-else-if="p.autoHeld && p.auto" class="mono note">{{ t('I will not send it on my own: {reason}.', { reason: p.autoHeld }) }}</p>
-        <div class="actions">
-          <button v-if="SEND_LABEL[p.source]" type="button" class="btn rec" :disabled="!!blocked(p) || busy(p)" :title="blocked(p)" @click="reply(p, { text: p.proposal })">{{ p.yours ? t('Send this answer') : SEND_LABEL[p.source] }}</button>
-          <button v-if="p.source === 'fechamento'" type="button" class="btn alt" :disabled="!me.canAnswer" @click="hideClose(p)">{{ t('Dismiss') }}</button>
-          <button v-if="choices(p)" type="button" class="btn rec" :disabled="!!blocked(p) || busy(p)" :title="blocked(p)" @click="reply(p, { label: cardPick(p) })">{{ t('Send') }}<span class="send-what">: {{ cardPick(p) }}</span></button>
-          <span class="card-links">
-            <button type="button" class="link-btn" :disabled="!me.canAnswer || cardBusy === qkey(p)" @click="reevalCard(p)">{{ cardBusy === qkey(p) ? t('Rereading…') : t('Reevaluate') }}</button>
-            <button v-if="p.source !== 'fechamento'" type="button" class="link-btn" :disabled="!me.canAnswer" :title="t('Hides this card until the session stops again')" @click="dismissCard(p)">{{ t('Dismiss') }}</button>
-            <button type="button" class="link-btn" @click="explain(p)">{{ t('Explain') }}</button>
-          </span>
-        </div>
-        <p v-if="sending === qkey(p)" class="mono note">{{ t('Sending to the session…') }}</p>
-        <p v-else-if="feedback[qkey(p)]" class="mono note" :class="feedback[qkey(p)].ok ? 'ok' : 'err'" role="status">{{ feedback[qkey(p)].text }}</p>
-        <p v-else-if="blocked(p) && p.source !== 'login'" class="mono note">{{ t('Answer in the terminal.') }} {{ blocked(p) }}</p>
-      </article>
+      <p v-if="!state || state.warming" class="fq-empty-t">{{ t('Reading the sessions…') }}</p>
+      <Fila v-else :pending="pending" :can-answer="me.canAnswer" :active="tab === 'pending' && !sessionOpen && !scopeOpen && !settingsOpen && !askOpen"
+            :ago="ago" :blocked="blocked" :reply="reply" :auto-left="autoLeft" :cancel-auto="cancelAuto" :hide-close="hideClose"
+            :send-label="SEND_LABEL" :focus="focus"
+            @open-session="showSession" />
     </section>
 
-    <aside class="side">
-      <section id="decided" class="view" :class="{ on: tab === 'decided' }" style="flex-direction: column" aria-labelledby="dec">
-        <div class="list-head">
-          <h2 id="dec">{{ t('Jarbas decided') }}</h2>
-          <span class="mono n">{{ t('{n} today', { n: decided.length }) }}<template v-if="shadowOnly">, {{ t('in shadow') }}</template></span>
-          <span v-if="decided.filter(differ).length" class="mono dchip">{{ tn(decided.filter(differ).length, '{n} differs from you', '{n} differ from you') }}</span>
-        </div>
-        <ul v-if="decided.length" class="log">
-          <li v-for="d in decided" :key="decKey(d)" :class="{ open: decOpen === decKey(d) }">
-            <button type="button" class="log-row" :aria-expanded="decOpen === decKey(d)" @click="decOpen = decOpen === decKey(d) ? '' : decKey(d)">
-              <span class="mono log-at">{{ clock(d.at) }}</span>
-              <span class="mono log-g" :class="{ bad: decBad(d) && d.mode !== 'sombra', sh: d.mode === 'sombra' }" aria-hidden="true">{{ decGlyph(d) }}</span>
-              <span class="log-tx"><span class="mono log-s">{{ d.session }}</span><span class="log-x" :class="{ err: decBad(d) }">{{ decShort(d) }}</span></span>
-            </button>
-            <div v-if="decOpen === decKey(d)" class="why mono">
-              <span v-if="d.ask"><b>{{ t('request') }}</b> {{ d.ask }}</span>
-              <span v-if="d.rule"><b>{{ t('rule') }}</b> {{ d.rule }}</span>
-              <span v-if="d.mode === 'sombra' && verdictText(d)"><b>{{ t('you') }}</b> {{ verdictText(d) }}</span>
-            </div>
-          </li>
-        </ul>
-        <p v-if="decided.length" class="mono log-key">{{ t('✓ did · ↻ resumed · ◌ shadow · ✕ failed') }}</p>
-        <p v-if="!decided.length" class="empty">{{ t('Nothing decided today.') }} <template v-if="!retryOn">{{ t('For now Jarbas only watches.') }}</template></p>
-      </section>
+    <aside v-if="tab !== 'pending'" class="side">
+      <Feito v-if="tab === 'decided'" :decided="decided" :learn="state?.aprender ?? null" :can-answer="me.canAnswer"
+             :level-of="levelOf" :set-level="setLevelOf" @rules="settingsOpen = true" />
 
       <section id="sessions" class="view" :class="{ on: tab === 'sessions' }" style="flex-direction: column" aria-labelledby="ses">
         <div class="list-head">
@@ -738,9 +458,9 @@ onBeforeUnmount(() => {
         </div>
         <div class="drawer-body scope-body">
           <dl class="legend">
-            <dt>{{ t('Off') }}</dt><dd>{{ t('Does not read or notify.') }}</dd>
-            <dt>{{ t('Notify') }}</dt><dd>{{ t('Cards and notifications; notes what it would do (shadow). You decide.') }}</dd>
+            <dt>{{ t('Watch') }}</dt><dd>{{ t('Cards and notifications; notes what it would do (shadow). You decide.') }}</dd>
             <dt class="age">{{ t('Act') }}</dt><dd>{{ t('Answers and moves on by itself for simple things. Commit, push, deploy and delete stay with you.') }}</dd>
+            <dt>{{ t('Ignored') }}</dt><dd>{{ t('Does not read or notify.') }}</dd>
           </dl>
           <p v-if="!me.canAnswer" class="mono note">{{ t('Only the owner of this machine can change these choices.') }}</p>
 
@@ -814,105 +534,10 @@ onBeforeUnmount(() => {
     </div>
   </Transition>
 
-  <Transition name="drawer">
-    <div v-if="current" class="drawer-wrap">
-      <div class="scrim" aria-hidden="true" @click="closeExplain"></div>
-      <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="ent-q">
-        <span class="grabber" aria-hidden="true"></span>
-        <div class="drawer-top">
-          <span class="tag">{{ current.name }}</span>
-          <span class="mono">{{ ago(current.since) }}<template v-if="current.why"> · {{ current.why }}</template></span>
-          <button type="button" class="btn text sm see-ses" @click="showSession(current.sessionId)">{{ t('View session') }}</button>
-          <button type="button" class="close reeval-top" :aria-label="t('Re-evaluate this session')" :title="t('Re-evaluate')" :disabled="!me.canAnswer || reevalBusy[current.sessionId]" @click="reevaluate(current)"><span v-if="reevalBusy[current.sessionId]" class="rl-spin" aria-hidden="true"></span><svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></svg></button>
-          <button ref="closeBtn" type="button" class="close" :aria-label="t('Close')" @click="closeExplain">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style="stroke: var(--ink)" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-          </button>
-        </div>
-
-        <div class="drawer-body">
-          <p v-if="reevalMsg[current.sessionId]" class="mono note" role="status">{{ reevalMsg[current.sessionId] }}</p>
-          <h2 id="ent-q">{{ current.question }}</h2>
-          <p v-if="current.context" class="ctx">{{ current.context }}</p>
-          <a v-if="current.preview" class="preview" :href="current.preview.url" target="_blank" rel="noopener">
-            <img v-if="current.preview.img" :src="current.preview.img" :alt="t('Preview of the prototype the session published')" loading="lazy" />
-            <span v-else class="preview-wait mono">{{ t('Generating the preview…') }}</span>
-            <span class="preview-link"><span>{{ previewLabel(current.preview)[0] }}</span><span class="mono">{{ previewLabel(current.preview)[1] }}</span><span aria-hidden="true">↗</span></span>
-          </a>
-
-          <section v-if="current.proposal && (current.source === 'texto' || SEND_LABEL[current.source])" class="prop-box" aria-labelledby="ent-prop">
-            <h3 id="ent-prop" class="mono prop-tag">{{ current.rule ? t('Your rule') : t('Jarbas proposes') }} <span>{{ current.rule ? t('when {when}', { when: current.rule.quando }) + (current.rule.sombra ? ' · ' + t('in shadow') : '') : t('thinking about the goal, not just the question') }}</span></h3>
-            <p class="prop-full">“{{ current.proposal }}”</p>
-            <div class="prop-actions">
-              <button type="button" class="btn rec" :disabled="!!blocked(current) || busy(current)" :title="blocked(current)" @click="reply(current, { text: current.proposal })">{{ t('Send this answer') }}</button>
-              <button type="button" class="btn text" :disabled="!!blocked(current) || busy(current)" @click="editProposal(current)">{{ t('Edit first') }}</button>
-            </div>
-          </section>
-
-          <section v-else-if="current.jarbas?.choice" class="rec-box" aria-labelledby="ent-rec">
-            <div class="rec-head">
-              <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" style="fill: var(--paper)" /><path d="M16 7c3 4.5 5 7.6 5 10.2a5 5 0 0 1-10 0C11 14.6 13 11.5 16 7z" style="fill: var(--ink)" /></svg>
-              <h3 id="ent-rec" class="eyebrow">{{ t('Jarbas recommends') }}</h3>
-              <span v-if="agreement(current)" class="mono agree">{{ agreement(current) }}</span>
-            </div>
-            <p class="rec-choice">{{ current.jarbas.choice }}</p>
-            <p v-if="current.jarbas.why" class="rec-why">{{ current.jarbas.why }}</p>
-          </section>
-
-          <GoalPanel :item="current" :can-answer="me.canAnswer" />
-
-          <section v-if="current.done || current.request" class="block" aria-labelledby="ent-feito">
-            <h3 id="ent-feito" class="eyebrow">{{ t('What was done') }}</h3>
-            <p v-if="current.done" class="done">{{ current.done }}</p>
-            <p v-if="current.request" class="mono">{{ t('Your request: “{request}”', { request: current.request }) }}</p>
-          </section>
-
-          <section v-if="current.options.length" class="block" aria-labelledby="ent-op">
-            <h3 id="ent-op" class="eyebrow">{{ t('What each answer does') }}</h3>
-            <div role="radiogroup" aria-labelledby="ent-op" class="opts">
-              <button v-for="o in current.options" :key="o.label" type="button" role="radio" class="opt"
-                      :class="{ pick: o.label === selected(current)?.label }" :aria-checked="o.label === selected(current)?.label"
-                      @click="chosen = o.label">
-                <span class="opt-head">
-                  <span class="radio" aria-hidden="true"></span>
-                  <strong>{{ o.label }}</strong>
-                  <span v-if="o.label === current.jarbas?.choice" class="chip jarbas">Jarbas</span>
-                  <span v-if="o.recommended" class="chip claude">Claude</span>
-                </span>
-                <span v-if="o.effect" class="opt-effect">{{ o.effect }}</span>
-              </button>
-            </div>
-          </section>
-
-          <section v-if="current.others?.length" class="block" aria-labelledby="ent-outras">
-            <h3 id="ent-outras" class="eyebrow">{{ t('Also depends on you') }}</h3>
-            <ul class="others"><li v-for="o in current.others" :key="o">{{ o }}</li></ul>
-          </section>
-
-          <p v-if="!current.done && !current.jarbas?.choice" class="mono">{{ t('Jarbas is still reading this session.') }}</p>
-        </div>
-
-        <div class="drawer-foot">
-          <p v-if="sending === qkey(current)" class="mono note">{{ t('Sending to the session…') }}</p>
-          <p v-else-if="feedback[qkey(current)]" class="mono note" :class="feedback[qkey(current)].ok ? 'ok' : 'err'" role="status">{{ feedback[qkey(current)].text }}</p>
-          <p v-else-if="blocked(current)" class="mono note">{{ t('Answer in the terminal.') }} {{ blocked(current) }}</p>
-          <form v-if="other" class="other" @submit.prevent="sendOther(current)">
-            <input v-model="otherText" type="text" maxlength="2000" :placeholder="t('Your answer to the session')" :aria-label="t('Other answer')" autofocus />
-            <button type="submit" class="btn alt" :disabled="!otherText.trim() || busy(current)">{{ t('Submit') }}</button>
-            <button type="button" class="btn text" @click="other = false">{{ t('Cancel') }}</button>
-          </form>
-          <template v-else>
-            <button v-if="selected(current)" type="button" class="btn rec grow" :disabled="!!blocked(current) || busy(current)" :title="blocked(current)" @click="reply(current, { label: selected(current).label })">{{ selected(current).label }}</button>
-            <button v-if="current.source === 'texto'" type="button" class="btn text" :disabled="!!blocked(current) || busy(current)" @click="other = true">{{ t('Other answer…') }}</button>
-          </template>
-        </div>
-      </aside>
-    </div>
-  </Transition>
-
   <SessionPage v-if="openSession" :session="openSession" :pending="pending.find((p) => p.sessionId === openSession.sessionId) ?? null"
                :decided="decided.filter((d) => d.sessionId === openSession.sessionId)" :can-answer="me.canAnswer" :ago="ago"
                :regras="state?.regras ?? []" :sessions="sessions"
-               @close="sessionOpen = null" @ask="openAsk" @explain="(p) => { sessionOpen = null; explain(p) }" />
+               @close="sessionOpen = null" @ask="openAsk" @explain="(p) => focusOn(p.sessionId)" />
 
   <AskJarbas v-if="askOpen" :sessions="sessions" :initial="askInitial" @close="askOpen = false" />
 
@@ -920,18 +545,6 @@ onBeforeUnmount(() => {
                 :ignored="scopeInfo.ignored" :paused="paused" :set-paused="setPaused" :default-level="defaultLevel" :set-default="setDefault"
                 :retry-on="retryOn" :set-retry="setRetry" :push-state="pushState" :enable-push="enablePush" :test-push="testPush"
                 :regras="state?.regras ?? []" :sessions="sessions" :learn="state?.aprender ?? null"
-                @close="settingsOpen = false" @scope="() => { settingsOpen = false; openScope() }" />
+                @close="settingsOpen = false" @scope="() => { settingsOpen = false; openScope() }" @servers="() => { settingsOpen = false; go('servers') }" />
 
-  <InteractiveMode v-if="interactive" :pending="pending" :can-answer="me.canAnswer" :ago="ago" :blocked="blocked" :reply="reply"
-                   :auto-left="autoLeft" :cancel-auto="cancelAuto" :hide-close="hideClose" :send-label="SEND_LABEL"
-                   @close="interactive = false" @open-session="(id) => { interactive = false; showSession(id) }" />
-
-  <button v-if="tab !== 'decided' && tab !== 'servers'" type="button" class="dock" @click="go('decided')">
-    <span class="dock-tx">
-      <span class="dock-l1"><span class="sq-name" aria-hidden="true"></span>{{ shadowOnly ? t('Jarbas would have answered {n} today', { n: decided.length }) : t('Jarbas decided {n} today', { n: decided.length }) }}</span>
-      <small v-if="decided[0]">{{ clock(decided[0].at) }} · <b>{{ decided[0].session }}</b> {{ decided[0].mode === 'sombra' ? `→ “${decided[0].answer}”` : decText(decided[0]) }}</small>
-      <small v-else>{{ retryOn ? t('nothing today') : t('for now it only watches') }}</small>
-    </span>
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style="stroke: var(--paper)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
-  </button>
 </template>

@@ -284,10 +284,11 @@ class DePertoTest(unittest.TestCase):
         lg = {"url": "http://x.localhost/", "origin": "http://x.localhost", "host": "x.localhost", "ready": True}
         p = {"sessionId": "s9", "name": "n-sidebars", "since": "t1", "source": "login", "login": lg, "answerable": False}
         cfg = {"login": True, "loginTentativas": 3, "loginIntervalo": 10}
-        for err, tells in ((f"Usei o login, mas a tela de login continua{login.SCREEN_SAID}Erro ao tentar fazer login.", True),
-                           ("Usei o login, mas a tela de login continua (senha errada?).", False)):
-            decide.LOG.write_text(json.dumps({"at": NOW.isoformat(), "mode": "auto", "what": "login", "sessionId": "s9",
-                                              "since": "t1", "ok": False, "error": err}) + "\n")
+        for err, n, tells in ((f"Usei o login, mas a tela de login continua{login.SCREEN_SAID}Erro ao tentar fazer login.", 1, True),
+                              ("Usei o login, mas a tela de login continua (senha errada?).", 1, False),
+                              ("Usei o login, mas a tela de login continua (senha errada?).", 3, True)):  # esgotou: pode ser o backend
+            decide.LOG.write_text(n * (json.dumps({"at": NOW.isoformat(), "mode": "auto", "what": "login", "sessionId": "s9",
+                                                   "since": "t1", "ok": False, "error": err}) + "\n"))
             decide._logged = decide._auto = None
             with mock.patch.object(decide.ajustes, "get", side_effect=cfg.get):
                 out = decide.logins({"pending": [p]}, now=NOW)

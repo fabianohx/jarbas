@@ -1,5 +1,8 @@
 """Português do servidor: decisões, de perto, estado, avisos, resposta, tela da sessão, cota."""
 TEXTS = {
+    "Jarbas · memory": "Jarbas · memória",
+    "{n} of my rules matched you 3 times. Turn them on?": "{n} instruções minhas bateram 3 vezes com você. Ligo?",
+    "That diary line no longer exists.": "Essa linha do diário não existe mais.",
     "Empty answer.": "Resposta vazia.",
     "The answer cannot start with !, / or #. Answer in the terminal.": "A resposta não pode começar com !, / ou #. Responda no terminal.",
     "Answer too long to send from the app.": "Resposta longa demais para mandar pelo app.",
@@ -65,7 +68,7 @@ TEXTS = {
     "something of yours": "algo seu",
     "Shall I go on with the next step: {step}?": "Sigo com o próximo passo: {step}?",
     "next step": "próximo passo",
-    "Your instruction: {when}": "Instrução sua: {when}",
+    "Send your instruction?": "Mando a sua instrução?",
     "your instruction": "instrução sua",
     "asks for permission": "pede permissão",
     "Asks for your permission to continue.": "Pede sua permissão para seguir.",
@@ -134,11 +137,16 @@ TEXTS = {
     "Loop ended early → asked for one more round ({summary})": "Loop acabou cedo → pediu mais uma rodada ({summary})",
     "“{question}” → moved on toward the goal": "“{question}” → seguiu rumo ao objetivo",
     "stopped asking for login on a local screen → signs in through the extension, with the login from ~/.jarbas/.env or the password saved in Chrome": "parou pedindo login numa tela local → entra pela extensão, com o login do ~/.jarbas/.env ou a senha salva no Chrome",
-    "watching closely: the login failed → tells the session the error so it investigates and fixes it": "de perto: o login falhou → conta o erro para a sessão investigar e corrigir",
+    "the login failed → tells the session the error so it investigates and fixes it": "o login falhou → conta o erro para a sessão investigar e corrigir",
     "I tried to sign in at {host} with the login from ~/.jarbas/.env and it did not work: {error} Do not wait for me: the broken login is a defect to investigate. Check the backend log (srv logs), find the cause, fix it and make sure the login works; then carry on with the goal.": "Tentei entrar em {host} com o login do ~/.jarbas/.env e não deu: {error} Não espere por mim: o login quebrado é um defeito a investigar. Veja o log do backend (srv logs), ache a causa, corrija e confira que o login entra; depois siga com o objetivo.",
     "Login at {host} failed → told the session the error to fix": "Login em {host} falhou → contou o erro para a sessão corrigir",
     "I signed in to {host} in Chrome.": "Loguei em {host} no Chrome.",
     "{host} is already signed in in Chrome.": "{host} já está logado no Chrome.",
     " If your tab still shows the login, reload the page and go ahead.": " Se a sua aba ainda mostra o login, recarregue a página e pode seguir.",
     "I signed in, but could not tell the session: {error}": "Loguei, mas não consegui avisar a sessão: {error}",
+    "the goal stopped moving → tells the session and stops sending next steps": "o objetivo parou de andar → avisa a sessão e para de mandar próximos passos",
+    "You got {n} next steps and the goal did not move. Stop here and tell me in up to 3 sentences what is blocking it and what you need from me.":
+        "Você recebeu {n} próximos passos e o objetivo não andou. Pare aqui e me diga em até 3 frases o que está travando e o que precisa de mim.",
+    "The goal stopped moving → told the session and stopped sending next steps": "O objetivo parou de andar → avisei a sessão e parei de mandar próximos passos",
+    "I tried {n} times and could not type: {error}": "Tentei {n} vezes e não consegui digitar: {error}",
 }

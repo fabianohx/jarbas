@@ -12,7 +12,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import ajustes, alive, ask, i18n, answer, aprender, artifacts, public, browser, classify, decide, deperto, goals, login, pedidos, preview, push, quota, regras, scope, servers, sessions, sessionview, summary, terminal, validate
+from . import ajustes, alive, ask, i18n, answer, aprender, artifacts, public, browser, classify, decide, deperto, goals, login, pedidos, preview, push, quota, regras, revisao, scope, servers, sessions, sessionview, summary, terminal, validate
 from .state import build_state
 
 REFRESH_S = 10
@@ -99,7 +99,7 @@ def _answer_auto(items):
             row = decide.answer_auto(p)
             if row:
                 print(f"jarbasd: respondi {p['name']} com {row['answer']!r}: {'ok' if row['ok'] else row.get('error')}", flush=True)
-            if row and not row["ok"]:
+            if row and not row["ok"] and not row.get("again"):  # passageiro: tenta de novo e só avisa se esgotar
                 push.send_all({"title": p["name"], "body": i18n.t("I could not answer on my own: {error}", error=row.get("error")),
                                "tag": p["sessionId"], "url": f"/?open={p['sessionId']}"})
             elif row and row.get("what") == "deperto-fim":  # de perto: chegou no que é seu
@@ -110,6 +110,30 @@ def _answer_auto(items):
         finally:
             with _retry_lock:
                 _retrying.discard(p["sessionId"])
+    _refresh_now.set()
+
+
+def _redo(items, gave_up):
+    """Resposta ou passo que não pegou por motivo passageiro: tenta de novo; esgotou, avisa você no celular."""
+    for p in items:
+        with _retry_lock:
+            if p["sessionId"] in _retrying:
+                continue
+            _retrying.add(p["sessionId"])
+        try:
+            row = decide.redo(p)
+            if row:
+                print(f"jarbasd: tentei de novo em {p['name']} ({row['tentativa']}): {'ok' if row['ok'] else row.get('error')}", flush=True)
+        except Exception as exc:
+            print(f"jarbasd: falha ao tentar de novo em {p['name']}: {exc}", file=sys.stderr, flush=True)
+        finally:
+            with _retry_lock:
+                _retrying.discard(p["sessionId"])
+    for p in gave_up:
+        row = decide.redo_give_up(p)
+        if row:
+            push.send_all({"title": p["name"], "body": row["error"], "tag": p["sessionId"], "url": f"/?open={p['sessionId']}"})
+            print(f"jarbasd: desisti em {p['name']}: {row['error']}", flush=True)
     _refresh_now.set()
 
 
@@ -149,6 +173,15 @@ def _reeval_note(snap, sid):
     return i18n.t("Reread: “{question}”. Left to you: {why}.", question=p.get("question") or "", why=why or i18n.t("there is no safe answer"))
 
 
+def _review():
+    try:
+        revisao.run(stats_fn=decide.rule_stats, push_fn=push.send_all)
+    except Exception as exc:  # noqa: BLE001 — o Sonnet ou a mineração falharam: amanhã tenta de novo, o aviso fica
+        revisao.mark(erro=str(exc)[:200])
+        print(f"revisao: {exc}", file=sys.stderr)
+    _refresh_now.set()
+
+
 def _refresh_forever():
     global _snapshot, _version, _built_from
     while True:
@@ -180,11 +213,17 @@ def _refresh_forever():
                 threading.Thread(target=_deliver_queue, daemon=True).start()
             if any(e.get("status") == "trabalhando" for e in pedidos.acomp()):
                 threading.Thread(target=_check_done, daemon=True).start()
+            redo_now, redo_out = decide.redo_due(snap)  # o que não pegou: tenta de novo até conseguir ou esgotar
+            if redo_now or redo_out:
+                threading.Thread(target=_redo, args=(redo_now, redo_out), daemon=True).start()
             login_now = decide.logins(snap)
             if login_now:
                 threading.Thread(target=_login, args=(login_now,), daemon=True).start()
             if new:
                 snap["decided"] = [{**d, "reply": None, "verdict": "pendente"} for d in reversed(new)] + snap["decided"]
+            if revisao.due() and i18n.known():  # revisão diária: com o idioma já conhecido; marca antes, para não rodar duas vezes
+                revisao.mark()
+                threading.Thread(target=_review, daemon=True).start()
             if summary.due():
                 summary.mark()
                 threading.Thread(target=push.send_all, args=({"title": i18n.t("Daily summary"), "body": summary.text(snap), "tag": "resumo", "url": "/"},),
@@ -891,6 +930,15 @@ class Handler(BaseHTTPRequestHandler):
                 aprender.start(int(body.get("aprender") or 0), on_done=_refresh_now.set)
                 _refresh_now.set()
                 return self._json(202, {"ok": True})
+            if body.get("desfazer"):  # linha do diário da revisão diária
+                revisao.undo(str(body["desfazer"]))
+                _refresh_now.set()
+                return self._json(200, {"ok": True})
+            if body.get("desarquivar"):
+                if not regras.unarchive(str(body["desarquivar"])):
+                    raise ValueError(i18n.t("That instruction no longer exists."))
+                _refresh_now.set()
+                return self._json(200, {"ok": True})
             if body.get("sugestao") and body.get("descartar") is True:
                 aprender.drop(str(body["sugestao"]))  # já fora da lista (adicionada pelo Editar, ou leitura nova): descartar já está feito
                 _refresh_now.set()

@@ -13,12 +13,31 @@ LOG = HOME / "decisions.jsonl"
 RETRY_ERRORS = {"server_error"}  # conexão caiu; limite de uso e login não melhoram com "continua"
 # trava extra além do julgamento do Haiku: isso nunca é decidido pelo Jarbas
 NEVER = re.compile(r"commit|push|deploy|merge|rebase|apag|delet|remov|drop|produ[çc]|\bprod\b|force|publica|\btags?\b|"
-                   r"envi(?:[ao]|ar|ou|ando)\b|e-?mail|whatsapp|mensage|\bpag(ar|amento)|cobr|senha|login|logar|logu|token|migra|"
+                   r"envi(?:[ao]|ar|ou|ando)\b|e-?mail|whatsapp|mensage|\bpag(ar|amento)|cobr|senha|login|logar|logu|reconect|token|migra|"
                    r"\bsend|\bpublish|\bmessag|\bpay\b|payment|\bbilling|\bcharg|password|sign[- ]?in", re.I)
 # "sigo sem commit" não autoriza commit: tira as menções negadas antes da trava
 NEGATED = re.compile(r"\b(sem|n[ãa]o|nada de|nada (?:é|ser[áa]|vai ser|foi)|nenhum|antes de qualquer|"
                      r"without|no|not|never|nothing|none|don'?t|doesn'?t|won'?t|before any)\s+(\w+\s+){0,2}?"
                      r"(commit|push|deploy|merge|apag|delet|produ[çc])\w*", re.I)
+# o que o app marca e pede segundo clique: apagar, ir para produção, sair desta máquina (commit local não entra)
+RISKS = (("apaga", re.compile(r"apag|delet|remov|\bdrop\b|force|exclu", re.I)),
+         ("producao", re.compile(r"deploy|produ[çc]|\bprod\b|migra", re.I)),
+         ("remoto", re.compile(r"push|merge|publica|publish|envi(?:[ao]|ar|ou|ando)\b|\bsend|e-?mail|whatsapp|mensage|messag", re.I)))
+
+
+_RISK_VERB = r"(?:commit|push|deploy|merge|apag|delet|produ[çc]|publi|envi|send|remov|drop)\w*"
+# "nothing is committed or pushed", "não commita nem dá push": a negação vale para a lista inteira
+_RISK_NEG = re.compile(rf"\b(?:sem|n[ãa]o|nada(?: (?:é|ser[áa]|vai ser|foi))?|nenhum|nunca|nem|without|not|never|nothing(?: is| was| will be| gets)?|"
+                       rf"none|don'?t|doesn'?t|won'?t|cannot|can'?t)\s+(?:\w+\s+){{0,2}}?{_RISK_VERB}"
+                       rf"(?:\s*,?\s*(?:or|nor|nem|ou|e|and)\s+(?:\w+\s+){{0,2}}?{_RISK_VERB})*", re.I)
+
+
+def risk_of(text):
+    """'apaga' | 'producao' | 'remoto' | '' para o texto de uma resposta, sem contar o que vem negado ("sem push")."""
+    t = _RISK_NEG.sub(" ", text or "")
+    return next((k for k, rx in RISKS if rx.search(t)), "")
+
+
 RETRY_TEXT = "continue"
 RETRY_ASK = "Claude's reply dropped midway (connection error)."
 _RETRY_RULE = "connection error → continue"
@@ -42,6 +61,12 @@ VERDICTS = HOME / "vereditos.json"
 _AUTO_RULE = "simple decision: safe and same as Claude's recommendation"
 _NUDGE_RULE = "stopped before the goal → sends the safe next step"
 _NUDGE_GUARD = " If you run into commit, push or anything that depends on me, stop and ask me."
+_STUCK_RULE = "the goal stopped moving → tells the session and stops sending next steps"
+_STUCK_TEXT = ("You got {n} next steps and the goal did not move. Stop here and tell me in up to 3 sentences what is blocking it "
+               "and what you need from me.")
+REDO_TRIES = 3     # ação que não pegou por motivo passageiro: até 3 vezes
+REDO_WAIT_S = 120  # uma a cada 2 min
+_redo_tried = {}   # (sessionId, since) → hora da última tentativa nesta execução
 _scheduled = {}  # (sessão, since) -> {"due", "answer", "cancelled"}
 
 
@@ -587,45 +612,45 @@ _rule_cache = {"key": None, "at": 0.0, "out": {}}
 
 
 def rule_stats(now=None):
-    """Por instrução: {"usos", "ultimo", "iguais", "diferentes"}. Usos = mandada de verdade; iguais = em sombra, você fez igual."""
+    """Por instrução: {"usos", "iguais", "diferentes", "ultimo", "casou"}. Usos = mandada de verdade; iguais = em sombra,
+    você fez igual. O log só alimenta: a conta fica guardada na instrução (regras.fold) e não some se o log zerar."""
     now = now or time.time()
     try:
         size = LOG.stat().st_size
     except OSError:
-        return {}
+        size = -1
     c = _rule_cache
     if c["key"] == size and now - c["at"] < 60:
         return c["out"]
-    out = {}
-    for raw in LOG.read_text().splitlines():
+    events = []
+    for raw in (LOG.read_text().splitlines() if size >= 0 else []):
         if '"ruleId"' not in raw:
             continue
         try:
             d = json.loads(raw)
         except ValueError:
             continue
-        st = out.setdefault(d["ruleId"], {"usos": 0, "ultimo": None, "iguais": 0, "diferentes": 0})
+        key, kind = f"{d.get('mode')}|{d.get('sessionId')}|{d.get('since') or d.get('at')}", None
         if d.get("mode") == "auto" and d.get("ok"):
-            st["usos"] += 1
-            st["ultimo"] = d.get("at")
+            kind = "usos"
         elif d.get("mode") == "sombra":
-            v = outcome(d)["verdict"]
-            if v == "igual":
-                st["iguais"] += 1
-            elif v == "diferente":
-                st["diferentes"] += 1
+            kind = {"igual": "iguais", "diferente": "diferentes"}.get(outcome(d)["verdict"])
+        events.append((d["ruleId"], key, kind, d.get("at")))
+    out = regras.fold(events)
     c.update(key=size, at=now, out=out)
     return out
 
 
-RULE_PROMOTE = 3  # iguais a você em sombra para a instrução passar a valer
+RULE_PROMOTE = 3
 
 
 def promote_rules():
-    """As instruções em sombra que você confirmou 3 vezes passam a valer. Devolve os ids promovidos."""
+    """As instruções em sombra que você confirmou 3 vezes passam a valer. Devolve os ids promovidos.
+    As que o Jarbas criou ficam esperando 1 toque seu (Ligar), mesmo com as 3 iguais."""
     stats = rule_stats()
     return [r["id"] for r in regras.load()
-            if r.get("sombra") and stats.get(r["id"], {}).get("iguais", 0) >= RULE_PROMOTE and regras.promote(r["id"])]
+            if r.get("sombra") and r.get("origem") != "jarbas"
+            and stats.get(r["id"], {}).get("iguais", 0) >= RULE_PROMOTE and regras.promote(r["id"])]
 
 
 def nudge_check(p, now=None):
@@ -721,10 +746,14 @@ def schedule(state, now=None):
                 text, kind = close["mensagemFim"], "fim"
             elif p.get("source") == "proximo" and (close or ajustes.get("empurra")):
                 why = nudge_check(p, now)
-                if why:
+                if why and not (p.get("stuck") and not _told(p["sessionId"])):
                     p["autoHeld"] = why
                     continue
-                text, kind = (deperto.step_text(close, p["proposal"]), "passo") if close else (p["proposal"], None)
+                if why:  # parou de andar: devolve para a sessão uma vez e para de empurrar ("travou" só depois dela)
+                    p.pop("stuck", None)
+                    text, kind = i18n.t(_STUCK_TEXT, n=max(ajustes.get("empurroParada"), 5) if close else ajustes.get("empurroParada")), "devolutiva"
+                else:
+                    text, kind = (deperto.step_text(close, p["proposal"]), "passo") if close else (p["proposal"], None)
             else:
                 continue
             live.add(key)
@@ -738,6 +767,17 @@ def schedule(state, now=None):
         for key in [k for k in _scheduled if k not in live]:
             _scheduled.pop(key)
     return due
+
+
+def _told(sid):
+    """Depois do último próximo passo, o Jarbas já devolveu "o objetivo não andou" para essa sessão?"""
+    told = False
+    for d in _auto_rows(sid):
+        if d.get("what") == "nudge" and d.get("ok"):
+            told = False
+        elif d.get("what") == "devolutiva" and d.get("ok"):
+            told = True
+    return told
 
 
 def _close_end(p):
@@ -770,14 +810,14 @@ def answer_auto(p, list_fn=None, send_fn=None, now=None):
         if not job or job["cancelled"] or key in _load_auto():
             return None
     close = job.get("close")
-    nudge = p.get("source") == "proximo" and close not in {"fim", "loop"}
+    nudge = p.get("source") == "proximo" and close not in {"fim", "loop", "devolutiva"}
     rule = (p.get("rule") or {}) if job.get("ruleId") else {}
     row = {"at": (now or datetime.now(timezone.utc)).isoformat(), "mode": "auto",
-           "what": "deperto-parcial" if close == "parcial" else "deperto-fim" if close == "fim" else "deperto-loop" if close == "loop" else "regra" if rule else "nudge" if nudge else "answer",
+           "what": "devolutiva" if close == "devolutiva" else "deperto-parcial" if close == "parcial" else "deperto-fim" if close == "fim" else "deperto-loop" if close == "loop" else "regra" if rule else "nudge" if nudge else "answer",
            "sessionId": p["sessionId"], "session": p.get("name"), "since": p.get("since"), "ask": p.get("question"),
            "answer": job["answer"],
            "rule": i18n.t("your instruction: {when}", when=rule["quando"]) if rule and close not in {"parcial", "fim", "loop"} else i18n.t(
-               _CLOSE_PART_RULE if close == "parcial" else _CLOSE_END_RULE if close == "fim" else _CLOSE_LOOP_RULE if close == "loop"
+               _STUCK_RULE if close == "devolutiva" else _CLOSE_PART_RULE if close == "parcial" else _CLOSE_END_RULE if close == "fim" else _CLOSE_LOOP_RULE if close == "loop"
                else _CLOSE_RULE if close else _NUDGE_RULE if nudge
                else _CLOSE_ASK_RULE if p.get("deperto") and not (p.get("jarbas") or {}).get("safe") else _AUTO_RULE)}
     if rule:
@@ -785,16 +825,19 @@ def answer_auto(p, list_fn=None, send_fn=None, now=None):
     if nudge:
         row["progress"] = _progress(p)
     agent = next((a for a in (list_fn or sessions.list_sessions)() if a.get("sessionId") == p["sessionId"]), None)
+    if close in {"fim", "loop", "parcial", "devolutiva"} or (rule and not rule.get("label")):
+        kw = {"text": job["answer"] + ("" if close == "parcial" else i18n.t(_NUDGE_GUARD))}
+    elif nudge:
+        kw = {"text": job["answer"] + i18n.t(_NUDGE_GUARD)}
+    else:
+        kw = {"label": job["answer"]}
     try:
-        if close in {"fim", "loop", "parcial"} or (rule and not rule.get("label")):
-            (send_fn or answer.send)(p, agent, text=job["answer"] + ("" if close == "parcial" else i18n.t(_NUDGE_GUARD)), auto=True)
-        elif nudge:
-            (send_fn or answer.send)(p, agent, text=job["answer"] + i18n.t(_NUDGE_GUARD), auto=True)
-        else:
-            (send_fn or answer.send)(p, agent, label=job["answer"], auto=True)
+        (send_fn or answer.send)(p, agent, **kw, auto=True)
         row["ok"] = True
     except answer.Refused as exc:
         row.update(ok=False, error=str(exc))
+        if getattr(exc, "code", "") in answer.AGAIN:  # passageiro: redo_due() tenta de novo
+            row["again"] = kw
     if not _claim({"sessionId": p["sessionId"], "since": p.get("since")}, row):
         return None
     if row["ok"] and p.get("deperto"):
@@ -803,6 +846,8 @@ def answer_auto(p, list_fn=None, send_fn=None, now=None):
         elif close == "parcial":
             deperto.note(p["sessionId"], i18n.t("“{question}” → answered the other decisions; that part stayed with you",
                                                    question=str(p.get("question") or "")[:80]), kind="resposta", now=now)
+        elif close == "devolutiva":
+            deperto.note(p["sessionId"], i18n.t("The goal stopped moving → told the session and stopped sending next steps"), kind="resposta", now=now)
         elif close == "loop":
             deperto.note(p["sessionId"], i18n.t("Loop ended early → asked for one more round ({summary})",
                                                    summary=(p.get("loopCheck") or {}).get("resumo", "")),
@@ -813,11 +858,85 @@ def answer_auto(p, list_fn=None, send_fn=None, now=None):
     return row
 
 
+def redo_due(state, now=None):
+    """(tentar de novo, desistir): resposta ou passo que não pegou por um motivo passageiro (você digitando, caixa com
+    texto, terminal sumido). Tenta a cada REDO_WAIT_S, até REDO_TRIES; esgotou, fica com você (push): se não dá para
+    digitar na sessão, a devolutiva também não chegaria nela. Marca no card quando é a próxima tentativa."""
+    now = now or datetime.now(timezone.utc)
+    on = {s["sessionId"] for s in state.get("sessions", []) if s.get("auto")}  # as mesmas travas do schedule(): Age e cota
+    hold, close_hold = quota.held(state.get("quota")), quota.held(state.get("quota"), close=True)
+    if close_hold:
+        on = set()
+    elif hold:
+        on &= {s["sessionId"] for s in state.get("sessions", []) if s.get("deperto")}
+    pending = {(p["sessionId"], p.get("since")): p for p in state.get("pending", []) if p["sessionId"] in on}
+    redo, give = [], []
+    if not pending:
+        return redo, give
+    rows = {}
+    try:
+        lines = LOG.read_text().splitlines()
+    except OSError:
+        return redo, give
+    for raw in lines:
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            continue
+        key = (d.get("sessionId"), d.get("since"))
+        if d.get("mode") == "auto" and key in pending:
+            rows.setdefault(key, []).append(d)
+    with _lock:
+        for key, rs in rows.items():
+            last = rs[-1]
+            if last.get("ok") or not last.get("again") or last.get("gaveUp"):
+                continue
+            n = sum(1 for d in rs if d.get("again"))
+            p = {**pending[key], "redoLast": last, "redoN": n}
+            if n >= REDO_TRIES:
+                give.append(p)
+                continue
+            tried = max(t for t in (_ts(last.get("at")), _redo_tried.get(key)) if t)
+            if (now - tried).total_seconds() < REDO_WAIT_S:
+                pending[key].update(redoAt=(tried + timedelta(seconds=REDO_WAIT_S)).isoformat(), redoN=n, redoMax=REDO_TRIES)
+                continue
+            _redo_tried[key] = now
+            redo.append(p)
+    return redo, give
+
+
+def redo(p, list_fn=None, send_fn=None, now=None):
+    """Manda de novo o que não pegou, igual da 1ª vez. Pausado ou fora do escopo: não tenta (nem grava). Devolve a linha."""
+    last = p["redoLast"]
+    agent = next((a for a in (list_fn or sessions.list_sessions)() if a.get("sessionId") == p["sessionId"]), None)
+    if scope.load().get("paused") or not agent or not scope.acts(agent):
+        return None
+    row = {k: v for k, v in last.items() if k not in {"at", "ok", "error", "again"}}
+    row.update(at=(now or datetime.now(timezone.utc)).isoformat(), tentativa=p["redoN"] + 1)
+    try:
+        (send_fn or answer.send)(p, agent, **last["again"], auto=True)
+        row["ok"] = True
+    except answer.Refused as exc:
+        row.update(ok=False, error=str(exc))
+        if getattr(exc, "code", "") in answer.AGAIN:
+            row["again"] = last["again"]
+    return row if _claim(p, row, again=True) else None
+
+
+def redo_give_up(p, now=None):
+    """Esgotou as tentativas: grava uma vez e devolve a linha para o servidor avisar você."""
+    last = p["redoLast"]
+    row = {k: v for k, v in last.items() if k not in {"at", "again"}}
+    row.update(at=(now or datetime.now(timezone.utc)).isoformat(), ok=False, gaveUp=True,
+               error=i18n.t("I tried {n} times and could not type: {error}", n=p["redoN"], error=last.get("error", "")))
+    return row if _claim(p, row, again=True) else None
+
+
 _LOGIN_RULE = "stopped asking for login on a local screen → signs in through the extension, with the login from ~/.jarbas/.env or the password saved in Chrome"
 _login_tried = {}  # (sessionId, since) → hora da última tentativa nesta execução
 
 
-_LOGIN_TELL_RULE = "watching closely: the login failed → tells the session the error so it investigates and fixes it"
+_LOGIN_TELL_RULE = "the login failed → tells the session the error so it investigates and fixes it"
 
 
 def login_tell_text(host, error):
@@ -868,7 +987,8 @@ def logins(state, now=None):
     """As sessões paradas pedindo login num host local, com a extensão ligada.
 
     Uma tentativa por parada; se falhar, tenta de novo (o defeito pode ter sido corrigido, o .env criado) até o
-    total de "loginTentativas", com "loginIntervalo" minutos entre elas. Desligado nos ajustes: nenhuma."""
+    total de "loginTentativas", com "loginIntervalo" minutos entre elas; esgotadas, conta o erro para a sessão.
+    Desligado nos ajustes: nenhuma."""
     now = now or datetime.now(timezone.utc)
     out = []
     if not ajustes.get("login"):
@@ -884,8 +1004,9 @@ def logins(state, now=None):
             if key in done:
                 fails = _login_fails(key)
                 err = (login_failures(key) or [{}])[-1].get("error", "") if fails else ""
-                if fails and (p.get("deperto") or login.said_in(err)):
-                    # o app respondeu com erro (ou de perto): em vez de esperar você, conta o erro para a sessão (uma vez)
+                if fails and (p.get("deperto") or login.said_in(err) or len(fails) >= tries):
+                    # o app respondeu com erro, de perto, ou acabaram as tentativas (pode ser o backend):
+                    # em vez de esperar você, conta o erro para a sessão (uma vez)
                     out.append({**p, "loginTell": err})
                     continue
                 if not fails or len(fails) >= tries:

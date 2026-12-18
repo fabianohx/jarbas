@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from . import ajustes as ajustes_mod
 from . import i18n
 from . import aprender as aprender_mod
+from . import revisao as revisao_mod
 from . import scope as scope_mod
 from . import decide as decide_mod
 from . import deperto as deperto_mod
@@ -161,7 +162,7 @@ def _apply_rule(r, rule, item):
     info = {"id": rule["id"], "quando": rule["quando"], "faca": rule["faca"], "sombra": bool(rule.get("sombra")),
             "onde": (rule.get("onde") or {}).get("nome") or "todas"}
     if item is None or item.get("source") == "proximo":
-        return {"question": i18n.t("Your instruction: {when}", when=rule["quando"]), "why": i18n.t("your instruction"), "context": r.get("resumo", ""),
+        return {"question": i18n.t("Send your instruction?"), "why": i18n.t("your instruction"), "context": r.get("resumo", ""),
                 "source": "regra", "answerable": True, "proposal": rule["faca"], "options": [], **_explain(r),
                 "rule": {**info, "answer": rule["faca"]}}
     if item.get("login") or not item.get("answerable"):
@@ -438,13 +439,19 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
     pending = [p for p in pending if not p.get("since") or hidden.get(p["sessionId"]) != p["since"]]
     for p in pending:  # o app só liga os botões onde o envio vai passar
         p["canSend"] = bool(p.get("answerable"))  # só sessões no escopo chegam aqui
+        for o in p.get("options") or []:  # o app pede segundo clique nas arriscadas
+            o["risk"] = decide_mod.risk_of(f"{o.get('label', '')} {o.get('effect', '')}")
+        p["risk"] = decide_mod.risk_of(p.get("proposal", "")) if not p.get("options") else ""
     pending.sort(key=lambda p: p.get("since") or "")
     decided = _decided_today(classify_mod.HOME / "decisions.jsonl", now.astimezone().strftime("%Y-%m-%d"))
     real = {(d.get("sessionId"), d.get("since")) for d in decided if d.get("mode") == "auto"}  # retomou de verdade: some a sombra do mesmo erro
     decided = [d for d in decided if d.get("mode") != "sombra" or (d.get("sessionId"), d.get("since")) not in real]
     decided = [{**d, **decide_mod.outcome(d)} if d.get("mode") == "sombra" else d for d in decided]
+    stats = decide_mod.rule_stats()
     return {"generatedAt": now.isoformat(), "pending": pending, "decided": decided, "sessions": listed, "errors": errors,
             "scope": scope_mod.public(cfg), "quota": quota_fn(agents),
-            "regras": [{**x, **decide_mod.rule_stats().get(x["id"], {})} for x in rules],
+            "regras": [{**{k: v for k, v in x.items() if k != "vida"}, **stats.get(x["id"], {})}
+                       for x in rules],  # as chaves já contadas ficam no servidor
             "aprender": aprender_mod.status(),
+            "memoria": {"diario": revisao_mod.diary(), "revisao": revisao_mod._state()},
             "ajustes": {**ajustes_mod.load(), "loginEnv": login_mod.credentials() is not None}}  # só se o .env tem os dois, nunca o valor

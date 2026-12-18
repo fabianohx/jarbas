@@ -1,6 +1,4 @@
 export default {
-  'Off': 'Fora',
-  'Notify': 'Avisa',
   'Act': 'Age',
   'Rules': 'Instruções',
   'General': 'Geral',
@@ -33,7 +31,6 @@ export default {
   'Jarbas on': 'Jarbas ligado',
   'When off, it only shows pending items: it does not read deeply, send alerts or type in any session.': 'Desligado, ele só mostra as pendências: não lê a fundo, não avisa e não digita em nenhuma sessão.',
   'New session starts at': 'Sessão nova entra em',
-  'Off: does not read. Notify: only shows and notes what it would do. Act: answers what is simple.': 'Fora: não lê. Avisa: só mostra e anota o que faria. Age: responde o que é simples.',
   'Ignored folders': 'Pastas ignoradas',
   'Never read, at any level.': 'Nunca são lidas, em nenhum nível.',
   'none': 'nenhuma',
@@ -94,4 +91,7 @@ export default {
   'cancel': 'cancelar',
   'Less': 'Menos',
   'More': 'Mais',
+  'Watch: only shows and notes what it would do. Act: answers what is safe.': 'Observa: só mostra e anota o que faria. Age: responde o que é seguro.',
+  'Dev servers on this machine, with the live screen of each one.': 'Servidores de dev desta máquina, com a tela ao vivo de cada um.',
+  'Open': 'Abrir',
 }

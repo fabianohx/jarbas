@@ -1697,16 +1697,32 @@ async function signIn(job) {
   }
   if (!st.startsWith('cheio')) return { error: 'semsenha' }
   if (!st.endsWith('+email')) return { error: 'sememail' }
-  await ev(id, SUBMIT)
-  await sleep(2500)
-  for (let i = 0; i < 20; i++) {
-    let st = 'login'
-    try { st = await ev(id, CHECK) } catch (e) { /* trocando de página */ }
-    if (st === 'dentro') { // sumir o formulário não prova o login: recarrega e confere que a tela de login não volta
-      await chrome.tabs.reload(id); await sleep(300); await loaded(id)
-      return (await waitProbe(id, CHECK)) === 'dentro' ? { result: 'logou' } : { error: 'continua' }
+  // 12 s por vez; não entrou, tenta de novo na mesma aba, sem navegar (navegar derrubaria um login lento ainda em curso)
+  for (let vez = 0; vez < 2; vez++) {
+    let form = true
+    if (vez) { // sem formulário não clica nem digita nada: o SUBMIT acharia outro botão na tela já logada
+      let st2 = 'sem-senha'
+      try { st2 = await ev(id, FILLED) } catch (e) { /* trocando de página */ }
+      form = st2.startsWith('cheio') || st2.startsWith('vazio')
+      if (form && !st2.startsWith('cheio+email') && job.senha) { // esvaziou: redigita, conferindo o formulário antes de cada campo
+        for (const [k, val] of [['em', job.email], ['pw', job.senha]]) {
+          let at = null
+          try { at = JSON.parse(await ev(id, PROBE)) } catch (e) { /* entrou no meio: não digita */ }
+          if (!at?.pw) { form = false; break }
+          if (at[k]) await typeInto(id, at[k], val)
+        }
+      }
     }
-    await sleep(500)
+    if (form) { await ev(id, SUBMIT); await sleep(2500) }
+    for (let i = 0; i < 20; i++) {
+      let st = 'login'
+      try { st = await ev(id, CHECK) } catch (e) { /* trocando de página */ }
+      if (st === 'dentro') { // sumir o formulário não prova o login: recarrega e confere que a tela de login não volta
+        await chrome.tabs.reload(id); await sleep(300); await loaded(id)
+        return (await waitProbe(id, CHECK)) === 'dentro' ? { result: 'logou' } : { error: 'continua' }
+      }
+      await sleep(500)
+    }
   }
   let detail = ''
   try { detail = await ev(id, PAGE_MSG) } catch (e) { /* sem mensagem */ }

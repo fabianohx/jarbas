@@ -21,6 +21,10 @@ MAX_TEXT = 600
 MAX_WHEN = 200
 MAX_DO = 400
 WHERE = ("todas", "projeto", "sessao")
+LIFE = ("usos", "iguais", "diferentes")  # contagens guardadas na própria instrução (sobrevivem ao log zerado)
+KEEP_COUNTED = 300  # chaves de decisões já contadas, por instrução (não conta duas vezes)
+KEEP_VERSIONS = 10
+MAX_PER_SESSION = 8  # teto no prompt do Haiku: suas primeiro, depois as do Jarbas
 _lock = threading.Lock()
 _projects = {}  # cwd -> (quando, raiz ou None)
 
@@ -101,14 +105,16 @@ def applies(rule, agent, project=None):
 def for_agent(agent, project=None, rules=None):
     """As instruções ligadas que valem para essa sessão, na ordem: sessão, projeto, todas."""
     rank = {"sessao": 0, "projeto": 1, "todas": 2}
-    hits = [r for r in (rules if rules is not None else load()) if r.get("ligada") and applies(r, agent, project)]
-    return sorted(hits, key=lambda r: rank.get((r.get("onde") or {}).get("tipo"), 9))
+    hits = [r for r in (rules if rules is not None else load())
+            if r.get("ligada") and not r.get("arquivada") and applies(r, agent, project)]
+    hits.sort(key=lambda r: (rank.get((r.get("onde") or {}).get("tipo"), 9), r.get("origem") == "jarbas"))
+    return hits[:MAX_PER_SESSION]
 
 
 def check(rule_id, agent, project=None):
     """A regra que o Haiku apontou, só se existe, está ligada e vale para a sessão; senão None."""
     r = get(rule_id) if rule_id else None
-    return r if r and r.get("ligada") and applies(r, agent, project) else None
+    return r if r and r.get("ligada") and not r.get("arquivada") and applies(r, agent, project) else None
 
 
 def draft(text, caller=call_haiku):
@@ -152,11 +158,12 @@ def _texts(body):
     return when, do
 
 
-def add(body, agents, now=None):
+def add(body, agents, now=None, origem="voce"):
+    """origem: \"voce\" (o app) ou \"jarbas\" (a revisão diária); nunca vem do corpo do pedido."""
     when, do = _texts(body)
     rule = {"id": "r" + secrets.token_hex(4), "texto": " ".join(str(body.get("texto") or "").split())[:MAX_TEXT],
             "quando": when, "faca": do, "onde": _where(body.get("onde"), agents), "ligada": True,
-            "sombra": body.get("sombra") is not False,
+            "sombra": body.get("sombra") is not False, "origem": origem,
             "criada": (now or datetime.now(timezone.utc)).isoformat()}
     with _lock:
         rules = _load()
@@ -179,6 +186,7 @@ def update(rule_id, body, agents):
         if "quando" in body or "faca" in body:
             when, do = _texts({**r, **body})
             if (when, do) != (r["quando"], r["faca"]):
+                _new_version(r)
                 r.update(quando=when, faca=do, sombra=True)
             if "texto" in body:
                 r["texto"] = " ".join(str(body.get("texto") or "").split())[:MAX_TEXT]
@@ -210,3 +218,69 @@ def promote(rule_id):
                 _save(rules)
                 return True
     return False
+
+
+def _new_version(r, now=None):
+    """Texto novo: guarda o anterior (até 10) e a prova da sombra recomeça; as decisões já contadas não voltam."""
+    v = r.setdefault("vida", {})
+    old = {"quando": r["quando"], "faca": r["faca"], "ate": (now or datetime.now(timezone.utc)).isoformat(),
+           **{k: v.get(k, 0) for k in LIFE}}
+    r["versoes"] = (r.get("versoes") or [])[-(KEEP_VERSIONS - 1):] + [old]
+    v["iguais"] = v["diferentes"] = 0
+
+
+def life(r):
+    """A vida pública da instrução: {"usos", "iguais", "diferentes", "ultimo", "casou"}."""
+    v = r.get("vida") or {}
+    return {**{k: v.get(k, 0) for k in LIFE}, "ultimo": v.get("ultimo"), "casou": v.get("casou")}
+
+
+def fold(events):
+    """Soma na instrução o que ainda não foi contado. events: [(ruleId, chave, tipo, at)], tipo em LIFE ou None
+    (só casou, ainda sem veredito). Grava só se mudou. Devolve {id: life}."""
+    with _lock:
+        rules = _load()
+        by = {r["id"]: r for r in rules}
+        changed = False
+        for rid, key, kind, at in events:
+            r = by.get(rid)
+            if r is None:
+                continue
+            v = r.setdefault("vida", {})
+            if at and at > (v.get("casou") or ""):
+                v["casou"] = at
+                changed = True
+            if kind not in LIFE or key in (v.get("contadas") or []):
+                continue
+            v[kind] = v.get(kind, 0) + 1
+            v["contadas"] = (v.get("contadas") or [])[-(KEEP_COUNTED - 1):] + [key]
+            if kind == "usos" and at and at > (v.get("ultimo") or ""):
+                v["ultimo"] = at
+            changed = True
+        if changed:
+            _save(rules)
+        return {r["id"]: life(r) for r in rules}
+
+
+def archive(rule_id, why, now=None):
+    """Arquiva (desliga e sai do prompt), guardando o motivo. Nunca apaga. False se não existe ou já está arquivada."""
+    with _lock:
+        rules = _load()
+        r = next((x for x in rules if x["id"] == rule_id), None)
+        if r is None or r.get("arquivada"):
+            return False
+        r["arquivada"] = {"em": (now or datetime.now(timezone.utc)).isoformat(), "motivo": why, "ligada": r.get("ligada", True)}
+        r["ligada"] = False
+        _save(rules)
+        return True
+
+
+def unarchive(rule_id):
+    with _lock:
+        rules = _load()
+        r = next((x for x in rules if x["id"] == rule_id), None)
+        if r is None or not r.get("arquivada"):
+            return False
+        r["ligada"] = r.pop("arquivada").get("ligada", True)
+        _save(rules)
+        return True

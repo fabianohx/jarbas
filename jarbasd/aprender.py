@@ -149,6 +149,7 @@ def check(found, rows, projects, existing, dismissed):
         sid = "s" + hashlib.sha1(_key(faca).encode()).hexdigest()[:8]
         seen.add(_key(faca))
         out.append({"id": sid, "quando": quando, "faca": faca, "onde": onde, "vezes": len(hits), "projetos": names,
+                    "sessoes": len({h.get("sessionId") or id(h) for h in hits}),
                     "exemplos": [{"projeto": os.path.basename(h.get("cwd") or "?"), "at": h["_at"].isoformat(),
                                   "resposta": _clean(h["reply"], 200)} for h in last[:3]]})
     return sorted(out, key=lambda s: -s["vezes"])[:MAX_SUGS]
@@ -207,6 +208,14 @@ def start(days, on_done=None):
 
 def has(sug_id):
     return any(s.get("id") == sug_id for s in _load().get("sugestoes", []))
+
+
+def dismiss_text(faca):
+    """O texto não volta nas próximas leituras (Desfazer de uma instrução que o Jarbas criou)."""
+    with _lock:
+        data = _load()
+        data["descartadas"] = sorted(set(data.get("descartadas", [])) | {_key(faca)})
+        _save(data)
 
 
 def drop(sug_id, dismiss=True):

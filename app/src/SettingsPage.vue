@@ -23,9 +23,9 @@ const props = defineProps({
   sessions: { type: Array, default: () => [] },
   learn: { type: Object, default: null },
 })
-const emit = defineEmits(['close', 'scope'])
+const emit = defineEmits(['close', 'scope', 'servers'])
 
-const LEVELS = [['fora', 'Off'], ['avisa', 'Notify'], ['age', 'Act']]
+const LEVELS = [['avisa', 'Watch'], ['age', 'Act']]
 const SECTIONS = [['ins', 'Rules'], ['geral', 'General'], ['sozinho', 'When it acts alone'], ['empurra', 'Nudges'], ['conexao', 'Connection error'],
   ['login', 'Automatic login'], ['artefatos', 'Artifacts'], ['vigia', 'Watching and alerts'], ['sempre', 'Always with you']]
 const ALWAYS = ['commit', 'push', 'deploy', 'merge', 'rebase', 'delete', 'production', 'publish']
@@ -180,7 +180,7 @@ const PUSH_NOTE = {
                 <span class="tgl" aria-hidden="true"></span>
               </label>
               <div class="aj-row">
-                <span class="aj-lab"><b>{{ t('New session starts at') }}</b><span>{{ t('Off: does not read. Notify: only shows and notes what it would do. Act: answers what is simple.') }}</span></span>
+                <span class="aj-lab"><b>{{ t('New session starts at') }}</b><span>{{ t('Watch: only shows and notes what it would do. Act: answers what is safe.') }}</span></span>
                 <span class="seg" role="group" :aria-label="t('New session starts at')">
                   <button v-for="[k, label] in LEVELS" :key="k" type="button" :class="{ on: defaultLevel === k, age: k === 'age' }" :aria-pressed="defaultLevel === k" :disabled="!canAnswer" @click="setDefault(k)">{{ t(label) }}</button>
                 </span>
@@ -192,6 +192,10 @@ const PUSH_NOTE = {
                   <span v-if="!ignored.length" class="mono note">{{ t('none') }}</span>
                   <button type="button" class="linkish" @click="emit('scope')">{{ t('Edit') }}</button>
                 </span>
+              </div>
+              <div class="aj-row">
+                <span class="aj-lab"><b>{{ t('Servers') }}</b><span>{{ t('Dev servers on this machine, with the live screen of each one.') }}</span></span>
+                <button type="button" class="btn text" @click="emit('servers')">{{ t('Open') }}</button>
               </div>
             </div>
           </section>
