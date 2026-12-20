@@ -3008,3 +3008,145 @@ class TerminalPainelMortoTest(unittest.TestCase):
             self.assertIsNone(terminal.foreground_pid(("tmux", "%64")))
         with self._fake({"display-message": "0 /dev/ttys014\n", "ps": "90077 S+ claude\n"}):
             self.assertEqual(terminal.foreground_pid(("tmux", "%64")), 90077)
+
+
+class FakeDialog:
+    """O diálogo de opções do Claude Code como testado no terminal (20/12): abas por pergunta e revisão; uma pergunta de
+    várias respostas fecha num "Submit"; o número marca (várias) ou escolhe e segue (uma); a resposta escrita é a última."""
+
+    def __init__(self, qs, broken=False):
+        self.qs, self.tab, self.broken = qs, 0, broken
+        self.marked = [set() for _ in qs]
+        self.text = ["" for _ in qs]
+        self.typing = False
+        self.cursor = 1
+        self.sent = None
+
+    def _done(self):
+        self.sent = {q["question"]: ", ".join([o for i, o in enumerate(q["labels"], 1) if i in self.marked[k]] + ([self.text[k]] if self.text[k] else []))
+                     for k, q in enumerate(self.qs)}
+
+    def _advance(self):
+        if len(self.qs) == 1:
+            self._done()
+        else:
+            self.tab += 1
+
+    def screen(self, _t=None):
+        if self.sent is not None:
+            return "❯ \n"
+        out = ["  Ask  " + "  ".join(q["header"] for q in self.qs)]
+        if self.tab == len(self.qs):
+            out += [f"  {q['header']}:  " + ", ".join([o for i, o in enumerate(q["labels"], 1) if i in self.marked[k]] + ([self.text[k]] if self.text[k] else []))
+                    for k, q in enumerate(self.qs)]
+            return "\n".join(out + ["  ❯ 1. Submit answers", "    2. Cancel"])
+        q, k = self.qs[self.tab], self.tab
+        out.append("  " + q["question"])
+        other = len(q["labels"]) + 1
+        for i, lb in enumerate(q["labels"] + [self.text[k] or "Type something else"], 1):
+            box = ("[✔] " if i in self.marked[k] else "[ ] ") if q["multi"] else ""
+            out.append(("  ❯ " if self.cursor == i else "    ") + f"{i}. {box}{lb}")
+        if q["multi"]:
+            out.append(("  ❯    " if self.cursor == other + 1 else "       ") + ("Submit" if len(self.qs) == 1 else "Next"))
+        return "\n".join(out)
+
+    def type(self, _t, s):
+        if self.tab == len(self.qs):
+            if s == "1":
+                self._done()
+            return
+        q, k = self.qs[self.tab], self.tab
+        other = len(q["labels"]) + 1
+        if self.typing:
+            self.text[k] += s
+            return
+        n = int(s)
+        if n == other:
+            self.typing, self.cursor = True, other
+            if q["multi"]:
+                self.marked[k].add(other)
+            return
+        if q["multi"]:
+            if not self.broken:
+                self.marked[k] ^= {n}
+        else:
+            self.marked[k] = {n}
+            self._advance()
+
+    def press(self, _t, key):
+        q = self.qs[min(self.tab, len(self.qs) - 1)]
+        other = len(q["labels"]) + 1
+        if key == "right":
+            self.tab += 1
+            self.cursor = 1
+        elif key == "down":
+            self.cursor += 1
+        elif key == "enter":
+            if self.typing:
+                self.typing = False
+                if q["multi"]:
+                    self.cursor = other + 1
+                else:
+                    self._advance()
+            elif q["multi"] and self.cursor == other + 1:
+                self._advance()
+
+
+class DialogoTest(unittest.TestCase):
+    QS = [{"question": "Which fruits?", "header": "Fruits", "multiSelect": True,
+           "options": [{"label": "Apple"}, {"label": "Banana (Recommended)"}, {"label": "Cherry"}]},
+          {"question": "Which color?", "header": "Color", "options": [{"label": "Red (Recommended)"}, {"label": "Blue"}]}]
+
+    def _item(self, qs):
+        from jarbasd import state
+        return {"sessionId": "s", "since": "t", "name": "x", **state._from_ask({"questions": qs}, {})}
+
+    def _run(self, item, answers, broken=False):
+        from jarbasd import answer, terminal
+        d = FakeDialog([{"question": q["question"], "header": q["header"], "multi": q["multi"], "labels": [o["raw"] for o in q["options"]]}
+                        for q in answer._questions(item)], broken=broken)
+        with mock.patch.object(terminal, "screen", d.screen), mock.patch.object(terminal, "type_text", d.type), \
+             mock.patch.object(terminal, "press", d.press), mock.patch.object(answer.time, "sleep"):
+            try:
+                answer._type_dialog(("tmux", "%1"), answer._dialog_answers(item, answers))
+            except answer.Refused:
+                pass
+        return d.sent
+
+    def test_le_o_dialogo_inteiro(self):
+        item = self._item(self.QS)
+        self.assertTrue(item["answerable"])
+        self.assertEqual([q["multi"] for q in item["questions"]], [True, False])
+        self.assertEqual([o["label"] for o in item["questions"][0]["options"] if o["recommended"]], ["Banana"])
+        so = self._item(self.QS[1:])
+        self.assertNotIn("questions", so)  # escolha única sozinha: o cartão de sempre
+
+    def test_duas_perguntas_com_escrita(self):
+        sent = self._run(self._item(self.QS), [{"labels": ["Apple", "Cherry"]}, {"text": "Verde"}])
+        self.assertEqual(sent, {"Which fruits?": "Apple, Cherry", "Which color?": "Verde"})
+
+    def test_uma_pergunta_varias_respostas_e_escrita(self):
+        sent = self._run(self._item(self.QS[:1]), [{"labels": ["Banana"], "text": "Kiwi"}])
+        self.assertEqual(sent, {"Which fruits?": "Banana (Recommended), Kiwi"})
+
+    def test_escrita_na_escolha_unica(self):
+        sent = self._run(self._item(self.QS[1:]), [{"text": "Verde"}])
+        self.assertEqual(sent, {"Which color?": "Verde"})
+
+    def test_caixa_que_nao_marcou_nao_envia(self):
+        self.assertIsNone(self._run(self._item(self.QS), [{"labels": ["Apple"]}, {"labels": ["Blue"]}], broken=True))
+
+    def test_resposta_incompleta_recusa(self):
+        from jarbasd import answer
+        item = self._item(self.QS)
+        for bad in ([{"labels": ["Apple"]}], [{"labels": []}, {"labels": ["Red"]}], [{"labels": ["Apple"]}, {"labels": ["Red", "Blue"]}],
+                    [{"labels": ["Nope"]}, {"labels": ["Red"]}]):
+            with self.assertRaises(answer.Refused):
+                answer._dialog_answers(item, bad)
+
+    def test_age_usa_as_recomendadas_de_cada_pergunta(self):
+        from jarbasd import decide
+        item = {**self._item(self.QS), "jarbas": {"choice": "Banana", "safe": True}}
+        self.assertEqual(decide.dialog_pick(item), ([{"labels": ["Banana"], "text": ""}, {"labels": ["Red"], "text": ""}], ""))
+        sem = self._item([self.QS[0], {**self.QS[1], "options": [{"label": "Red"}, {"label": "Blue"}]}])
+        self.assertIsNone(decide.dialog_pick({**sem, "jarbas": {"choice": "Banana", "safe": True}})[0])

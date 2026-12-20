@@ -67,6 +67,94 @@ def _ask_on_screen(vt, question, index, label):
     return any(re.match(rf"^(❯\s*)?{index}\.\s+{re.escape(label)}", l) for l in lines)
 
 
+def _questions(item):
+    """As perguntas do diálogo; a de escolha única sozinha não traz a lista, então vem da própria pendência."""
+    return item.get("questions") or [{"question": item.get("question", ""), "header": "", "multi": False, "options": item.get("options", [])}]
+
+
+def _dialog_answers(item, answers):
+    """[(pergunta, opções escolhidas na ordem do diálogo, texto escrito)] conferidas contra o diálogo que você viu."""
+    qs = _questions(item)
+    if not isinstance(answers, list) or len(answers) != len(qs):
+        raise Refused(i18n.t("Answer every question in the dialog."))
+    out = []
+    for q, a in zip(qs, answers):
+        a = a if isinstance(a, dict) else {}
+        by = {o["label"]: o for o in q["options"]}
+        labels = a.get("labels") or []
+        if not isinstance(labels, list) or any(lb not in by for lb in labels):
+            raise Refused(i18n.t("That option no longer exists."))
+        picked = sorted({by[lb]["index"]: by[lb] for lb in labels}.values(), key=lambda o: o["index"])
+        text = clean(a["text"]) if (a.get("text") or "").strip() else ""
+        if text and len(q["options"]) >= 9:
+            raise Refused(i18n.t("This question has too many options for a written answer. Answer in the terminal."))
+        if not (picked or text) or (not q["multi"] and len(picked) + bool(text) != 1):
+            raise Refused(i18n.t("Answer every question in the dialog."))
+        out.append((q, picked, text))
+    return out
+
+
+def _lines(vt):
+    return [terminal.plain(l).strip() for l in (vt or "").split("\n")]
+
+
+def _shows(vt, question):
+    return " ".join(question.split())[:60] in " ".join(_lines(vt))
+
+
+def _row(vt, index, label, box=None):
+    """A linha "N. [✔] rótulo" do diálogo (box None: sem caixa, escolha única)."""
+    mark = "" if box is None else (r"\[✔\]\s+" if box else r"\[ \]\s+")
+    pat = re.compile(rf"^(❯\s*)?{index}\.\s+{mark}{re.escape(label[:40])}")
+    return any(pat.match(l) for l in _lines(vt))
+
+
+def _type_dialog(target, dialog):
+    """Responde o diálogo como no terminal, conferindo a tela a cada passo. Só envia se a revisão bater com o pedido.
+    Várias perguntas: uma aba por pergunta e uma aba de revisão ("1. Submit answers"). Uma pergunta de várias
+    respostas: os números marcam e um "Submit" fecha a lista. Escolha única: o número escolhe e segue."""
+    screen = lambda: terminal.screen(target)
+    stop = Refused(i18n.t("The dialog on screen is not the one you saw. Answer in the terminal."))
+    tabs = len(dialog) > 1
+    for q, picked, text in dialog:
+        if not _wait(lambda: _shows(screen(), q["question"]), 4):
+            raise stop
+        other = len(q["options"]) + 1
+        for o in picked:
+            terminal.type_text(target, str(o["index"]))
+            if q["multi"] and not _wait(lambda: _row(screen(), o["index"], o["raw"], True), 3):
+                raise stop
+        if text:
+            terminal.type_text(target, str(other))
+            time.sleep(0.3)
+            terminal.type_text(target, text)
+            if not _wait(lambda: _row(screen(), other, text, True if q["multi"] else None), 3):
+                raise stop
+            terminal.press(target, "enter")
+        if q["multi"]:
+            if tabs:
+                terminal.press(target, "right")
+            else:  # o "Submit" fica embaixo da lista: desce até ele, confere e confirma
+                for _ in range(other + 2):
+                    if any(re.match(r"^❯\s*Submit$", l) for l in _lines(screen())):
+                        break
+                    terminal.press(target, "down")
+                    time.sleep(0.15)
+                else:
+                    raise stop
+                terminal.press(target, "enter")
+    if tabs:
+        if not _wait(lambda: any(l.startswith("1. Submit answers") or l.startswith("❯ 1. Submit answers") for l in _lines(screen())), 4):
+            raise stop
+        review = " ".join(_lines(screen()))
+        for q, picked, text in dialog:
+            said = ", ".join([o["raw"] for o in picked] + ([text] if text else []))
+            if said not in review:
+                raise stop
+        terminal.type_text(target, "1")
+    return "; ".join(", ".join([o["label"] for o in p] + ([t] if t else [])) for _, p, t in dialog)
+
+
 def _wait(cond, seconds=10.0, step=0.4):
     end = time.time() + seconds
     while time.time() < end:
@@ -76,10 +164,13 @@ def _wait(cond, seconds=10.0, step=0.4):
     return False
 
 
-def send(item, agent, label=None, text=None, auto=False, slash=False):
-    """item: a pendência como o app mostrou; agent: a linha atual do `claude agents`. auto: quem digita é o Jarbas."""
+def send(item, agent, label=None, text=None, auto=False, slash=False, answers=None):
+    """item: a pendência como o app mostrou; agent: a linha atual do `claude agents`. auto: quem digita é o Jarbas.
+    answers: o diálogo de opções inteiro, [{labels, text}] por pergunta (várias perguntas, várias respostas ou escrita)."""
     sid, since, name = item["sessionId"], item.get("since"), item.get("name")
     entry = {"sessionId": sid, "name": name, "since": since, "label": label, "text": text, "ok": False, "auto": auto}
+    if answers is not None:
+        entry["answers"] = answers
     with _lock:
         try:
             if scope.load().get("paused"):
@@ -99,12 +190,17 @@ def send(item, agent, label=None, text=None, auto=False, slash=False):
             if not turn or sessions.turn_since(turn) != since:
                 raise Refused(i18n.t("The session changed since you opened the question. Refresh the screen."))
 
+            dialog = None
+            if item["source"] == "ask" and (answers is not None or item.get("questions") or (text and label is None)):
+                dialog = _dialog_answers(item, answers if answers is not None else [{"labels": [label] if label else [], "text": text}])
             option = None
-            if label is not None:
+            if label is not None and dialog is None:
                 option = next((o for o in item.get("options", []) if o["label"] == label), None)
                 if option is None:
                     raise Refused(i18n.t("That option no longer exists."))
-            if item["source"] == "ask":
+            if dialog:
+                typed = None
+            elif item["source"] == "ask":
                 if option is None:
                     raise Refused(i18n.t("For this dialog, pick one of the options or answer in the terminal."))
                 typed = None
@@ -117,7 +213,10 @@ def send(item, agent, label=None, text=None, auto=False, slash=False):
                 raise Refused(i18n.t("I could not find this session's terminal."), "terminal")
             vt = terminal.screen(target)
 
-            if item["source"] == "ask":
+            if dialog:
+                entry["typed"] = _type_dialog(target, dialog)
+                ok = _wait(lambda: not (sessions.read_turn(path) or {}).get("ask"))
+            elif item["source"] == "ask":
                 q = (turn["ask"].get("questions") or [{}])[0]
                 if not _ask_on_screen(vt, q.get("question", ""), option["index"], option["raw"]):
                     raise Refused(i18n.t("The dialog on screen is not the one you saw. Answer in the terminal."))

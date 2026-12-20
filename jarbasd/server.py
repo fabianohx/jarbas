@@ -737,7 +737,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(409, {"error": i18n.t("That question changed or already left the list. Refresh the screen.")})
         agent = next((a for a in sessions.list_sessions() if a.get("sessionId") == sid), None)
         try:
-            answer.send(item, agent, label=body.get("label"), text=body.get("text"), slash=item.get("source") == "contexto")
+            answer.send(item, agent, label=body.get("label"), text=body.get("text"), slash=item.get("source") == "contexto", answers=body.get("answers"))
         except answer.Refused as exc:
             return self._json(409, {"error": str(exc)})
         _refresh_now.set()

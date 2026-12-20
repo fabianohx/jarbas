@@ -95,6 +95,29 @@ watch(() => props.focus, (f) => {
 const primary = (p) => p.options.find((o) => p.rule?.label && o.label === p.rule.answer) ?? p.options.find((o) => o.label === p.jarbas?.choice) ?? p.options.find((o) => o.recommended) ?? p.options[0]
 const isJarbas = (p, o) => o === primary(p)
 const isClaude = (p, o) => o.recommended && o !== primary(p)
+
+// diálogo com várias perguntas ou várias respostas: já vem marcado o que o Jarbas escolheria; você confere e manda uma vez
+const suggest = (p) => (p.questions || []).map((q) => {
+  const mine = q.options.filter((o) => o.label === p.jarbas?.choice)
+  const recs = q.options.filter((o) => o.recommended)
+  const pick = q.multi ? [...new Set([...recs, ...mine])] : (mine.length ? mine : recs).slice(0, 1)
+  return pick.map((o) => o.label)
+})
+const picks = ref([]) // [{ labels: [], text: '' }] por pergunta
+watch(() => cur.value && qkey(cur.value), () => { picks.value = suggest(cur.value || {}).map((labels) => ({ labels, text: '' })) }, { immediate: true })
+const has = (qi, label) => picks.value[qi]?.labels.includes(label)
+function pick(qi, label, multi) {
+  const a = picks.value[qi]
+  if (multi) a.labels = has(qi, label) ? a.labels.filter((x) => x !== label) : [...a.labels, label]
+  else { a.labels = [label]; a.text = '' }
+}
+function typed(qi, multi) { if (!multi && picks.value[qi].text.trim()) picks.value[qi].labels = [] }
+const said = (p) => picks.value.map((a, i) => [...p.questions[i].options.filter((o) => a.labels.includes(o.label)).map((o) => o.label), ...(a.text.trim() ? [a.text.trim()] : [])].join(', '))
+const dialogReady = (p) => picks.value.length === p.questions.length && said(p).every(Boolean)
+function sendDialog(p) {
+  if (props.blocked(p) || locked() || !dialogReady(p)) return
+  queue(p, { answers: picks.value.map((a) => ({ labels: a.labels, text: a.text.trim() })) }, said(p).join(' · '))
+}
 const RISK = computed(() => ({ apaga: t('deletes for good'), producao: t('goes to production'), remoto: t('leaves this machine') }))
 const riskOf = (p) => (p.options?.length ? primary(p)?.risk : p.risk) || ''
 const sendText = (p) => (p.yours || !props.sendLabel[p.source] ? t('Send this answer') : props.sendLabel[p.source])
@@ -192,9 +215,11 @@ function onKey(e) {
   if (k === 'arrowright' || k === 'j') step(1)
   else if (k === 'arrowleft' || k === 'k') step(-1)
   else if (!p || !props.canAnswer) return
+  else if (p.questions && k === 'enter' && e.target === document.body) sendDialog(p)
+  else if (p.questions && /^[1-9]$/.test(k)) return
   else if (/^[1-9]$/.test(k) && p.options[+k - 1]) choose(p, p.options[+k - 1])
   else if (k === 'enter' && !p.options.length && p.proposal && e.target === document.body) sendProposal(p)
-  else if (k === 'e') write(p)
+  else if (k === 'e' && !p.questions) write(p)
   else if (k === 'r') reeval(p)
   else if (k === 'd') dismiss(p)
   else if (k === 'o') more.value = !more.value
@@ -247,7 +272,7 @@ onBeforeUnmount(() => {
         <span v-if="riskOf(cur)" class="fq-tag risk">{{ RISK[riskOf(cur)] }}</span>
         <span v-else-if="cur.why" class="fq-tag">{{ cur.why }}</span>
       </div>
-      <h2 :id="`fq-q-${cur.sessionId}`" class="fq-q-big">{{ cur.question }}</h2>
+      <h2 v-if="!cur.questions" :id="`fq-q-${cur.sessionId}`" class="fq-q-big">{{ cur.question }}</h2>
       <p v-if="cur.context" class="fq-ctx">{{ cur.context }}</p>
       <p v-if="blocked(cur)" class="fq-note">{{ t('Answer in the terminal.') }} {{ blocked(cur) }}</p>
 
@@ -259,6 +284,31 @@ onBeforeUnmount(() => {
           <button type="button" class="btn text" @click="writing = false">{{ t('Cancel') }}</button>
         </div>
       </form>
+
+      <!-- várias perguntas ou várias respostas: tudo num cartão, já marcado, e um envio -->
+      <template v-else-if="cur.questions">
+        <div class="fq-dlg">
+          <fieldset v-for="(q, qi) in cur.questions" :key="qi" class="fq-dq">
+            <legend :id="qi === 0 ? `fq-q-${cur.sessionId}` : null">{{ q.question }} <span class="mono">{{ q.multi ? t('several') : t('one') }}</span></legend>
+            <div class="fq-drs">
+              <label v-for="o in q.options" :key="o.label" class="fq-dr" :class="{ on: has(qi, o.label) }">
+                <input :type="q.multi ? 'checkbox' : 'radio'" :name="`fq-d${qi}`" :checked="has(qi, o.label)" :disabled="!!blocked(cur)" @change="pick(qi, o.label, q.multi)" />
+                <span class="fq-drt"><b>{{ o.label }}</b><small v-if="o.effect">{{ o.effect }}</small></span>
+                <span v-if="suggest(cur)[qi]?.includes(o.label)" class="fq-chip jarbas">Jarbas</span>
+                <span v-else-if="o.recommended" class="fq-chip">Claude</span>
+              </label>
+              <label v-if="q.options.length < 9" class="fq-dr" :class="{ on: picks[qi]?.text.trim() }">
+                <input :type="q.multi ? 'checkbox' : 'radio'" :name="`fq-d${qi}`" :checked="!!picks[qi]?.text.trim()" tabindex="-1" disabled />
+                <input v-if="picks[qi]" v-model="picks[qi].text" class="fq-dt" maxlength="500" :placeholder="t('Other answer')" :aria-label="t('Other answer') + ': ' + q.question" :disabled="!!blocked(cur)" @input="typed(qi, q.multi)" />
+              </label>
+            </div>
+          </fieldset>
+        </div>
+        <div class="fq-send">
+          <button type="button" class="btn rec" :disabled="!!blocked(cur) || !dialogReady(cur)" @click="sendDialog(cur)">{{ t('Send answers') }} <kbd class="mono">↵</kbd></button>
+          <span class="mono fq-sum">{{ said(cur).filter(Boolean).join(' · ') }}</span>
+        </div>
+      </template>
 
       <!-- as respostas, lado a lado: um clique manda -->
       <div v-else-if="cur.options.length" class="fq-opts" :style="{ '--cols': cols(cur) }" role="group" :aria-label="t('Answers for {name}', { name: cur.name })">
@@ -318,7 +368,7 @@ onBeforeUnmount(() => {
 
       <div class="fq-acts">
         <button v-if="openKeys.length > 1" type="button" @click="step(1)">{{ t('Skip') }} <kbd class="mono">→</kbd></button>
-        <button v-if="!writing && !blocked(cur) && (cur.options.length || cur.proposal)" type="button" @click="write(cur)">{{ cur.options.length ? t('Other answer') : t('Edit first') }} <kbd class="mono">E</kbd></button>
+        <button v-if="!writing && !blocked(cur) && !cur.questions && (cur.options.length || cur.proposal)" type="button" @click="write(cur)">{{ cur.options.length ? t('Other answer') : t('Edit first') }} <kbd class="mono">E</kbd></button>
         <button type="button" :disabled="!canAnswer || busy === 'r'" @click="reeval(cur)">{{ busy === 'r' ? t('Rereading…') : t('Reevaluate') }} <kbd class="mono">R</kbd></button>
         <button type="button" :disabled="!canAnswer || busy === 'd'" :title="t('Hides this card until the session stops again')" @click="dismiss(cur)">{{ t('Dismiss') }} <kbd class="mono">D</kbd></button>
         <button type="button" :aria-expanded="more" @click="more = !more">{{ t('What the session did') }} <kbd class="mono">O</kbd></button>
@@ -381,6 +431,21 @@ onBeforeUnmount(() => {
 .fq-q-big { margin: 0; font-size: 34px; line-height: 40px; font-weight: 400; letter-spacing: -0.9px; overflow-wrap: anywhere; }
 .fq-ctx { margin: -6px 0 0; max-width: 620px; color: var(--body); line-height: 24px; }
 .fq-note { margin: 0; color: var(--muted); }
+.fq-dlg { display: flex; flex-direction: column; gap: 22px; margin-top: 14px; }
+.fq-dq { border: 0; margin: 0; padding: 0; min-width: 0; }
+.fq-dq legend { padding: 0; font-weight: 500; font-size: 17px; line-height: 23px; margin-bottom: 8px; }
+.fq-dq legend .mono { font-size: 11px; font-weight: 400; color: var(--muted); margin-left: 6px; }
+.fq-drs { border: 1.5px solid var(--line); border-radius: 16px; overflow: hidden; }
+.fq-dr { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 12px 16px; border-top: 1px solid var(--rule); cursor: pointer; }
+.fq-dr:first-child { border-top: 0; }
+.fq-dr.on { background: var(--tint); }
+.fq-dr input[type='checkbox'], .fq-dr input[type='radio'] { margin: 3px 0 0; width: 16px; height: 16px; accent-color: var(--orange); }
+.fq-drt { display: flex; flex-direction: column; gap: 2px; }
+.fq-drt b { font-weight: 500; }
+.fq-drt small { color: var(--text-2); font-size: 14px; line-height: 19px; }
+.fq-dt { grid-column: 2 / 4; width: 100%; background: transparent; border: 0; border-bottom: 1px dashed var(--line); color: var(--ink); font: inherit; padding: 2px 0; }
+.fq-dt:focus { outline: none; border-bottom-color: var(--orange); }
+.fq-sum { font-size: 12px; color: var(--muted); }
 .fq-opts { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 12px; }
 .fq-opt { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; text-align: left; background: var(--paper); border: 1.5px solid var(--line); border-radius: 16px; padding: 16px; font: inherit; color: var(--ink); cursor: pointer; min-height: 132px; }
 .fq-opt:hover:not(:disabled) { border-color: var(--quiet); background: var(--card-hi); }

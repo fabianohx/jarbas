@@ -110,6 +110,26 @@ def gate(question, choice, claude, session_id=None):
     return ""
 
 
+def dialog_pick(p):
+    """Diálogo com várias perguntas ou várias respostas: as recomendadas pelo Claude em cada pergunta, se todas passam
+    pela trava. ([{labels, text}], "") ou (None, motivo)."""
+    choice, picks = (p.get("jarbas") or {}).get("choice"), []
+    agreed = False
+    for q in p["questions"]:
+        recs = [o for o in q["options"] if o.get("recommended")][: None if q.get("multi") else 1]
+        if not recs:
+            return None, i18n.t("Claude did not mark a recommended option")
+        for o in recs:
+            why = gate(q["question"], o["label"], o, p["sessionId"])
+            if why:
+                return None, why
+        agreed = agreed or any(_norm(choice) == _norm(o["label"]) for o in recs)
+        picks.append({"labels": [o["label"] for o in recs], "text": ""})
+    if not agreed:
+        return None, i18n.t("Jarbas did not pick what Claude recommended")
+    return picks, ""
+
+
 def partial_answer(p):
     """De perto, pergunta que mistura decisões com algo seu: a resposta só das decisões, com o aviso do que fica com você.
     "" se não há parte segura (a mesma trava fixa vale para o texto que o Haiku escreveu)."""
@@ -155,6 +175,13 @@ def proposals(state, retry=False):
         close = p.get("deperto") and not j.get("safe")
         if not (p.get("answerable") and (j.get("safe") or close)):
             continue
+        if p.get("questions"):  # várias perguntas ou várias respostas: as recomendadas de cada uma, todas pela trava
+            picks, _ = dialog_pick(p)
+            if picks:
+                out.append({"sessionId": p["sessionId"], "session": p["name"], "since": p["since"], "ask": p["question"],
+                            "answer": "; ".join(", ".join(a["labels"]) for a in picks), "answers": picks, "source": p["source"],
+                            "rule": i18n.t(_CLOSE_ASK_RULE if close else "safe and same as Claude's recommendation")})
+            continue
         # de perto e a pergunta junta decisões com algo seu: responde as decisões e avisa o resto (why_not segue a mesma regra)
         part = partial_answer(p)
         if not part and gate(p.get("question"), choice, claude, p["sessionId"]):
@@ -186,9 +213,12 @@ def why_not(p, on=(), hold=None):
     if not j.get("safe") and not p.get("deperto"):
         return i18n.t("the Haiku judged it is yours") + (f" ({p['why']})" if p.get("why") else "")
     claude = next((o for o in p.get("options", []) if o.get("recommended")), None)
-    if not claude:
+    if p.get("questions"):
+        reason = dialog_pick(p)[1]
+    elif not claude:
         return i18n.t("Claude did not mark a recommended option")
-    reason = gate(p.get("question"), j.get("choice"), claude, p["sessionId"])
+    else:
+        reason = gate(p.get("question"), j.get("choice"), claude, p["sessionId"])
     if reason and not partial_answer(p):
         return reason
     if p["sessionId"] not in on:
@@ -719,7 +749,8 @@ def schedule(state, now=None):
                 continue
             live.add(key)
             job = _scheduled.setdefault(key, {"due": now + (timedelta(0) if pending[key].get("deperto") else wait),
-                                              "answer": d["answer"], "cancelled": False, "close": d.get("close")})
+                                              "answer": d["answer"], "cancelled": False, "close": d.get("close"),
+                                              **({"answers": d["answers"]} if d.get("answers") else {})})
             if job["cancelled"]:
                 continue
             p = pending[key]
@@ -829,6 +860,8 @@ def answer_auto(p, list_fn=None, send_fn=None, now=None):
         kw = {"text": job["answer"] + ("" if close == "parcial" else i18n.t(_NUDGE_GUARD))}
     elif nudge:
         kw = {"text": job["answer"] + i18n.t(_NUDGE_GUARD)}
+    elif job.get("answers"):
+        kw = {"answers": job["answers"]}
     else:
         kw = {"label": job["answer"]}
     try:

@@ -56,26 +56,37 @@ def _explain(r):
             "jarbas": {"choice": j.get("escolha", ""), "why": j.get("porque", ""), "safe": bool(r.get("pode_seguir_sozinho"))}}
 
 
+def _ask_options(q, effects):
+    """As opções de uma pergunta do diálogo; index e raw: a posição e o rótulo no terminal, para escolher a certa."""
+    opts = [o for o in q.get("options", []) if o.get("label")]
+    rec = [o for o in opts if RECOMMENDED.search(o["label"])]
+    return [{"label": RECOMMENDED.sub("", o["label"]).strip(), "recommended": o in rec,
+             "effect": effects.get(_key(o["label"])) or o.get("description", ""),
+             "index": i + 1, "raw": o["label"]} for i, o in enumerate(opts)]
+
+
 def _from_ask(ask, r):
     """Pendência de uma AskUserQuestion: os rótulos vêm do diálogo; o efeito de cada um, do modelo."""
-    q = (ask.get("questions") or [{}])[0]
     effects = {_key(o.get("label")): o.get("efeito", "") for o in (r or {}).get("opcoes", [])}
-    opts = [o for o in q.get("options", []) if o.get("label")]
-    rec = next((o for o in opts if RECOMMENDED.search(o["label"])), None)
-    # index e raw: a posição e o rótulo no diálogo, para escolher a opção certa no terminal
-    options = [{"label": RECOMMENDED.sub("", o["label"]).strip(), "recommended": o is rec,
-                "effect": effects.get(_key(o["label"])) or o.get("description", ""),
-                "index": i + 1, "raw": o["label"]} for i, o in enumerate(opts)]
-    options.sort(key=lambda o: not o["recommended"])
-    more = len(ask.get("questions") or []) - 1
+    qs = [{"question": q.get("question", ""), "header": q.get("header", ""), "multi": bool(q.get("multiSelect")),
+           "options": _ask_options(q, effects)} for q in ask.get("questions") or [{}]]
+    first = qs[0]
+    # a de cima: a recomendada primeiro (o cartão de uma pergunta só de escolha única usa esta lista)
+    options = sorted(first["options"], key=lambda o: not o["recommended"])
+    if len([o for o in options if o["recommended"]]) > 1 and not first["multi"]:
+        for o in options[1:]:
+            o["recommended"] = False
     item = {
-        "question": q.get("question", ""),
+        "question": first["question"],
         "why": (r or {}).get("porque_seu") or i18n.t("open question"),
         "options": options,
-        "context": i18n.t("+{n} more question(s) in the same dialog", n=more) if more > 0 else (r or {}).get("contexto", ""),
+        "context": (r or {}).get("contexto", ""),
         "source": "ask",
-        "answerable": more == 0 and not q.get("multiSelect") and 0 < len(options) <= 9,
+        # o terminal escolhe pelo número: até 9 por pergunta (a resposta escrita usa o número seguinte)
+        "answerable": all(0 < len(q["options"]) <= 9 for q in qs),
     }
+    if len(qs) > 1 or first["multi"]:
+        item["questions"] = qs
     return {**item, **_explain(r or {})}
 
 

@@ -19,4 +19,7 @@ export default {
   'leaves this machine': 'sai desta máquina',
   '{n} more left': 'faltam {n}',
   'It did not go through; I will try again at {time} ({n} of {max}).': 'Não pegou; tento de novo às {time} ({n} de {max}).',
+  several: 'várias',
+  one: 'uma',
+  'Send answers': 'Mandar respostas',
 }
