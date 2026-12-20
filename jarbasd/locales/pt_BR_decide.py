@@ -14,6 +14,7 @@ TEXTS = {
     "The session is working again. Refresh the screen.": "A sessão voltou a trabalhar. Atualize a tela.",
     "The session changed since you opened the question. Refresh the screen.": "A sessão mudou desde que você abriu a pergunta. Atualize a tela.",
     "That option no longer exists.": "Essa opção não existe mais.",
+    "several questions in one dialog: they are yours": "várias perguntas no mesmo diálogo: são suas",
     "Answer every question in the dialog.": "Responda todas as perguntas do diálogo.",
     "This question has too many options for a written answer. Answer in the terminal.": "Esta pergunta tem opções demais para uma resposta escrita. Responda no terminal.",
     "For this dialog, pick one of the options or answer in the terminal.": "Para este diálogo, escolha uma das opções ou responda no terminal.",

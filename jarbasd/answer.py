@@ -191,7 +191,8 @@ def send(item, agent, label=None, text=None, auto=False, slash=False, answers=No
                 raise Refused(i18n.t("The session changed since you opened the question. Refresh the screen."))
 
             dialog = None
-            if item["source"] == "ask" and (answers is not None or item.get("questions") or (text and label is None)):
+            # resposta escrita num diálogo de opções: só sua, pelo app (o Jarbas sozinho só marca opções)
+            if item["source"] == "ask" and (answers is not None or item.get("questions") or (text and label is None and not auto)):
                 dialog = _dialog_answers(item, answers if answers is not None else [{"labels": [label] if label else [], "text": text}])
             option = None
             if label is not None and dialog is None:

@@ -111,23 +111,22 @@ def gate(question, choice, claude, session_id=None):
 
 
 def dialog_pick(p):
-    """Diálogo com várias perguntas ou várias respostas: as recomendadas pelo Claude em cada pergunta, se todas passam
-    pela trava. ([{labels, text}], "") ou (None, motivo)."""
-    choice, picks = (p.get("jarbas") or {}).get("choice"), []
-    agreed = False
-    for q in p["questions"]:
-        recs = [o for o in q["options"] if o.get("recommended")][: None if q.get("multi") else 1]
-        if not recs:
-            return None, i18n.t("Claude did not mark a recommended option")
-        for o in recs:
-            why = gate(q["question"], o["label"], o, p["sessionId"])
-            if why:
-                return None, why
-        agreed = agreed or any(_norm(choice) == _norm(o["label"]) for o in recs)
-        picks.append({"labels": [o["label"] for o in recs], "text": ""})
-    if not agreed:
+    """Diálogo de várias respostas: as recomendadas pelo Claude, se o Jarbas concorda e todas passam pela trava.
+    ([{labels, text}], "") ou (None, motivo). Várias perguntas ficam com você: o Haiku dá uma escolha só por diálogo,
+    então não dá para saber se ele concorda com cada uma."""
+    if len(p["questions"]) > 1:
+        return None, i18n.t("several questions in one dialog: they are yours")
+    q, choice = p["questions"][0], (p.get("jarbas") or {}).get("choice")
+    recs = [o for o in q["options"] if o.get("recommended")][: None if q.get("multi") else 1]
+    if not recs:
+        return None, i18n.t("Claude did not mark a recommended option")
+    if not any(_norm(choice) == _norm(o["label"]) for o in recs):
         return None, i18n.t("Jarbas did not pick what Claude recommended")
-    return picks, ""
+    for o in recs:
+        why = gate(q["question"], o["label"], o, p["sessionId"])
+        if why:
+            return None, why
+    return [{"labels": [o["label"] for o in recs], "text": ""}], ""
 
 
 def partial_answer(p):

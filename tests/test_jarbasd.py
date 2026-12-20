@@ -3144,9 +3144,22 @@ class DialogoTest(unittest.TestCase):
             with self.assertRaises(answer.Refused):
                 answer._dialog_answers(item, bad)
 
-    def test_age_usa_as_recomendadas_de_cada_pergunta(self):
+    def test_age_so_responde_uma_pergunta_que_ele_concorda(self):
         from jarbasd import decide
-        item = {**self._item(self.QS), "jarbas": {"choice": "Banana", "safe": True}}
-        self.assertEqual(decide.dialog_pick(item), ([{"labels": ["Banana"], "text": ""}, {"labels": ["Red"], "text": ""}], ""))
-        sem = self._item([self.QS[0], {**self.QS[1], "options": [{"label": "Red"}, {"label": "Blue"}]}])
-        self.assertIsNone(decide.dialog_pick({**sem, "jarbas": {"choice": "Banana", "safe": True}})[0])
+        dois = {**self._item(self.QS), "jarbas": {"choice": "Banana", "safe": True}}
+        self.assertIsNone(decide.dialog_pick(dois)[0])  # várias perguntas: suas
+        uma = {**self._item(self.QS[:1]), "jarbas": {"choice": "Banana", "safe": True}}
+        self.assertEqual(decide.dialog_pick(uma), ([{"labels": ["Banana"], "text": ""}], ""))
+        self.assertIsNone(decide.dialog_pick({**uma, "jarbas": {"choice": "Apple", "safe": True}})[0])
+
+    def test_jarbas_sozinho_nao_escreve_no_dialogo(self):
+        from jarbasd import answer
+        item = self._item(self.QS[1:])
+        with mock.patch.object(answer.scope, "load", return_value={}), mock.patch.object(answer.scope, "acts", return_value=True), \
+             mock.patch.object(answer.sessionview, "typing", return_value=False), mock.patch.object(answer, "_already_sent", return_value=False), \
+             mock.patch.object(answer, "_log"), mock.patch.object(answer.sessions, "transcript_path", return_value="x"), \
+             mock.patch.object(answer.sessions, "read_turn", return_value={}), mock.patch.object(answer.sessions, "turn_since", return_value="t"), \
+             mock.patch.object(answer, "_type_dialog") as typed:
+            with self.assertRaises(answer.Refused):
+                answer.send(item, {"status": "waiting", "pid": 1}, text="qualquer coisa", auto=True)
+        typed.assert_not_called()
