@@ -358,6 +358,8 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
                 "level": scope_mod.chosen(a, cfg)}  # o escolhido; o efeito (desligado = fora) vem em "scope"
         if projects[sid]:
             base["project"] = {"root": projects[sid], "name": os.path.basename(projects[sid])}
+        if a.get("cwd") and (rb := repo_fn(a["cwd"])):
+            base["branch"] = rb[1]
         base["rules"] = [x["id"] for x in rules if regras_mod.applies(x, a, projects[sid])]
         if base["level"] == "age":
             base["levelAt"] = next((e.get("at") for e in cfg["levels"] if scope_mod._match(a, e)), None)

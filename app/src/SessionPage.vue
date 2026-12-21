@@ -267,6 +267,20 @@ const TERM_FONTS = [['IBM Plex Mono', "'IBM Plex Mono', monospace"], ['SF Mono',
 const termLook = ref({ tema: 'escuro', fonte: 'IBM Plex Mono', tam: 0, ...JSON.parse(localStorage.getItem('jarbas.terminal') || '{}') })
 watch(termLook, (v) => localStorage.setItem('jarbas.terminal', JSON.stringify(v)), { deep: true })
 const lookOpen = ref(false)
+// iPhone: tocar no terminal abre em tela cheia (como no Rex); lá dentro o toque volta a ser "digitar"
+const narrow = window.matchMedia('(max-width: 720px)')
+const full = ref(false)
+function tapTerm() {
+  if (narrow.matches && !full.value) {
+    full.value = true
+    requestAnimationFrame(() => { if (termEl.value) termEl.value.scrollTop = termEl.value.scrollHeight })
+    return
+  }
+  typing.value ? keyIn.value?.focus() : startTyping()
+}
+function closeFull() { stopTyping(); full.value = false }
+watch(full, (on) => document.documentElement.classList.toggle('term-full-on', on))
+onBeforeUnmount(() => document.documentElement.classList.remove('term-full-on'))
 const termVars = computed(() => {
   const th = TERM_THEMES.find(([k]) => k === termLook.value.tema) || TERM_THEMES[0]
   const f = TERM_FONTS.find(([k]) => k === termLook.value.fonte) || TERM_FONTS[0]
@@ -361,7 +375,13 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
             <button v-else type="button" class="btn rec" @click="emit('explain', pending)">{{ t('Answer') }}</button>
           </span>
         </section>
-        <div class="term" :class="['t-' + termLook.tema, { hide: pane !== 'agora', typing }]" :style="termVars" @focusout="(e) => { if (!e.currentTarget.contains(e.relatedTarget)) stopTyping() }">
+        <div class="term" :class="['t-' + termLook.tema, { hide: pane !== 'agora', typing, full }]" :style="termVars" @focusout="(e) => { if (!e.currentTarget.contains(e.relatedTarget)) stopTyping() }">
+          <div v-if="full" class="term-top">
+            <button type="button" class="term-back" :aria-label="t('Close full screen')" @pointerdown.prevent @click="closeFull">
+              <svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true"><path d="M8 1.5 1.8 8 8 14.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+            <span class="term-name">{{ session.name }}</span>
+          </div>
           <div class="term-head">
             <span class="term-dot" :style="{ background: session.state === 'espera' ? '#ff5900' : session.state === 'trabalhando' ? '#7fd18b' : '#8b8b8b' }"></span>
             <span class="mono">{{ t('terminal · live') }} · {{ session.apiWait ? t('waiting for the API') : STATE_LABEL[session.state] }}</span>
@@ -398,7 +418,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
             </div>
           </div>
           <input v-if="canAnswer" ref="keyIn" class="term-in" :aria-label="t('Keys for the session terminal')" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" @keydown="onKey" @input="onInput" />
-          <div ref="termEl" class="term-body mono" @click="typing ? keyIn?.focus() : startTyping()">
+          <div ref="termEl" class="term-body mono" :title="full ? '' : t('Tap to open full screen')" @click="tapTerm">
             <template v-if="view?.screen?.length">
               <div v-for="(l, i) in view.screen" :key="i" class="tl" :class="{ dim: l.dim, rule: /^\s*─{8,}/.test(l.t), box: BOX.test(l.t), mark: /^\s*[❯⏺●✻※*]\s/.test(l.t) }">{{ l.t || ' ' }}<span v-if="typing && i === caretAt" class="caret"></span></div>
             </template>

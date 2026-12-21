@@ -206,6 +206,19 @@ async function setLevel(s, l) {
     levelWant.value = rest
   }
 }
+// Reavaliar direto da lista: relê a parada atual no modo de agora
+const rereading = ref({})
+const rowNote = ref({}) // o que o Jarbas disse ao reavaliar (por que retomou ou não)
+async function reevalRow(s) {
+  const id = s.sessionId
+  rereading.value = { ...rereading.value, [id]: true }
+  rowNote.value = { ...rowNote.value, [id]: null }
+  try {
+    const r = await post('/api/reevaluate', { sessionId: id }, { retry: true })
+    rowNote.value = { ...rowNote.value, [id]: r.note ? { text: r.note } : null }
+  } catch (e) { rowNote.value = { ...rowNote.value, [id]: { text: e.message, err: true } } }
+  rereading.value = { ...rereading.value, [id]: false }
+}
 // Feito fala por sessionId
 const levelOf = (sid) => { const s = sessions.value.find((x) => x.sessionId === sid); return s ? lvl(s) : '' }
 const setLevelOf = (sid, l) => { const s = sessions.value.find((x) => x.sessionId === sid); if (s) setLevel(s, l) }
@@ -244,7 +257,10 @@ const SES_GROUPS = computed(() => [['espera', t('Waiting for you')], ['trabalhan
 const LEVEL_LABEL = computed(() => ({ age: t('Act'), avisa: t('Watch'), fora: t('Ignored'), ignorada: t('ignored folder') }))
 const groupOf = (s) => (where(s) !== 'atua' ? 'fora' : ['espera', 'trabalhando'].includes(s.state) ? s.state : 'parada')
 const sessionGroups = computed(() => SES_GROUPS.value.map(([key, label]) => ({ key, label, items: sessions.value.filter((s) => groupOf(s) === key) })).filter((g) => g.items.length))
-const projectOf = (s) => s.project?.name || (s.cwd || '').split('/').filter(Boolean).pop() || ''
+// Onde a sessão está: só o ícone da pasta e a branch; a pasta abre com o mouse na linha (ou toque no ícone)
+const dirName = (s) => (s.cwd || '').split('/').filter(Boolean).pop() || ''
+const MAIN_BRANCHES = ['dev', 'main', 'master']
+const dirOpen = ref({})
 
 const sessionsSummary = computed(() => {
   const count = (w) => sessions.value.filter((s) => where(s) === w).length
@@ -426,7 +442,10 @@ onBeforeUnmount(() => {
               <div class="sg-body">
                 <div class="sg-top">
                   <button type="button" class="name-btn sg-name" :aria-label="t('Open session {name}', { name: s.name })">{{ s.name }}</button>
-                  <span v-if="projectOf(s)" class="mono sg-proj" :title="tilde(s.cwd)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z" /></svg>{{ projectOf(s) }}</span>
+                  <span v-if="s.cwd" class="mono sg-where">
+                    <button type="button" class="sg-dir" :class="{ open: dirOpen[s.sessionId] }" :title="tilde(s.cwd)" :aria-label="t('Folder {path}', { path: tilde(s.cwd) })" :aria-expanded="!!dirOpen[s.sessionId]" @click.stop="dirOpen = { ...dirOpen, [s.sessionId]: !dirOpen[s.sessionId] }"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z" /></svg><span>/{{ dirName(s) }}</span></button>
+                    <span v-if="s.branch" class="sg-br" :class="{ feat: !MAIN_BRANCHES.includes(s.branch) }" :title="s.branch"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="7" r="2" /><path d="M6 7v10M18 9c0 5-12 3-12 8" /></svg><span>{{ s.branch }}</span></span>
+                  </span>
                   <span v-if="showNow(s)" class="mono sg-tag">{{ ago(s.startedAt || s.since) }}</span>
                   <span v-if="s.conflict" class="mono sg-tag warn" :title="t('Same folder and branch ({branch}) as {others}', { branch: s.conflict.branch, others: s.conflict.with.join(', ') })">{{ t('same branch') }}</span>
                   <span v-if="s.circles" class="mono sg-tag warn" :title="`${s.circles.what}: ${s.circles.error}`">{{ t('going in circles') }}</span>
@@ -435,9 +454,18 @@ onBeforeUnmount(() => {
                 </div>
                 <p v-if="s.apiWait" class="sg-line warn">{{ t('Waiting for the API · retrying in {time}', { time: s.apiWait }) }}</p>
                 <p v-else-if="s.line" class="sg-line">{{ s.line }}</p>
+                <p v-if="rowNote[s.sessionId]" class="sg-line" :class="{ warn: rowNote[s.sessionId].err }" role="status">{{ rowNote[s.sessionId].text }}</p>
                 <p v-if="showNow(s)" class="mono sg-meta"><template v-if="nowOf(s, ago).act">{{ nowOf(s, ago).act }}<br></template>{{ [nowOf(s, ago).left, nowOf(s, ago).you].filter(Boolean).join(' · ') }}</p>
               </div>
-              <span class="mono sg-lvl" :class="lvl(s)">{{ LEVEL_LABEL[lvl(s)] }}</span>
+              <span class="sg-acts">
+                <span v-if="lvl(s) === 'avisa' || lvl(s) === 'age'" class="seg sg-seg" role="group" :aria-label="t('Jarbas mode in this session')">
+                  <button v-for="[k, lb] in LEVELS" :key="k" type="button" class="mono" :class="[k, { on: lvl(s) === k }]" :aria-pressed="lvl(s) === k" :disabled="!me.canAnswer" @click.stop="setLevel(s, k)">{{ lb }}</button>
+                </span>
+                <span v-else class="mono sg-lvl" :class="lvl(s)">{{ LEVEL_LABEL[lvl(s)] }}</span>
+                <button v-if="where(s) === 'atua'" type="button" class="sg-reeval" :class="{ busy: rereading[s.sessionId] }" :disabled="!me.canAnswer || rereading[s.sessionId]" :aria-label="t('Reevaluate {name}', { name: s.name })" :title="t('Reevaluate')" @click.stop="reevalRow(s)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7" /><path d="M21 3v6h-6" /></svg>
+                </button>
+              </span>
             </div>
           </div>
         </template>

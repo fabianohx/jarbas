@@ -118,6 +118,8 @@ export default {
   'Ignored: Jarbas does not read or notify. Pick a level to bring it back.': 'Ignorada: o Jarbas não lê nem avisa. Escolha um nível para trazer de volta.',
   'Jarbas ignores this session. Pick Watch or Act below to bring it back.': 'O Jarbas ignora esta sessão. Escolha Observa ou Age abaixo para trazer de volta.',
   'Terminal appearance': 'Aparência do terminal',
+  'Close full screen': 'Fechar tela cheia',
+  'Tap to open full screen': 'Toque para abrir em tela cheia',
   'Theme': 'Tema',
   'Amber': 'Âmbar',
   'High contrast': 'Alto contraste',
