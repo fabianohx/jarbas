@@ -767,9 +767,9 @@ class ScopeRouteTest(unittest.TestCase):
         code, data = self.post({"default": "avisa"}, ok)
         self.assertEqual((code, data["scope"]["default"], self.scope.load()["default"]), (200, "avisa", "avisa"))
         self.assertEqual(self.post({"ignore": "relativo"}, ok)[0], 400)
-        self.assertFalse(self.scope.load()["retry"])  # retomar sozinho começa desligado
-        code, data = self.post({"retry": True}, ok)
-        self.assertEqual((code, data["scope"]["retry"], self.scope.load()["retry"]), (200, True, True))
+        self.assertTrue(self.scope.load()["retry"])  # retomar sozinho começa ligado
+        code, data = self.post({"retry": False}, ok)
+        self.assertEqual((code, data["scope"]["retry"], self.scope.load()["retry"]), (200, False, False))
         self.assertEqual(self.post({"retry": True}, {**ok, "X-Jarbas": "0"})[0], 403)
         code, data = self.post({"paused": True}, ok)  # chave geral
         self.assertEqual((code, data["scope"]["paused"]), (200, True))
@@ -814,7 +814,7 @@ class RetryTest(unittest.TestCase):
         self.assertEqual(self.due(self.ses(error="rate_limit")), ([], []))
         self.assertEqual(self.due(self.ses(scope="fora")), ([], []))
         self.assertEqual(self.due(self.ses(scope="ignorada")), ([], []))
-        self.assertEqual(self.due(self.ses(secs_ago=4000)), ([], []))  # velho: fica com você
+        self.assertEqual([s["sessionId"] for s in self.due(self.ses(secs_ago=4000))[0]], ["r1"])  # velho também: sempre atua
         self.assertEqual(self.due(self.ses(secs_ago=10)), ([], []))  # ainda na espera de 30 s
         self.assertEqual([s["sessionId"] for s in self.due(self.ses())[0]], ["r1"])
 
@@ -838,6 +838,11 @@ class RetryTest(unittest.TestCase):
         s = self.ses("r8", secs_ago=5)  # ainda dentro da espera de 30 s
         self.assertEqual(self.due(s), ([], []))
         self.assertIsNone(self.decide.retry_now(s, False, now=self.now))  # chave desligada
+        real, self.decide.retry = self.decide.retry, lambda s_, now=None: {"ok": True, "sessionId": s_["sessionId"]}
+        try:  # chave ligada: retoma já (antes o parâmetro escondia a função e dava TypeError)
+            self.assertEqual(self.decide.retry_now(s, True, now=self.now), {"ok": True, "sessionId": "r8"})
+        finally:
+            self.decide.retry = real
         rows = [{"at": self.now.isoformat(), "mode": "auto", "sessionId": "r8", "since": f"x{i}", "ok": True} for i in range(3)]
         self.decide.LOG.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
         self.decide._logged = self.decide._auto = None

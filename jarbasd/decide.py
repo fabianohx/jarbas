@@ -335,10 +335,11 @@ def _recent_retries(sid, now, only_retry=False):
     return n
 
 
-def retry_now(s, retry, now=None):
-    """Reavaliar pediu: se essa sessão está parada por erro de conexão, retoma já, sem a espera (o teto vale)."""
+def retry_now(s, on, now=None):
+    """Reavaliar pediu: se essa sessão está parada por erro de conexão, retoma já, sem a espera (o teto vale).
+    on: a chave "Retomar depois de erro de conexão"."""
     now = now or datetime.now(timezone.utc)
-    if not retry or s.get("apiError") not in RETRY_ERRORS or s.get("scope") != "atua" or not s.get("since"):
+    if not on or s.get("apiError") not in RETRY_ERRORS or s.get("scope") != "atua" or not s.get("since"):
         return None
     waits = ajustes.get("retryEsperas")
     if _recent_retries(s["sessionId"], now) >= len(waits):
@@ -353,7 +354,7 @@ def retry_due(state, retry, now=None):
         return [], []
     now = now or datetime.now(timezone.utc)
     due, give_up = [], []
-    waits, window = ajustes.get("retryEsperas"), ajustes.get("retryJanela") * 60
+    waits = ajustes.get("retryEsperas")
     with _lock:
         done = set(_load_auto())
     for s in state.get("sessions", []):
@@ -370,8 +371,6 @@ def retry_due(state, retry, now=None):
                 give_up.append(s)
             else:
                 due.append(s)
-            continue
-        if age > window:
             continue
         n = _recent_retries(s["sessionId"], now)
         if n >= len(waits):

@@ -19,7 +19,6 @@ SPEC = {
     "empurroHora": (5, 0, 30),        # empurrões por sessão, por hora
     "empurroParada": (2, 1, 10),      # empurrões seguidos sem o objetivo andar → chama você
     "retryEsperas": ([30, 120, 300], 5, 3600),  # s antes da 1ª, 2ª e 3ª tentativa de "continua"
-    "retryJanela": (60, 5, 1440),     # min: erro de conexão mais velho que isso fica com você
     "login": (True, None, None),      # entra sozinho em telas locais
     "loginTentativas": (3, 1, 10),
     "loginIntervalo": (10, 1, 240),   # min entre as tentativas

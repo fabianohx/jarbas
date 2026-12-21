@@ -57,7 +57,6 @@ export default {
   'Wait before each attempt': 'Espera antes de cada tentativa',
   '1st, 2nd and 3rd, in seconds. After that, it is up to you.': '1ª, 2ª e 3ª, em segundos. Depois disso, fica com você.',
   'Wait before attempt {n}, in seconds': 'Espera antes da tentativa {n}, em segundos',
-  'Errors older than this stay with you': 'Erro mais velho que isso fica com você',
   'Minutes': 'Minutos',
   'Sign in on its own on local screens': 'Entrar sozinho em telas locais',
   'localhost and *.localhost, in a dedicated Jarbas tab in Chrome.': 'localhost e *.localhost, numa aba própria do Jarbas no Chrome.',

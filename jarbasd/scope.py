@@ -18,7 +18,7 @@ _lock = threading.Lock()
 
 
 def _empty():
-    return {"default": "fora", "levels": [], "ignored": [], "retry": False, "paused": False}
+    return {"default": "fora", "levels": [], "ignored": [], "retry": True, "paused": False}
 
 
 def real(path):
@@ -53,7 +53,7 @@ def load():
     out["default"] = cfg.get("default") if cfg.get("default") in LEVELS else "fora"
     out["levels"] = [e for e in _entries(cfg.get("levels")) if e.get("level") in LEVELS]
     out["ignored"] = [p for p in cfg.get("ignored") or [] if isinstance(p, str) and p.startswith("/")]
-    out["retry"] = cfg.get("retry") is True
+    out["retry"] = cfg.get("retry") is not False  # ligado por padrão: só o "desligar" explícito vale
     out["paused"] = cfg.get("paused") is True
     return out
 
@@ -210,4 +210,4 @@ def public(cfg):
     """O que o app mostra: nível de sessão nova, chaves e pastas ignoradas com ~."""
     home = real("~")
     pretty = lambda p: "~" + p[len(home):] if p == home or p.startswith(home + "/") else p
-    return {"default": cfg["default"], "retry": cfg.get("retry", False), "paused": cfg.get("paused", False), "home": home, "ignored": [{"path": p, "label": pretty(p)} for p in cfg["ignored"]]}
+    return {"default": cfg["default"], "retry": cfg.get("retry", True), "paused": cfg.get("paused", False), "home": home, "ignored": [{"path": p, "label": pretty(p)} for p in cfg["ignored"]]}

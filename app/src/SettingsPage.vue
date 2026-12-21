@@ -32,7 +32,7 @@ const ALWAYS = ['commit', 'push', 'deploy', 'merge', 'rebase', 'delete', 'produc
 // chave: [mínimo, máximo, passo, unidade]
 const NUM = {
   avisoAntes: [0, 600, 10, 's'], esperaTecla: [0, 600, 10, 's'], empurroHora: [0, 30, 1, ''], empurroParada: [1, 10, 1, ''],
-  retryJanela: [5, 1440, 5, 'min'], loginTentativas: [1, 10, 1, ''], loginIntervalo: [1, 240, 5, 'min'],
+  loginTentativas: [1, 10, 1, ''], loginIntervalo: [1, 240, 5, 'min'],
   compact: [10, 95, 5, '%'], circulo: [2, 20, 1, '×'], resumoHora: [0, 23, 1, 'h'],
 }
 
@@ -253,10 +253,6 @@ const PUSH_NOTE = {
                 <span class="aj-chips">
                   <input v-for="(w, i) in v.retryEsperas" :key="i" class="aj-wait" :value="w" inputmode="numeric" :aria-label="t('Wait before attempt {n}, in seconds', { n: i + 1 })" :disabled="!canAnswer" @change="typedWait(i, $event)" />
                 </span>
-              </div>
-              <div class="aj-row" :class="{ dim: !retryOn }">
-                <span class="aj-lab"><b>{{ t('Errors older than this stay with you') }}</b></span>
-                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('retryJanela', -1)">−</button><input :value="v.retryJanela" inputmode="numeric" :aria-label="t('Minutes')" :disabled="!canAnswer" @change="typed('retryJanela', $event)" /><em>min</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('retryJanela', 1)">+</button></span>
               </div>
             </div>
           </section>
