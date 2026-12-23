@@ -7,13 +7,24 @@ import { t, tn } from './i18n.js'
 const props = defineProps({
   sessions: { type: Array, default: () => [] },
   initial: { type: String, default: '' }, // sessionId da sessão de onde o diálogo foi aberto
+  prefill: { type: String, default: '' }, // texto já escrito (a tela do bot abre com "@Nome ")
+  bots: { type: Array, default: () => [] }, // os bots com nome, ligados: "@" no começo sugere
 })
 const emit = defineEmits(['close'])
 
 const first = computed(() => props.sessions.find((s) => s.sessionId === props.initial) ?? null)
 const scope = ref(first.value ? 'initial' : 'all') // initial | pick | all
 const picked = ref([])
-const text = ref('')
+const text = ref(props.prefill)
+// "@" no começo: os bots que casam com o que já foi escrito (o bot roda numa sessão só)
+const mention = computed(() => {
+  const m = text.value.match(/^@([\wÀ-ÿ]*)$/)
+  return m ? props.bots.filter((b) => b.nome.toLowerCase().startsWith(m[1].toLowerCase())).slice(0, 6) : []
+})
+function useBot(b) {
+  text.value = '@' + b.nome + ' '
+  nextTick(() => area.value?.focus())
+}
 const actions = ref(null) // null = ainda escrevendo; lista = plano na tela
 const note = ref('')
 const results = ref(null) // um item por ação, na mesma ordem
@@ -96,8 +107,11 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 
       <textarea ref="area" v-model="text" rows="2" maxlength="2000" :readonly="planning || !!results" :aria-label="t('What should Jarbas do?')"
         :placeholder="t('What should Jarbas do?')" @keydown="onAreaKey"></textarea>
+      <div v-if="mention.length && !planning && !results" class="ak-bots" role="group" :aria-label="t('Bots')">
+        <button v-for="b in mention" :key="b.id" type="button" @click="useBot(b)"><b>@{{ b.nome }}</b><span v-if="b.titulo">{{ b.titulo }}</span></button>
+      </div>
       <div v-if="!planning && !results" class="ak-bar">
-        <span class="ak-hint">{{ t('Jarbas shows the plan before doing anything') }}</span>
+        <span class="ak-hint">{{ bots.length ? t('@ calls a bot · Jarbas shows the plan before doing anything') : t('Jarbas shows the plan before doing anything') }}</span>
         <button type="button" class="ak-send" :aria-label="busy === 'plan' ? t('Thinking…') : t('Send')" :disabled="!canSend" :aria-busy="busy === 'plan'" @click="plan">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
         </button>
@@ -110,14 +124,17 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
         <div v-for="(a, i) in actions" :key="i" class="ak-act">
           <span class="ic" aria-hidden="true">{{ i + 1 }}</span>
           <span class="w">
-            <template v-if="a.type === 'send'">{{ t('Send to {names}', { names: (a.names || []).join(', ') }) }}<q>{{ a.text }}</q></template>
+            <template v-if="a.type === 'bot'">{{ t('@{name} works now in {session}', { name: a.nome, session: a.names[0] }) }}<small>{{ a.modo === 'sombra' ? t('In shadow: shows what it would send, sends nothing') : t('Act: sends it to the session, unless the decision is yours') }}</small><q v-if="a.text">{{ a.text }}</q></template>
+            <template v-else-if="a.type === 'send'">{{ t('Send to {names}', { names: (a.names || []).join(', ') }) }}<q>{{ a.text }}</q></template>
             <template v-else>{{ t('New rule for {where}', { where: a.whereLabel }) }}<small>{{ t('Settings → Rules, starts in shadow') }}</small><q>{{ t('When {quando} → {faca}', { quando: a.quando, faca: a.faca }) }}</q></template>
+            <span v-if="results?.[i]?.bot" class="ak-bot"><q>{{ results[i].bot.mensagem }}</q><small v-if="results[i].bot.motivo">{{ results[i].bot.motivo }}</small><small>{{ results[i].bot.enviada ? t('Sent to the session.') : results[i].bot.porque === 'sombra' ? t('In shadow: not sent.') : t('Left with you: not sent.') }}</small></span>
             <span v-if="results?.[i]" class="ak-res" :class="results[i].ok ? 'ok' : 'bad'" role="status">{{ results[i].ok ? '✓' : '✕' }} {{ results[i].ok ? results[i].label : results[i].error }}</span>
           </span>
           <button v-if="!results" type="button" class="ak-x" :aria-label="t('Remove from the plan')" @click="actions.splice(i, 1)">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </div>
+        <p v-if="busy === 'do' && actions.some((a) => a.type === 'bot')" class="ak-note" role="status">{{ t('The bot is reading the session. This can take a few minutes.') }}</p>
         <span v-if="!results" class="ak-guard">{{ t('Commit, push, delete and production still need you.') }}</span>
         <div class="ak-row">
           <template v-if="results"><button type="button" class="btn rec" @click="emit('close')">{{ t('Done') }}</button></template>
@@ -171,6 +188,13 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 .ak-res.bad { color: var(--err); }
 .ak-x { width: 28px; height: 28px; flex: none; border-radius: 50%; border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
 .ak-x:hover { background: var(--tint); color: var(--ink); }
+.ak-bots { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 6px; }
+.ak-bots button { display: inline-flex; gap: 8px; align-items: baseline; height: 30px; padding: 0 12px; border-radius: 30px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
+.ak-bots button span { color: var(--muted); }
+.ak-bots button:hover { border-color: var(--ink); }
+.ak-bots button:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.ak-bot { display: flex; flex-direction: column; gap: 4px; }
+.ak-bot small { display: block; color: var(--muted); font-size: 13px; }
 .ak-guard { font-size: 12px; color: var(--muted); }
 .ak-row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .ak-row .btn { height: 38px; padding: 0 18px; font-size: 14px; }

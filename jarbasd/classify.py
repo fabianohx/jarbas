@@ -12,7 +12,7 @@ CACHE_PATH = HOME / "cache.json"
 MODEL = "haiku"
 MAX_CHARS = 4000
 WORK_CHARS = 6000
-PROMPT_VERSION = "9"  # muda quando o prompt ou o schema mudam, para não usar resposta velha do cache
+PROMPT_VERSION = "10"  # muda quando o prompt ou o schema mudam, para não usar resposta velha do cache
 SKIP_ENV = "JARBAS_SKIP"  # guarda contra recursão nos hooks
 
 SYSTEM = """Você é o Jarbas, assistente que acompanha as sessões do Claude Code do usuário e explica para ele, em português do Brasil, o que cada sessão parada espera dele.
@@ -43,7 +43,7 @@ falta: o que falta para o objetivo, até 6 itens curtos (até 80 caracteres), na
 atingido: true só se o texto mostra o objetivo inteiro entregue e conferido.
 proximo: o próximo passo concreto em até 90 caracteres. Vazio se atingido.
 proposta: o que o Jarbas mandaria para a sessão, em até 280 caracteres, na voz do usuário, pensando no objetivo e não só na pergunta. Se kind = pergunta: a resposta completa (ex.: "Sim, commita no reloaded. Antes do push, deixa a lista mais visível no tema escuro e roda o teste instável 3 vezes."). Se kind = parada e o objetivo não foi atingido: a instrução para o próximo passo. Junte o que ficou pendente em vez de ignorar. Nunca autorize push, deploy, merge, apagar ou produção se a pergunta não pediu isso. Vazio se kind = concluida e atingido.
-regra: se houver INSTRUÇÕES DO USUÁRIO e a situação do Quando de uma delas aconteceu nesta parada (na última mensagem ou na PERGUNTA ABERTA), o id dela, sem os colchetes. Só uma: a mais específica. Na dúvida, vazio. Se kind = pergunta, a instrução só vale quando o Faça dela responde ESSA pergunta: o que a sessão pede é a situação do Quando. Citar o tema de passagem não basta (ex.: uma instrução sobre subir servidor não vale para "Qual layout: A, B ou C?" nem para "Posso commitar?", mesmo que a mensagem fale do servidor). opcao: com PERGUNTA ABERTA, o rótulo exato da opção que a instrução escolhe (vazio se ela não escolhe nenhuma); sem PERGUNTA ABERTA, vazio. Sem instrução que valha: id e opcao vazios.
+regra: se houver INSTRUÇÕES DO USUÁRIO e a situação do Quando de uma delas aconteceu nesta parada (na última mensagem ou na PERGUNTA ABERTA), o id dela, sem os colchetes. Só uma: a mais específica. Na dúvida, vazio. Se kind = pergunta, a instrução só vale quando o Faça dela responde ESSA pergunta: o que a sessão pede é a situação do Quando. Citar o tema de passagem não basta (ex.: uma instrução sobre subir servidor não vale para "Qual layout: A, B ou C?" nem para "Posso commitar?", mesmo que a mensagem fale do servidor). opcao: com PERGUNTA ABERTA, o rótulo exato da opção que a instrução escolhe (vazio se ela não escolhe nenhuma); sem PERGUNTA ABERTA, vazio. Uma instrução marcada BOT vale quando a situação do Quando aconteceu nesta parada, mesmo que a pergunta seja do usuário (ex.: "Posso commitar?" para um bot que revisa antes do commit): o bot só investiga e o Jarbas não responde por isso. Sem instrução que valha: id e opcao vazios.
 login: se a sessão parou porque precisa que o usuário entre (faça login) numa tela, a URL dessa tela, copiada do texto (ex.: "http://localhost:7703", "https://feat-x.nectar-reloaded.localhost/login"). Se pede login mas não traz a URL (ex.: "faça login na aba do Claude e me diga logado"), escreva "?". Vazio se não for login."""
 
 SCHEMA = {
@@ -118,7 +118,8 @@ def compose(session_name, turn, context=None):
         parts.append("ÚLTIMOS PEDIDOS DO USUÁRIO (mais antigo primeiro):\n<<<\n" + "\n".join(f"- {p}" for p in ctx["prompts"]) + "\n>>>")
     if ctx.get("rules"):
         parts.append("INSTRUÇÕES DO USUÁRIO (valem nesta sessão):\n<<<\n" +
-                     "\n".join(f"- [{r['id']}] Quando: {r['quando']} → Faça: {r['faca']}" for r in ctx["rules"]) + "\n>>>")
+                     "\n".join(f"- [{r['id']}] Quando: {r['quando']} → " + (f"BOT @{r.get('nome') or 'bot'}" + (f" (serve para: {r['proposito']})" if r.get("proposito") else "") + ": investiga e responde por conta própria"
+                                if r.get("agente") else f"Faça: {r['faca']}") for r in ctx["rules"]) + "\n>>>")
     parts += [
              f"PEDIDO DO USUÁRIO:\n<<<\n{(turn.get('prompt') or '')[-WORK_CHARS // 3:]}\n>>>",
              f"O QUE O CLAUDE FEZ ANTES (mais antigo primeiro):\n<<<\n{work[-WORK_CHARS:]}\n>>>",

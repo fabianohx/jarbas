@@ -12,8 +12,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import ajustes, alive, ask, i18n, answer, aprender, artifacts, public, browser, classify, decide, deperto, goals, login, pedidos, preview, push, quota, regras, revisao, scope, servers, sessions, sessionview, summary, terminal, validate
-from .state import build_state
+from . import ajustes, alive, ask, botia, bots, skills, i18n, answer, aprender, artifacts, public, browser, classify, decide, deperto, goals, login, pedidos, preview, push, quota, regras, revisao, scope, servers, sessions, sessionview, summary, terminal, uso, validate
+from .state import _read as read_turn, build_state
 
 REFRESH_S = 10
 LOCAL_HOSTS = {"jarbas.localhost", "localhost", "127.0.0.1"}
@@ -184,6 +184,7 @@ def _review():
 
 def _refresh_forever():
     global _snapshot, _version, _built_from
+    bots.on_done = _refresh_now.set  # o bot terminou: a resposta dele entra na próxima volta
     while True:
         begin = time.monotonic()
         try:
@@ -228,6 +229,7 @@ def _refresh_forever():
                 summary.mark()
                 threading.Thread(target=push.send_all, args=({"title": i18n.t("Daily summary"), "body": summary.text(snap), "tag": "resumo", "url": "/"},),
                                  daemon=True).start()
+            uso.refresh(on_done=_refresh_now.set)  # quanto da semana é de cada bot
             quota_now = snap.get("quota") or {}
             if decide.quota_crossed(quota_now):
                 threading.Thread(target=push.send_all, args=({"title": "Jarbas", "tag": "cota", "url": "/",
@@ -822,7 +824,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise
                 except Exception as exc:  # o Haiku não respondeu
                     return self._json(502, {"error": i18n.t("Jarbas could not read it right now ({error}). Try again.", error=str(exc)[:120])})
-            out = ask.run(body.get("actions"), agents, _deliver)
+            out = ask.run(body.get("actions"), agents, _deliver, read_turn=read_turn)
         except ValueError as exc:
             return self._json(400, {"error": str(exc)})
         _refresh_now.set()
@@ -926,8 +928,18 @@ class Handler(BaseHTTPRequestHandler):
                     raise
                 except Exception as exc:  # o Haiku não respondeu: você escreve Quando e Faça na mão
                     return self._json(502, {"error": i18n.t("Jarbas could not read it right now ({error}). Try again.", error=str(exc)[:120])})
+            if "rascunhoBot" in body or "sugerirSkills" in body:  # a IA monta o bot / acha skills; nada é gravado
+                try:
+                    if "rascunhoBot" in body:
+                        return self._json(200, {"ok": True, "bot": botia.draft_bot(str(body.get("rascunhoBot") or ""))})
+                    raw = body.get("sugerirSkills")
+                    return self._json(200, {"ok": True, **botia.suggest_skills(raw if isinstance(raw, dict) else {})})
+                except ValueError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 — o modelo não respondeu: dá para montar na mão
+                    return self._json(502, {"error": i18n.t("Jarbas could not read it right now ({error}). Try again.", error=str(exc)[:120])})
             if "aprender" in body:
-                aprender.start(int(body.get("aprender") or 0), on_done=_refresh_now.set)
+                aprender.start(int(body.get("aprender") or 0), on_done=_refresh_now.set, bots=body.get("bots") is True)
                 _refresh_now.set()
                 return self._json(202, {"ok": True})
             if body.get("desfazer"):  # linha do diário da revisão diária
@@ -949,6 +961,12 @@ class Handler(BaseHTTPRequestHandler):
                 out = None
             elif body.get("id"):
                 out = regras.update(str(body["id"]), body, agents)
+            elif isinstance(body.get("bot"), dict):  # bot novo com os casos (e as instruções suas que ele assume)
+                if body.get("sugestao") and not aprender.has(str(body["sugestao"])):
+                    raise ValueError(i18n.t("That suggestion was already added or dismissed."))
+                out = regras.add_bot(body, agents)
+                if body.get("sugestao"):
+                    aprender.drop(str(body["sugestao"]), dismiss=False)
             else:
                 if body.get("sugestao") and not aprender.has(str(body["sugestao"])):  # 2º toque antes da tela atualizar
                     raise ValueError(i18n.t("That suggestion was already added or dismissed."))
@@ -1046,6 +1064,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"key": push.vapid()[1], "devices": len(push.subscriptions())})
         if path == "/api/servers":
             return self._json(200, servers_view())
+        if path == "/api/skills":  # as skills instaladas que um bot pode carregar, com o custo em tokens
+            return self._json(200, {"skills": skills.describe()})
+        if path.startswith("/api/bots/"):  # o histórico de um bot: o que ele fez e, em sombra, se você fez igual
+            return self._json(200, {"runs": bots.history(path.rsplit("/", 1)[1], verdict=decide.known_outcome)})
         if path == "/api/whoami":
             kind, who = self._who()
             can = kind == "local" or (kind == "tailnet" and who == owner_login())

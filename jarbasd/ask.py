@@ -1,20 +1,22 @@
 """Ask Jarbas: você escreve um pedido, o Haiku devolve um plano de ações e só depois de você aprovar elas rodam.
 
-Só existem duas ações, validadas aqui (o modelo propõe, este código decide):
+Só existem três ações, validadas aqui (o modelo propõe, este código decide):
 - send: texto digitado em uma ou mais sessões do escopo, pelo mesmo caminho do /api/nudge (que tem as travas);
-- rule: instrução nova (Quando → Faça) em todas / no projeto / na sessão, sempre em sombra.
-Nada de comando de shell, nada além dessas duas, no máximo MAX_ACTIONS por pedido.
+- rule: instrução nova (Quando → Faça) em todas / no projeto / na sessão, sempre em sombra;
+- bot: um bot seu, ligado, roda agora numa sessão só (por "@Nome" ou porque o pedido é o trabalho dele), no modo dele.
+Nada de comando de shell, nada além dessas três, no máximo MAX_ACTIONS por pedido.
 """
 import os
 import re
 
-from . import answer, i18n, regras
+from . import answer, bots, i18n, regras
 from . import scope as scope_mod
 from .classify import call_haiku
 
 MAX_TEXT = 2000
 MAX_ACTIONS = 5
-TYPES = ("send", "rule")
+TYPES = ("send", "rule", "bot")
+MENTION = re.compile(r"^@([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9_]{1,23})\b[\s,:]*(.*)$", re.S)
 _WHERE = ("todas", "projeto", "sessao")
 
 SYSTEM = """You turn a request from the user into a short plan for Jarbas, the assistant that watches the user's Claude Code sessions.
@@ -38,6 +40,7 @@ SCHEMA = {
                 "sessionId": {"type": "string"},
                 "quando": {"type": "string"},
                 "faca": {"type": "string"},
+                "nome": {"type": "string"},
             },
             "required": ["type"],
         }},
@@ -45,6 +48,10 @@ SCHEMA = {
     },
     "required": ["actions"],
 }
+# só entra no prompt quando há bot seu ligado; sem isso o modelo não vê o tipo bot
+BOT_SYSTEM = """
+You may also propose a third kind of action:
+bot: hand the request to one of the user's BOTS (listed below the sessions, each with what it is for and its cases) when the request is clearly the work that bot is for. Fields: type="bot", nome (a bot name from the list), sessionIds (exactly one id from the list), text (what the user asked, for the bot, in the user's words). If the match with a bot is not clear, use send instead. Never invent a bot."""
 
 
 def _flat(s):
@@ -108,6 +115,13 @@ def _action(raw, by_id):
         if not ids or not text:
             return None
         return {"type": "send", "sessionIds": ids, "names": [_label(by_id[i]) for i in ids], "text": text}
+    if kind == "bot":  # "@Nome pedido" ou o Haiku escolheu pelo propósito: o bot roda agora na sessão, no modo dele
+        rule = regras.get(str(raw.get("ruleId") or "")) if raw.get("ruleId") else regras.by_name(raw.get("nome"))
+        ids = list(dict.fromkeys(filter(None, (_resolve(i, by_id) for i in (raw.get("sessionIds") if isinstance(raw.get("sessionIds"), list) else [])))))
+        if not rule or not rule.get("nome") or not rule.get("ligada") or len(ids) != 1:
+            return None
+        return {"type": "bot", "ruleId": rule["id"], "nome": rule["nome"], "sessionIds": ids, "names": [_label(by_id[ids[0]])],
+                "text": _flat(raw.get("text"))[:MAX_TEXT], "modo": "sombra" if rule.get("sombra") else "age"}
     if kind == "rule":
         w = raw.get("where") if isinstance(raw.get("where"), dict) else {}
         tipo = raw.get("onde") or w.get("tipo")
@@ -135,9 +149,17 @@ def _normalize(items, by_id):
     return out
 
 
-def _prompt(text, sessions):
+def _on_bots():
+    """Seus bots ligados, com propósito e casos, para o Haiku escolher pelo trabalho."""
+    rules = {r["id"]: r for r in regras.load()}
+    return [(b, [rules[i]["quando"] for i in b.get("casos", []) if i in rules]) for b in regras.bots() if b.get("nome") and b.get("ligada")]
+
+
+def _prompt(text, sessions, bots_=()):
     lines = "\n".join(f"- id {a['sessionId'][:8]} | name: {_label(a)} | folder: {a.get('cwd') or '?'}" for a in sessions)
-    return (f"Request:\n{text}\n\nSessions in scope:\n{lines}\n\n"
+    listed = "\n".join(f"- {b['nome']}: {_flat(b.get('proposito') or b.get('titulo'))[:200]} | cases: {'; '.join(c[:100] for c in cases[:4])}"
+                       for b, cases in bots_)
+    return (f"Request:\n{text}\n\nSessions in scope:\n{lines}\n\n" + (f"BOTS:\n{listed}\n\n" if listed else "") +
             f"Language: write whereLabel-like text and the note in {i18n.name()}; "
             f"write text, quando and faca in the language of the request.")
 
@@ -153,7 +175,10 @@ def plan(text, scope, agents, caller=call_haiku):
     by_id = {a["sessionId"]: a for a in sessions}
     if not by_id:
         raise ValueError(i18n.t("There are no open sessions."))
-    out = caller(_prompt(text, sessions), system=SYSTEM + f"\nWrite the note in {i18n.name()}.", schema=SCHEMA)
+    if m := MENTION.match(text):
+        return _mention(m.group(1), m.group(2), sessions, by_id)
+    on = _on_bots()
+    out = caller(_prompt(text, sessions, on), system=SYSTEM + (BOT_SYSTEM if on else "") + f"\nWrite the note in {i18n.name()}.", schema=SCHEMA)
     actions = _normalize(out.get("actions"), by_id)
     result = {"actions": actions}
     note = _flat(out.get("note"))[:300]
@@ -164,7 +189,49 @@ def plan(text, scope, agents, caller=call_haiku):
     return result
 
 
-def run(actions, agents, deliver):
+def _mention(name, rest, sessions, by_id):
+    """@Nome no começo do pedido: um bot, numa sessão só, sem passar pelo Haiku."""
+    rule = regras.by_name(name)
+    if not rule:
+        raise ValueError(i18n.t("There is no bot named @{name}.", name=name))
+    if not rule.get("ligada"):
+        raise ValueError(i18n.t("@{name} is off. Turn it on in Bots.", name=rule["nome"]))
+    if len(sessions) != 1:
+        raise ValueError(i18n.t("Pick one session for @{name}.", name=rule["nome"]))
+    return {"actions": [_action({"type": "bot", "ruleId": rule["id"], "sessionIds": [sessions[0]["sessionId"]], "text": rest}, by_id)]}
+
+
+def _bot(a, agent, deliver, read_turn, runner):
+    """Roda o bot já, na sessão. Em sombra, ou quando a decisão é sua, só mostra; em Age manda pelo caminho do /api/nudge."""
+    rule = regras.get(a["ruleId"])
+    label = i18n.t("@{name} in {session}", name=a["nome"], session=a["names"][0])
+    if not rule.get("agente"):  # bot sem Claude: o Faça é o texto
+        out = {"mensagem": rule["faca"], "motivo": "", "fica_comigo": False}
+    else:
+        turn = read_turn(agent["sessionId"]) or {}
+        doc = bots.document(agent, turn) + (f"\n\nPEDIDO DO USUÁRIO AGORA, PARA VOCÊ:\n<<<\n{a['text']}\n>>>" if a["text"] else "")
+        try:
+            out = (runner or bots.run_claude)(rule, agent.get("cwd"), doc, bool(rule.get("sombra")))
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "label": label, "error": str(exc)[:300]}
+    msg, why = out.get("mensagem") or "", out.get("motivo") or ""
+    mine = out.get("fica_comigo") or not msg or answer_never(msg)
+    if rule.get("sombra") or mine:
+        return {"ok": True, "label": label, "bot": {"mensagem": msg, "motivo": why, "enviada": False,
+                                                    "porque": "fica" if mine else "sombra"}}
+    try:
+        deliver(agent, msg)
+    except answer.Refused as exc:
+        return {"ok": False, "label": label, "error": str(exc), "bot": {"mensagem": msg, "motivo": why, "enviada": False}}
+    return {"ok": True, "label": label, "bot": {"mensagem": msg, "motivo": why, "enviada": True}}
+
+
+def answer_never(msg):
+    from .decide import NEGATED, NEVER
+    return bool(NEVER.search(NEGATED.sub(" ", msg)))
+
+
+def run(actions, agents, deliver, read_turn=None, runner=None):
     """Roda as ações aprovadas (revalidadas como no plan, porque o app pode ter editado). deliver(agent, text) é o do /api/nudge."""
     by_id = {a["sessionId"]: a for a in agents if a.get("sessionId")}
     if not isinstance(actions, list) or not actions:
@@ -177,6 +244,8 @@ def run(actions, agents, deliver):
         if not a:
             results.append({"ok": False, "label": i18n.t("Action discarded"),
                             "error": i18n.t("That action is not valid or the session is no longer open.")})
+        elif a["type"] == "bot":
+            results.append(_bot(a, by_id[a["sessionIds"][0]], deliver, read_turn or (lambda sid: None), runner))
         elif a["type"] == "send":
             for sid, name in zip(a["sessionIds"], a["names"]):
                 label = i18n.t("Sent to {name}", name=name)

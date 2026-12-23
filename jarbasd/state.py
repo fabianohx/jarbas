@@ -21,7 +21,9 @@ from . import goals as goals_mod
 from . import login as login_mod
 from . import watch as watch_mod
 from . import quota as quota_mod
+from . import uso as uso_mod
 from . import regras as regras_mod
+from . import bots as bots_mod
 from . import browser as browser_mod
 from . import preview as preview_mod
 from . import sessionview as sessionview_mod
@@ -296,7 +298,7 @@ def _conflicts(rows, roots):
 
 
 def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=None, wait_fn=None, signals_fn=None, watch_fn=None,
-                quota_fn=None, repo_fn=None, shadow_fn=None, preview_fn=None):
+                quota_fn=None, repo_fn=None, shadow_fn=None, preview_fn=None, bot_fn=None):
     list_fn = list_fn or sessions_mod.list_sessions
     watch_fn = watch_fn or _watch
     quota_fn = quota_fn or quota_mod.read
@@ -308,6 +310,7 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
     now = now or datetime.now(timezone.utc)
 
     agents = list_fn()
+    quota_now = quota_fn(agents)
     rules = regras_mod.load()
     projects = {a["sessionId"]: regras_mod.project_of(a.get("cwd")) for a in agents}
     shadow = (shadow_fn or decide_mod.shadow_stats)()
@@ -326,7 +329,8 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
         text, source = goals_mod.anchor(a, sig)
         mine = regras_mod.for_agent(a, projects[a["sessionId"]], rules)
         return {"goal": text, "source": source, "recap": sig.get("recap", ""), "prompts": sig.get("prompts", []),
-                "rules": [{"id": x["id"], "quando": x["quando"], "faca": x["faca"]} for x in mine]}
+                "rules": [{"id": x["id"], "quando": x["quando"], "faca": x["faca"], **({"nome": x.get("nome"), "agente": True, "proposito": (x.get("proposito") or "")[:160]} if x.get("agente") else {})}
+                          for x in mine]}
 
     def wants_model(a):  # fora do escopo nem vai para o Haiku
         t = turns[a["sessionId"]]
@@ -440,6 +444,9 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
         if r and status in {"idle", "waiting"} and (rule := _rule_hit(r, rules, a, projects[sid])):
             mine = pending[n0] if len(pending) > n0 else None
             item = _apply_rule(r, rule, mine)
+            if item and rule.get("agente"):  # bot com agente: a resposta é o que ele devolve, não o Faça
+                item = bots_mod.attach(item, rule, a, turn, base["since"], goal=(goal or {}).get("text") or "",
+                                       hold=quota_mod.held(quota_now), runner=bot_fn)
             if item and mine:
                 pending[n0] = item if item.get("source") != "regra" else {**base, **item}
             elif item:
@@ -462,9 +469,13 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
     decided = [{**d, **decide_mod.outcome(d)} if d.get("mode") == "sombra" else d for d in decided]
     stats = decide_mod.rule_stats()
     return {"generatedAt": now.isoformat(), "pending": pending, "decided": decided, "sessions": listed, "errors": errors,
-            "scope": scope_mod.public(cfg), "quota": quota_fn(agents),
+            "scope": scope_mod.public(cfg), "quota": quota_now,
             "regras": [{**{k: v for k, v in x.items() if k != "vida"}, **stats.get(x["id"], {})}
                        for x in rules],  # as chaves já contadas ficam no servidor
+            "bots": (bots_ := regras_mod.bots()),
+            "prontos": bots_mod.ready(bots_, decide_mod.known_outcome),
+            "uso": uso_mod.share(quota_now, [b["id"] for b in bots_]),
+            "voltaram": [{"id": b["id"], "nome": b.get("nome"), **b["voltou"]} for b in bots_ if b.get("voltou")],
             "aprender": aprender_mod.status(),
             "memoria": {"diario": revisao_mod.diary(), "revisao": revisao_mod._state()},
             "ajustes": {**ajustes_mod.load(), "loginEnv": login_mod.credentials() is not None}}  # só se o .env tem os dois, nunca o valor

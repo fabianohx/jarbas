@@ -7,7 +7,7 @@ from . import ajustes, i18n, sessions, terminal
 
 EVERY_S = 600
 BAR_LINES = 4
-WEEK = re.compile(r"\bWeek\s+(\d{1,3})%(?:\s*↺\s*((?:\d+[dhm])+))?")
+WEEK = re.compile(r"\bWeek\s+(\d{1,3})%(?:\s*↺\s*((?:\d+[dhm])+)(?![\ddhm]*…))?")  # "↺ 16…" (barra cortada): só a %
 UNIT = {"d": 1440, "h": 60, "m": 1}
 
 
@@ -27,14 +27,15 @@ def _active(agent):
 
 
 def read(agents, find=None, screen=None, now=None, active=None):
-    """{"weekly": N} da barra de status mais recente. A barra só se redesenha com atividade, então a de uma sessão parada
+    """{"weekly": N, "renova": minutos} da barra de status mais recente. A barra só se redesenha com atividade, então a de uma sessão parada
     mostra um número velho, até de outra conta (trocou de login: as paradas seguem com o número da antiga). Vale a barra
-    da sessão que respondeu por último; empate: a que falta menos para zerar (↺). None se nenhuma mostra."""
+    da sessão que respondeu por último; empate: a que falta menos para zerar (↺). Se ela veio cortada, sem o ↺, a hora de
+    zerar vem de outra barra da mesma semana. None se nenhuma mostra."""
     now = now or time.monotonic()
     if _last["at"] and now - _last["at"] < EVERY_S:
         return _last["value"]
     find, screen, active = find or terminal.find, screen or terminal.screen, active or _active
-    value, best = None, None
+    bars = []
     for a in agents:
         try:
             t = find(a.get("pid")) if a.get("pid") else None
@@ -44,9 +45,15 @@ def read(agents, find=None, screen=None, now=None, active=None):
         except Exception:
             m = None
         if m:
-            rank = (-active(a), _left(m[1]), -int(m[0]))  # a que respondeu por último; depois menos tempo para zerar
-            if best is None or rank < best:
-                best, value = rank, {"weekly": int(m[0])}
+            bars.append((-active(a), _left(m[1]), -int(m[0])))  # a que respondeu por último; depois menos tempo para zerar
+    value = None
+    if bars:
+        bars.sort()
+        _, left, week = bars[0]
+        if left == float("inf"):
+            # a % só sobe na semana: barra com % maior é de outra conta ou de outra semana. A contagem só desce: a menor é a mais nova
+            left = min(b[1] for b in bars if b[2] >= week)
+        value = {"weekly": -week, **({"renova": left} if left != float("inf") else {})}
     _last.update(at=now, value=value)
     return value
 

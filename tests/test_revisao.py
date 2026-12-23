@@ -78,7 +78,7 @@ class RevisaoTest(unittest.TestCase):
 
     def test_teto_de_8_por_sessao_suas_primeiro(self):
         mine = [regras.add({"quando": f"m{i}", "faca": f"m{i}", "onde": TODAS}, []) for i in range(3)]
-        for i in range(7):
+        for i in range(regras.MAX_PER_SESSION):
             regras.add({"quando": f"j{i}", "faca": f"j{i}", "onde": TODAS}, [], origem="jarbas")
         hits = regras.for_agent({"sessionId": "s"})
         self.assertEqual(len(hits), regras.MAX_PER_SESSION)

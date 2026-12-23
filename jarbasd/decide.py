@@ -163,6 +163,8 @@ def proposals(state, retry=False):
     for p in state.get("pending", []):
         if p.get("rule"):  # instrução sua: ela decide, com as próprias travas em rule_check()
             r = p["rule"]
+            if r.get("agente") and not r.get("answer"):
+                continue  # bot rodando, esperando vaga, com erro ou deixou com você: nada sai desta parada
             out.append({"sessionId": p["sessionId"], "session": p["name"], "since": p["since"], "ask": p["question"],
                         "answer": r["answer"], "source": p["source"], "rule": i18n.t("your instruction: {when}", when=r["quando"]), "ruleId": r["id"]})
             if not r.get("sombra"):
@@ -495,6 +497,12 @@ def judge(answer, reply, claude_text="", ask=""):
     return "diferente"
 
 
+def known_outcome(d):
+    """O veredito já guardado dessa parada, sem ler transcript nem chamar o Haiku (para listas na tela)."""
+    outcome_cache = _outcomes if _outcomes is not None else (json.loads(VERDICTS.read_text()) if VERDICTS.exists() else {})
+    return outcome_cache.get(f"{d.get('sessionId')}|{d.get('since')}")
+
+
 def outcome(d):
     """{"reply", "verdict"} de uma decisão em sombra; verdict "pendente" enquanto você não respondeu."""
     global _outcomes
@@ -677,7 +685,7 @@ def promote_rules():
     As que o Jarbas criou ficam esperando 1 toque seu (Ligar), mesmo com as 3 iguais."""
     stats = rule_stats()
     return [r["id"] for r in regras.load()
-            if r.get("sombra") and r.get("origem") != "jarbas"
+            if r.get("sombra") and r.get("origem") != "jarbas" and not r.get("agente")  # bot com agente: só pelo "Passar a agir"
             and stats.get(r["id"], {}).get("iguais", 0) >= RULE_PROMOTE and regras.promote(r["id"])]
 
 
@@ -793,8 +801,8 @@ def schedule(state, now=None):
             p["autoAt"], p["autoAnswer"] = job["due"].isoformat(), job["answer"]
             if now >= job["due"]:
                 due.append(p)
-        for key in [k for k in _scheduled if k not in live]:
-            _scheduled.pop(key)
+        for key in [k for k in _scheduled if k not in live and not (_scheduled[k]["cancelled"] and k in pending)]:
+            _scheduled.pop(key)  # cancelada fica marcada enquanto a pergunta existir: sair e voltar à vez não a reagenda
     return due
 
 
@@ -828,7 +836,10 @@ def cancel(session_id, since):
         if not job:
             return False
         job["cancelled"] = True
-        return True
+        rule = regras.get(job["ruleId"]) if job.get("ruleId") else None
+    if rule and rule.get("bot") and rule.get("agente"):  # bot agindo e você cancelou: errou, volta para a sombra
+        regras.demote(rule["bot"], {"sessionId": session_id, "answer": job["answer"][:300]})
+    return True
 
 
 def answer_auto(p, list_fn=None, send_fn=None, now=None):

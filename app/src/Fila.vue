@@ -276,6 +276,20 @@ onBeforeUnmount(() => {
       <p v-if="cur.context" class="fq-ctx">{{ cur.context }}</p>
       <p v-if="blocked(cur)" class="fq-note">{{ t('Answer in the terminal.') }} {{ blocked(cur) }}</p>
 
+      <!-- bot da instrução: trabalhando, esperando, deixou com você ou a resposta dele -->
+      <div v-if="cur.rule?.bot" class="fq-bot" role="status">
+        <p class="fq-bot-h">
+          <span class="fq-chip jarbas">@{{ cur.rule.bot }}</span>
+          <span v-if="cur.rule.rodando" class="mono"><span class="fq-bot-spin" aria-hidden="true"></span>{{ t('working on it…') }}</span>
+          <span v-else-if="cur.rule.espera" class="mono">{{ t('waiting: {why}', { why: cur.rule.espera }) }}</span>
+          <span v-else-if="cur.rule.erro" class="mono">{{ t('could not finish: {error}', { error: cur.rule.erro }) }}</span>
+          <span v-else-if="cur.rule.fica" class="mono">{{ t('left it with you: {why}', { why: cur.rule.fica }) }}</span>
+          <span v-else class="mono">{{ cur.rule.sombra ? t('in shadow · would answer') : t('answers') }}</span>
+        </p>
+        <p v-if="cur.rule.nota" class="fq-bot-n">{{ cur.rule.nota }}</p>
+        <p v-if="cur.rule.motivo" class="mono fq-bot-why">{{ cur.rule.motivo }}</p>
+      </div>
+
       <!-- escrever (outra resposta ou editar a proposta) -->
       <form v-if="writing" class="fq-write" @submit.prevent="sendDraft(cur)">
         <textarea ref="draftEl" v-model="draft" rows="4" maxlength="2000" :aria-label="t('Answer for {name}', { name: cur.name })" @keydown.meta.enter.prevent="sendDraft(cur)" @keydown.esc="writing = false"></textarea>
@@ -328,7 +342,7 @@ onBeforeUnmount(() => {
 
       <!-- proposta do Jarbas, instrução sua ou próximo passo -->
       <template v-else-if="cur.proposal">
-        <p class="mono fq-k">{{ cur.rule ? t('Your rule') + (cur.rule.sombra ? ' · ' + t('in shadow') : '') : t('Jarbas proposes sending') }}</p>
+        <p v-if="!cur.rule?.bot" class="mono fq-k">{{ cur.rule ? t('Your rule') + (cur.rule.sombra ? ' · ' + t('in shadow') : '') : t('Jarbas proposes sending') }}</p>
         <blockquote class="fq-prop">{{ cur.proposal }}</blockquote>
         <div class="fq-send">
           <button type="button" class="btn rec" :class="{ armed: armed === PROPOSAL }" :disabled="!!blocked(cur)" @click="sendProposal(cur)">
@@ -351,7 +365,7 @@ onBeforeUnmount(() => {
       </a>
       <div v-if="autoLeft(cur) !== null" class="auto-bar" role="status">
         <span class="mono auto-sec">{{ autoLeft(cur) }}s</span>
-        <span v-if="cur.rule">{{ t('I will send your rule:') }} <b>“{{ cur.autoAnswer }}”</b>.</span>
+        <span v-if="cur.rule">{{ cur.rule.bot ? t('@{name} will send:', { name: cur.rule.bot }) : t('I will send your rule:') }} <b>“{{ cur.autoAnswer }}”</b>.</span>
         <span v-else>{{ t('I will answer') }} <b>“{{ cur.autoAnswer }}”</b>: {{ t('a simple, reversible decision.') }}</span>
         <button type="button" class="auto-cancel" :disabled="!canAnswer" @click="guard(() => cancelAuto(cur))">{{ t('Cancel') }}</button>
       </div>
@@ -474,6 +488,15 @@ onBeforeUnmount(() => {
 .fq-write textarea { width: 100%; box-sizing: border-box; border: 1.5px solid var(--line); border-radius: 14px; padding: 14px; font: inherit; line-height: 24px; color: var(--ink); background: var(--paper); resize: vertical; }
 .fq-write textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .fq-write-a { display: flex; gap: 8px; }
+.fq-bot { display: flex; flex-direction: column; gap: 6px; }
+.fq-bot p { margin: 0; }
+.fq-bot-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.fq-bot-h .mono { display: inline-flex; align-items: center; gap: 8px; }
+.fq-bot-n { border-left: 2px solid var(--orange); padding: 2px 0 2px 12px; color: var(--ink); }
+.fq-bot-why { line-height: 18px; }
+.fq-bot-spin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--orange); animation: fq-bot-spin 0.9s linear infinite; }
+@keyframes fq-bot-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .fq-bot-spin { animation: none; } }
 .fq-acts { display: flex; flex-wrap: wrap; gap: 4px; border-top: 1px solid var(--rule); padding-top: 10px; }
 .fq-acts button { height: 40px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--body); font: inherit; font-size: 14px; cursor: pointer; }
 .fq-acts button:hover:not(:disabled) { background: var(--card); color: var(--ink); }

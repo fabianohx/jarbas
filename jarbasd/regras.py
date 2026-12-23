@@ -6,6 +6,7 @@ numa parada é o Haiku; quem confere que ela existe, está ligada e vale para aq
 """
 import json
 import os
+import re
 import secrets
 import subprocess
 import threading
@@ -14,17 +15,26 @@ from datetime import datetime, timezone
 
 from . import i18n
 from . import scope as scope_mod
+from . import skills as skills_mod
 from .classify import HOME, call_haiku
 
 FILE = HOME / "regras.json"
 MAX_TEXT = 600
 MAX_WHEN = 200
 MAX_DO = 400
+MAX_TITLE = 40
+MAX_LESSONS = 5  # lições do bot: as respostas suas em que ele errou, guardadas no prompt
+MAX_LESSON = 300
+MAX_PURPOSE = 400
+MAX_CASES = 8
 WHERE = ("todas", "projeto", "sessao")
 LIFE = ("usos", "iguais", "diferentes")  # contagens guardadas na própria instrução (sobrevivem ao log zerado)
 KEEP_COUNTED = 300  # chaves de decisões já contadas, por instrução (não conta duas vezes)
 KEEP_VERSIONS = 10
-MAX_PER_SESSION = 8  # teto no prompt do Haiku: suas primeiro, depois as do Jarbas
+MAX_PER_SESSION = 12  # teto no prompt do Haiku: suas primeiro, depois as do Jarbas
+MODELS = ("haiku", "sonnet", "opus")
+CAN = ("arquivos", "comandos", "editar", "navegador")  # o que um bot com agente pode usar além de ler a sessão
+NAME = re.compile(r"^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9_]{1,23}$")
 _lock = threading.Lock()
 _projects = {}  # cwd -> (quando, raiz ou None)
 
@@ -63,30 +73,86 @@ def project_of(cwd, now=None):
     return root
 
 
-def _load():
+def _read():
+    """(instruções, bots) como estão no arquivo."""
     try:
         data = json.loads(FILE.read_text())
-        return [r for r in data.get("regras", []) if isinstance(r, dict) and r.get("id")] if isinstance(data, dict) else []
     except (OSError, ValueError):
-        return []
+        return [], []
+    if not isinstance(data, dict):
+        return [], []
+    ok = lambda xs: [x for x in xs if isinstance(x, dict) and x.get("id")] if isinstance(xs, list) else []
+    return ok(data.get("regras")), ok(data.get("bots"))
 
 
-def _save(rules):
+def _load():
+    return _read()[0]
+
+
+def _save(rules, bots=None):
+    """bots None: ficam os que estão no arquivo (quem só mexe em instrução não precisa ler os bots)."""
+    if bots is None:
+        bots = _read()[1]
     HOME.mkdir(parents=True, exist_ok=True)
     tmp = FILE.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
-        json.dump({"regras": rules}, f, ensure_ascii=False, indent=1)
+        json.dump({"regras": rules, "bots": bots} if bots else {"regras": rules}, f, ensure_ascii=False, indent=1)
     os.replace(tmp, FILE)
 
 
+BOT_FIELDS = ("nome", "titulo", "proposito", "agente", "skills", "licoes")
+
+
+def _view(r, by_bot):
+    """O caso com o que é do bot: persona, agente, skills, lições e onde. Liga só se os dois ligam; sombra se um dos dois."""
+    b = by_bot.get(r.get("bot"))
+    if not b:
+        return r
+    out = {k: v for k, v in r.items() if k not in BOT_FIELDS}
+    out.update({k: b[k] for k in BOT_FIELDS if b.get(k)})
+    out.update(onde=b["onde"], ligada=bool(b.get("ligada") and r.get("ligada")), sombra=bool(b.get("sombra") or r.get("sombra")))
+    return out
+
+
+def _bot_view(b, rules):
+    """O bot chamado pelo nome (@Nome no Falar com o Jarbas), sem caso: a tarefa é o propósito, com os casos de contexto."""
+    cases = [r for r in rules if r.get("bot") == b["id"] and not r.get("arquivada")]
+    if b.get("agente"):
+        lines = "".join(f"\n- Quando {r['quando']}: {r['faca']}" for r in cases)
+        do = (b.get("proposito") or "Faça o que o usuário pedir.") + (f"\nSeus casos:{lines}" if lines else "")
+    else:
+        do = cases[0]["faca"] if cases else (b.get("proposito") or "")
+    return {**{k: b[k] for k in BOT_FIELDS if b.get(k)}, "id": b["id"], "bot": b["id"], "onde": b["onde"],
+            "ligada": bool(b.get("ligada")), "sombra": bool(b.get("sombra")),
+            "quando": "o usuário chamou você pelo nome", "faca": do}
+
+
 def load():
+    """As instruções, cada caso de bot já com os campos do bot."""
     with _lock:
-        return _load()
+        rules, bots_ = _read()
+    by_bot = {b["id"]: b for b in bots_}
+    return [_view(r, by_bot) for r in rules]
+
+
+def bots():
+    """Os bots como estão guardados, cada um com os ids dos casos."""
+    with _lock:
+        rules, bots_ = _read()
+    return [{**b, "casos": [r["id"] for r in rules if r.get("bot") == b["id"]]} for b in bots_]
 
 
 def get(rule_id):
-    return next((r for r in load() if r["id"] == rule_id), None)
+    """O caso (com o bot) ou, se o id é de um bot, o bot chamado pelo nome."""
+    with _lock:
+        rules, bots_ = _read()
+    by_bot = {b["id"]: b for b in bots_}
+    r = next((x for x in rules if x["id"] == rule_id), None)
+    if r:
+        return _view(r, by_bot)
+    b = by_bot.get(rule_id)
+    return _bot_view(b, rules) if b else None
 
 
 def applies(rule, agent, project=None):
@@ -158,32 +224,163 @@ def _texts(body):
     return when, do
 
 
+def _name(raw, bots_, own_id=None):
+    """A persona do bot (@Sensato): sem o @, única entre os bots (sem diferença de maiúscula). "" = sem nome."""
+    name = str(raw or "").strip().lstrip("@").strip()
+    if not name:
+        return ""
+    if not NAME.match(name):
+        raise ValueError(i18n.t("The bot name goes from 2 to 24 letters, digits or _, starting with a letter."))
+    if any(b["id"] != own_id and (b.get("nome") or "").lower() == name.lower() for b in bots_):
+        raise ValueError(i18n.t("There is already a bot named @{name}.", name=name))
+    return name
+
+
+def _agent(raw):
+    """O agente do bot: {modelo, pode}. None = o Faça é o texto mandado (sem Claude)."""
+    if not raw:
+        return None
+    if not isinstance(raw, dict) or raw.get("modelo") not in MODELS:
+        raise ValueError(i18n.t("Choose the bot's model."))
+    pode = raw.get("pode") or []
+    if not isinstance(pode, list) or any(x not in CAN for x in pode):
+        raise ValueError(i18n.t("Unknown tool for the bot."))
+    return {"modelo": raw["modelo"], "pode": [x for x in CAN if x in pode]}
+
+
+def _title(raw):
+    """A tarefa do bot em poucas palavras ("Revisor antes do commit"): o que aparece ao lado do @nome. Corta na palavra."""
+    text = " ".join(str(raw or "").split())
+    return text if len(text) <= MAX_TITLE else text[:MAX_TITLE + 1].rsplit(" ", 1)[0][:MAX_TITLE]
+
+
+def by_name(name):
+    """O bot chamado pelo nome, como o get de um id de bot."""
+    name = str(name or "").lstrip("@").lower()
+    b = next((x for x in bots() if name and (x.get("nome") or "").lower() == name), None)
+    return get(b["id"]) if b else None
+
+
+def _set(d, key, value):
+    if value:
+        d[key] = value
+    else:
+        d.pop(key, None)
+
+
+def _bot_fields(b, body, bots_):
+    """Aplica no bot o que veio (nome, titulo, proposito, agente, skills, licao, licoes). True se mudou modelo ou ferramentas."""
+    if "nome" in body:
+        _set(b, "nome", _name(body["nome"], bots_, b["id"]))
+    if "titulo" in body:
+        _set(b, "titulo", _title(body["titulo"]))
+    if "proposito" in body:
+        text = " ".join(str(body.get("proposito") or "").split())
+        if len(text) > MAX_PURPOSE:
+            raise ValueError(i18n.t("What the bot is for goes up to {max} characters.", max=MAX_PURPOSE))
+        _set(b, "proposito", text)
+    if "skills" in body:
+        try:
+            _set(b, "skills", skills_mod.clean(body["skills"]))
+        except ValueError:
+            raise ValueError(i18n.t("That skill is not installed.")) from None
+    if lesson := " ".join(str(body.get("licao") or "").split())[:MAX_LESSON]:
+        b["licoes"] = [x for x in b.get("licoes", []) if x != lesson][-(MAX_LESSONS - 1):] + [lesson]
+    if isinstance(body.get("licoes"), list):  # tirar lição: a lista que fica
+        keep = [str(x) for x in body["licoes"]]
+        _set(b, "licoes", [x for x in b.get("licoes", []) if x in keep])
+    if "agente" in body:
+        agent = _agent(body["agente"])
+        if agent != b.get("agente"):  # outro modelo ou outras ferramentas: a prova recomeça
+            _set(b, "agente", agent)
+            return True
+    return False
+
+
+def _new_bot(body, bots_, onde, sombra, now=None):
+    b = {"id": "b" + secrets.token_hex(4), "onde": onde, "ligada": True, "sombra": sombra,
+         "criada": (now or datetime.now(timezone.utc)).isoformat()}
+    if sombra:
+        b["sombraEm"] = b["criada"]
+    _bot_fields(b, body, bots_)
+    return b
+
+
+def _case(when, do, onde, origem, now, **extra):
+    return {"id": "r" + secrets.token_hex(4), "quando": when, "faca": do, "onde": onde, "ligada": True, "origem": origem,
+            "criada": (now or datetime.now(timezone.utc)).isoformat(), **extra}
+
+
 def add(body, agents, now=None, origem="voce"):
-    """origem: \"voce\" (o app) ou \"jarbas\" (a revisão diária); nunca vem do corpo do pedido."""
+    """Uma instrução. {bot: id}: um caso novo desse bot (começa em sombra). Com nome ou agente: um bot de um caso.
+    origem: "voce" (o app) ou "jarbas" (a revisão diária); nunca vem do corpo do pedido."""
     when, do = _texts(body)
-    rule = {"id": "r" + secrets.token_hex(4), "texto": " ".join(str(body.get("texto") or "").split())[:MAX_TEXT],
-            "quando": when, "faca": do, "onde": _where(body.get("onde"), agents), "ligada": True,
-            "sombra": body.get("sombra") is not False, "origem": origem,
-            "criada": (now or datetime.now(timezone.utc)).isoformat()}
     with _lock:
-        rules = _load()
-        if any((r.get("quando"), r.get("faca"), r.get("onde")) == (when, do, rule["onde"]) for r in rules):
+        rules, bots_ = _read()
+        b = None
+        if body.get("bot"):
+            b = next((x for x in bots_ if x["id"] == str(body["bot"])), None)
+            if b is None:
+                raise ValueError(i18n.t("That bot no longer exists."))
+            rule = _case(when, do, b["onde"], origem, now, sombra=body.get("sombra") is not False, bot=b["id"])
+        else:
+            rule = _case(when, do, _where(body.get("onde"), agents), origem, now, sombra=body.get("sombra") is not False,
+                         texto=" ".join(str(body.get("texto") or "").split())[:MAX_TEXT])
+            if body.get("nome") or body.get("agente"):  # o bot leva o modo; o caso nasce provado
+                b = _new_bot(body, bots_, rule["onde"], rule["sombra"], now)
+                bots_.append(b)
+                rule.update(bot=b["id"], sombra=False)
+        if any((r.get("quando"), r.get("faca"), r.get("onde"), r.get("bot")) == (when, do, rule["onde"], rule.get("bot")) for r in rules):
             raise ValueError(i18n.t("That instruction already exists."))
         rules.append(rule)
-        _save(rules)
-    return rule
+        _save(rules, bots_)
+        return _view(rule, {x["id"]: x for x in bots_})
+
+
+def add_bot(body, agents, now=None):
+    """{bot: {nome, titulo, proposito, agente, skills, onde, sombra}, casos: [{quando, faca}], assumir: [ids de instruções suas]}:
+    o bot e os casos numa gravação só. As assumidas voltam a ser instruções soltas se o bot for apagado."""
+    raw = body.get("bot") if isinstance(body.get("bot"), dict) else {}
+    cases = body.get("casos") if isinstance(body.get("casos"), list) else []
+    take = [str(x) for x in body.get("assumir") or [] if isinstance(body.get("assumir"), list)]
+    if len(cases) > MAX_CASES:
+        raise ValueError(i18n.t("A bot has up to {max} cases.", max=MAX_CASES))
+    with _lock:
+        rules, bots_ = _read()
+        b = _new_bot(raw, bots_, _where(raw.get("onde") or {"tipo": "todas"}, agents), raw.get("sombra") is not False, now)
+        if not b.get("nome"):
+            raise ValueError(i18n.t("Give the bot a name."))
+        new = [_case(*_texts(c if isinstance(c, dict) else {}), b["onde"], "voce", now, sombra=False, bot=b["id"]) for c in cases]
+        taken = [r for r in rules if r["id"] in take and not r.get("bot")]
+        if not new and not taken:
+            raise ValueError(i18n.t("The bot needs at least one case."))
+        for r in taken:
+            r.update(bot=b["id"], assumida=True)
+        bots_.append(b)
+        _save(rules + new, bots_)
+        return {**b, "casos": [r["id"] for r in taken + new]}
 
 
 def update(rule_id, body, agents):
-    """{ligada} | {sombra: false} | {quando, faca, texto?, onde?}. Mudar o texto volta para a sombra."""
+    """Num caso ou instrução: {ligada} | {sombra} | {quando, faca, texto?, onde?} (mudar o texto volta o caso para a sombra).
+    Num bot (ou num caso, para o bot dele): {nome, titulo, proposito, agente, skills, licao, licoes, onde}; num bot, {ligada, sombra} é o modo."""
     with _lock:
-        rules = _load()
-        r = next((x for x in rules if x["id"] == rule_id), None)
-        if r is None:
+        rules, bots_ = _read()
+        b = next((x for x in bots_ if x["id"] == rule_id), None)
+        r = None if b else next((x for x in rules if x["id"] == rule_id), None)
+        if r is None and b is None:
             raise ValueError(i18n.t("That instruction no longer exists."))
-        if "ligada" in body:
-            r["ligada"] = body["ligada"] is True
-        if "quando" in body or "faca" in body:
+        if r is not None:
+            b = next((x for x in bots_ if x["id"] == r.get("bot")), None)
+            if b is None and (body.get("nome") or body.get("agente")):  # instrução solta que vira bot
+                b = _new_bot({}, bots_, r["onde"], bool(r.get("sombra")), None)
+                bots_.append(b)
+                r.update(bot=b["id"], sombra=False)
+        mode = r if r is not None else b
+        was = b is not None and b.get("sombra")
+        if b is not None and _bot_fields(b, body, bots_):
+            b["sombra"] = True
+        if r is not None and ("quando" in body or "faca" in body):
             when, do = _texts({**r, **body})
             if (when, do) != (r["quando"], r["faca"]):
                 _new_version(r)
@@ -191,20 +388,54 @@ def update(rule_id, body, agents):
             if "texto" in body:
                 r["texto"] = " ".join(str(body.get("texto") or "").split())[:MAX_TEXT]
         if "onde" in body:
-            r["onde"] = _where(body["onde"], agents)
+            (b if b is not None else r)["onde"] = _where(body["onde"], agents)
+        if "ligada" in body:
+            mode["ligada"] = body["ligada"] is True
         if body.get("sombra") is False:  # depois do texto: "Ligar direto" ao editar vale
-            r["sombra"] = False
-        _save(rules)
-        return r
+            mode["sombra"] = False
+        elif body.get("sombra") is True:
+            mode["sombra"] = True
+        if b is not None and b.get("sombra") and not was:  # a prova da sombra do bot recomeça
+            b["sombraEm"] = datetime.now(timezone.utc).isoformat()
+            b.pop("adiado", None)
+        if b is not None and r is None and isinstance(body.get("adiado"), int) and body["adiado"] >= 0:  # "Ainda não" na faixa
+            b["adiado"] = body["adiado"]
+        if b is not None and r is None and ("voltou" in body or not b.get("sombra")):  # "Entendi" ou voltou a agir: o aviso sai
+            b.pop("voltou", None)
+        _save(rules, bots_)
+        by_bot = {x["id"]: x for x in bots_}
+        return _view(r, by_bot) if r is not None else {**b, "casos": [x["id"] for x in rules if x.get("bot") == b["id"]]}
 
 
 def remove(rule_id):
+    """Apaga a instrução, ou o bot com os casos dele (as instruções que ele assumiu voltam a ser soltas, em sombra)."""
     with _lock:
-        rules = _load()
+        rules, bots_ = _read()
+        if any(b["id"] == rule_id for b in bots_):
+            for r in rules:
+                if r.get("bot") == rule_id and r.get("assumida"):
+                    del r["bot"], r["assumida"]
+                    r["sombra"] = True
+            _save([r for r in rules if r.get("bot") != rule_id], [b for b in bots_ if b["id"] != rule_id])
+            return
         left = [r for r in rules if r["id"] != rule_id]
         if len(left) == len(rules):
             raise ValueError(i18n.t("That instruction no longer exists."))
-        _save(left)
+        _save(left, bots_)
+
+
+def demote(bot_id, info):
+    """O bot agia e você cancelou a resposta dele: volta para a sombra (a prova recomeça) e avisa no "Para você"."""
+    with _lock:
+        rules, bots_ = _read()
+        b = next((x for x in bots_ if x["id"] == bot_id), None)
+        if b is None or b.get("sombra"):
+            return False
+        now = datetime.now(timezone.utc).isoformat()
+        b.update(sombra=True, sombraEm=now, voltou={"at": now, **info})
+        b.pop("adiado", None)
+        _save(rules, bots_)
+        return True
 
 
 def promote(rule_id):

@@ -98,6 +98,29 @@ button { font: inherit; }
 .live { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .live i { width: 8px; height: 8px; border-radius: 4px; background: var(--ink); }
 .live.off i { background: var(--quiet); }
+/* itens que só a barra da esquerda (Mac largo) ou a de baixo (iPhone) mostram */
+.nav-x, .nav-sep, .nav-more-w { display: none; }
+.nav-more-w { position: relative; }
+.nav-menu { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 16; display: flex; flex-direction: column; min-width: 200px; padding: 6px;
+  background: var(--paper); border: 1px solid var(--rule); border-radius: 14px; box-shadow: 0 12px 32px var(--shade); }
+.nav-menu button { text-align: left; height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: none; color: var(--ink); font: inherit; cursor: pointer; }
+.nav-menu button:hover, .nav-menu button:focus-visible { background: var(--card); outline: none; }
+
+/* Mac largo: o menu vira a barra da esquerda (mockup Bots, 21/12) */
+@media (min-width: 1181px) {
+  body { padding-left: 232px; }
+  .top { position: fixed; top: 0; bottom: 0; left: 0; z-index: 10; width: 232px; height: auto; padding: 24px 12px 20px;
+    flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 20px; border-bottom: 0; border-right: 1px solid var(--rule); background: var(--paper); }
+  .top .brand { padding: 0 12px 8px; }
+  .top > .set-btn, .top > .ask-btn { display: none; }
+  .tabs { flex-direction: column; align-items: stretch; gap: 2px; }
+  .tab { height: 40px; padding: 0 12px; border-radius: 10px; justify-content: space-between; }
+  .tab:not(.on):hover { background: var(--card); }
+  .nav-x { display: inline-flex; color: var(--body); }
+  .nav-sep { display: block; height: 1px; background: var(--rule); margin: 12px 4px; }
+  .nav-x .ask-kbd { display: inline; }
+  .top .live { margin-top: auto; padding: 0 12px; flex-wrap: wrap; white-space: normal; }
+}
 
 /* Corpo */
 .main {
@@ -252,10 +275,17 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
   .brand svg { width: 28px; height: 28px; }
   .brand span { font-size: 17px; }
   .live { font-size: 11px; }
-  .tabs { order: 3; width: calc(100% + 40px); margin: 0 -20px; padding: 4px 20px 4px; gap: 6px; overflow-x: auto; scrollbar-width: none; }
-  .tab { padding: 0 16px; gap: 8px; border-color: var(--rule); }
-  .tab.on { border-color: var(--ink); }
-  .tab .n { font-size: 12px; }
+  /* iPhone: a barra de baixo (Para você, Sessões, Bots, Feito, Mais) */
+  .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0;
+    padding: 6px 4px calc(env(safe-area-inset-bottom) + 6px); background: var(--paper); border-top: 1px solid var(--rule); }
+  .tab { height: 48px; padding: 0 2px; gap: 2px; flex-direction: column; justify-content: center; border: 0; border-radius: 12px; font-size: 12.5px; line-height: 16px; color: var(--muted); }
+  .tab.on { background: none; color: var(--ink); font-weight: 500; }
+  .tab .n { font-size: 11px; line-height: 14px; }
+  .tab.on .n { padding: 0 7px; }
+  .nav-more-w { display: block; }
+  .nav-more { width: 100%; }
+  .nav-menu { right: 4px; }
+  .fq-toast { bottom: calc(env(safe-area-inset-bottom) + 76px) !important; }
   .live:not(.off) { display: none; }
   .scope-word { display: none; }
   .scope-btn { height: 36px; padding: 0 12px 0 10px; }

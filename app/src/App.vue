@@ -1,8 +1,10 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AskJarbas from './AskJarbas.vue'
+import BotsPage from './BotsPage.vue'
 import Feito from './Feito.vue'
 import Fila from './Fila.vue'
+import BotPronto from './BotPronto.vue'
 import SessionPage from './SessionPage.vue'
 import SettingsPage from './SettingsPage.vue'
 import ServersPage from './ServersPage.vue'
@@ -298,17 +300,24 @@ watch([scopeOpen, sessionOpen], ([sc, so]) => { document.body.style.overflow = s
 
 // Para você · Feito · Sessões: cada aba é uma tela (no Mac e no celular); Servidores abre por Ajustes
 function go(name) {
+  moreOpen.value = false
+  if (name === 'bots') botOpen.value = null
   tab.value = name
   window.scrollTo({ top: 0 })
 }
 
 // a aba e a sessão aberta vão para o endereço (#/decidiu, #/sessoes, #/sessao/<id>): o refresh e o voltar respeitam
-const HASH = { pending: '', decided: 'decidiu', sessions: 'sessoes', servers: 'servidores' }
+const HASH = { pending: '', decided: 'decidiu', sessions: 'sessoes', bots: 'bots', servers: 'servidores' }
+const botOpen = ref(null) // #/bot/<id> ou #/bot/novo
+const botCount = computed(() => (state.value?.bots ?? []).length)
+const moreOpen = ref(false) // iPhone: "Mais" na barra de baixo
+function openBot(id) { botOpen.value = id; window.scrollTo({ top: 0 }) }
 const settingsOpen = ref(false)
 // Ask Jarbas: aberto pelo botão do topo, pelo ⌘K ou pela tela da sessão (que passa a sessão em askInitial)
 const askOpen = ref(false)
 const askInitial = ref('')
-function openAsk(sessionId = '') { askInitial.value = sessionId; askOpen.value = true }
+const askPrefill = ref('')
+function openAsk(sessionId = '', prefill = '') { askInitial.value = sessionId; askPrefill.value = prefill; askOpen.value = true; moreOpen.value = false }
 function onAskKey(e) {
   if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!askOpen.value) openAsk(sessionOpen.value ?? '') }
 }
@@ -323,14 +332,16 @@ function fromHash() {
   serverOpen.value = sv && sv[1] ? decodeURIComponent(sv[1]) : null
   const pd = h.match(/^pedido\/([\w-]+)$/)
   pedidoOpen.value = pd ? pd[1] : null
-  tab.value = m ? 'sessions' : sv || pd ? 'servers' : (Object.keys(HASH).find((k) => HASH[k] === h) ?? 'pending')
+  const bt = h.match(/^bot\/(.+)$/)
+  botOpen.value = bt ? decodeURIComponent(bt[1]) : null
+  tab.value = m ? 'sessions' : sv || pd ? 'servers' : bt ? 'bots' : (Object.keys(HASH).find((k) => HASH[k] === h) ?? 'pending')
 }
 function toHash() {
-  const want = settingsOpen.value ? '#/ajustes' : sessionOpen.value ? `#/sessao/${encodeURIComponent(sessionOpen.value)}` : tab.value === 'servers' && serverOpen.value ? `#/servidores/${encodeURIComponent(serverOpen.value)}` : tab.value === 'servers' && pedidoOpen.value ? `#/pedido/${pedidoOpen.value}` : HASH[tab.value] ? `#/${HASH[tab.value]}` : ''
+  const want = settingsOpen.value ? '#/ajustes' : sessionOpen.value ? `#/sessao/${encodeURIComponent(sessionOpen.value)}` : tab.value === 'servers' && serverOpen.value ? `#/servidores/${encodeURIComponent(serverOpen.value)}` : tab.value === 'servers' && pedidoOpen.value ? `#/pedido/${pedidoOpen.value}` : tab.value === 'bots' && botOpen.value ? `#/bot/${encodeURIComponent(botOpen.value)}` : HASH[tab.value] ? `#/${HASH[tab.value]}` : ''
   if (location.hash !== want) history.pushState(null, '', want || location.pathname + location.search)
 }
 fromHash()
-watch([tab, sessionOpen, settingsOpen, serverOpen, pedidoOpen], toHash)
+watch([tab, sessionOpen, settingsOpen, serverOpen, pedidoOpen, botOpen], toHash)
 
 onMounted(async () => {
   window.addEventListener('popstate', fromHash)
@@ -394,8 +405,21 @@ onBeforeUnmount(() => {
     </a>
     <nav class="tabs" :aria-label="t('Lists')">
       <button type="button" class="tab" :class="{ on: tab === 'pending' }" @click="go('pending')">{{ t('For you') }} <span class="n">{{ pending.length }}</span></button>
-      <button type="button" class="tab" :class="{ on: tab === 'decided' }" @click="go('decided')">{{ t('Handled') }} <span class="n">{{ decided.length }}</span></button>
       <button type="button" class="tab" :class="{ on: tab === 'sessions' }" @click="go('sessions')">{{ t('Sessions') }} <span class="n">{{ sessions.length }}</span></button>
+      <button type="button" class="tab" :class="{ on: tab === 'bots' }" @click="go('bots')">{{ t('Bots') }} <span class="n">{{ botCount }}</span></button>
+      <button type="button" class="tab" :class="{ on: tab === 'decided' }" @click="go('decided')">{{ t('Handled') }} <span class="n">{{ decided.length }}</span></button>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <button type="button" class="tab nav-x" :class="{ on: tab === 'servers' }" @click="go('servers')">{{ t('Servers') }}</button>
+      <button type="button" class="tab nav-x" @click="settingsOpen = true">{{ t('Settings') }}</button>
+      <button type="button" class="tab nav-x" aria-haspopup="dialog" @click="openAsk(sessionOpen ?? '')">{{ t('Ask Jarbas') }} <kbd class="ask-kbd mono">⌘K</kbd></button>
+      <span class="nav-more-w">
+        <button type="button" class="tab nav-more" :class="{ on: tab === 'servers' || moreOpen }" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen">{{ t('More') }}</button>
+        <span v-if="moreOpen" class="nav-menu" role="menu">
+          <button type="button" role="menuitem" @click="go('servers')">{{ t('Servers') }}</button>
+          <button type="button" role="menuitem" @click="moreOpen = false; settingsOpen = true">{{ t('Settings') }}</button>
+          <button type="button" role="menuitem" @click="openAsk(sessionOpen ?? '')">{{ t('Ask Jarbas') }}</button>
+        </span>
+      </span>
     </nav>
     <button type="button" class="scope-btn set-btn" :aria-label="t('Settings')" @click="settingsOpen = true">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>
@@ -419,13 +443,20 @@ onBeforeUnmount(() => {
       <p v-if="me.canAnswer && PUSH_PILL[pushState]" class="fq-notice"><span>{{ PUSH_PILL[pushState] }}</span><button v-if="pushState === 'off'" type="button" class="linkish" @click="enablePush">{{ t('Turn on') }}</button></p>
       <p v-if="pushMsg" class="mono note" role="status">{{ pushMsg }}</p>
       <p v-if="!state || state.warming" class="fq-empty-t">{{ t('Reading the sessions…') }}</p>
-      <Fila v-else :pending="pending" :can-answer="me.canAnswer" :active="tab === 'pending' && !sessionOpen && !scopeOpen && !settingsOpen && !askOpen"
+      <template v-else>
+      <BotPronto v-for="b in state.voltaram ?? []" :key="'v' + b.id + b.at" :back="b" :session-name="(id) => sessions.find((x) => x.sessionId === id)?.name ?? id.slice(0, 8)" :can-answer="me.canAnswer" />
+      <BotPronto v-for="b in state.prontos ?? []" :key="b.id + b.total" :bot="b" :alone="!pending.length" :can-answer="me.canAnswer" />
+      <Fila v-if="pending.length || !(state.prontos?.length || state.voltaram?.length)" :pending="pending" :can-answer="me.canAnswer" :active="tab === 'pending' && !sessionOpen && !scopeOpen && !settingsOpen && !askOpen"
             :ago="ago" :blocked="blocked" :reply="reply" :auto-left="autoLeft" :cancel-auto="cancelAuto" :hide-close="hideClose"
             :send-label="SEND_LABEL" :focus="focus"
             @open-session="showSession" />
+      </template>
     </section>
 
-    <aside v-if="tab !== 'pending'" class="side">
+    <BotsPage v-if="tab === 'bots'" :regras="state?.regras ?? []" :bots="state?.bots ?? []" :sessions="sessions" :retry-on="retryOn" :set-retry="setRetry"
+              :login-on="state?.ajustes?.login !== false" :can-answer="me.canAnswer" :selected="botOpen" :learn="state?.aprender?.bots ?? null" :uso="state?.uso ?? null" @open="openBot" @ask="(text) => openAsk('', text)" />
+
+    <aside v-if="tab === 'decided' || tab === 'sessions'" class="side">
       <Feito v-if="tab === 'decided'" :decided="decided" :learn="state?.aprender ?? null" :can-answer="me.canAnswer"
              :level-of="levelOf" :set-level="setLevelOf" @rules="settingsOpen = true" />
 
@@ -567,7 +598,7 @@ onBeforeUnmount(() => {
                :regras="state?.regras ?? []" :sessions="sessions"
                @close="sessionOpen = null" @ask="openAsk" @explain="(p) => focusOn(p.sessionId)" />
 
-  <AskJarbas v-if="askOpen" :sessions="sessions" :initial="askInitial" @close="askOpen = false" />
+  <AskJarbas v-if="askOpen" :sessions="sessions" :initial="askInitial" :prefill="askPrefill" :bots="(state?.bots ?? []).filter((b) => b.nome && b.ligada)" @close="askOpen = false" />
 
   <SettingsPage v-if="settingsOpen" :ajustes="state?.ajustes ?? null" :quota="state?.quota ?? null" :can-answer="me.canAnswer"
                 :ignored="scopeInfo.ignored" :paused="paused" :set-paused="setPaused" :default-level="defaultLevel" :set-default="setDefault"

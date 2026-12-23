@@ -9,6 +9,7 @@ PROJECTS_DIR = Path(os.environ.get("JARBAS_PROJECTS", Path.home() / ".claude" / 
 TAIL_BYTES = 1_500_000  # o fim do transcript basta: só interessa o último turno
 TAIL_MAX = 24_000_000  # sem mensagem nenhuma na janela (compactação e registros internos enchem o fim): amplia até aqui
 SELF_NAMES = {n for n in os.environ.get("JARBAS_SELF", "jarbas").split(",") if n}
+HIDDEN_PIDS = set()  # os `claude -p` dos bots: aparecem em `claude agents` como sessão, mas são do Jarbas
 
 
 def list_sessions():
@@ -20,7 +21,7 @@ def list_sessions():
     agents = json.loads(out.stdout or "[]")
     alive = []
     for a in agents:
-        if a.get("name") in SELF_NAMES:
+        if a.get("name") in SELF_NAMES or a.get("pid") in HIDDEN_PIDS:
             continue
         if a.get("kind") == "background" and a.get("state") in {"failed", "completed", "stopped"}:
             continue

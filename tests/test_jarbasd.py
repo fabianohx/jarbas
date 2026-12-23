@@ -6,6 +6,7 @@ import shutil
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 from pathlib import Path
 
@@ -1060,6 +1061,15 @@ class AutoAnswerTest(unittest.TestCase):
         self.assertEqual(self.d.schedule(self.state(p, auto=False), now=self.later(120)), [])
         self.assertNotIn("autoAt", p)
 
+    def test_cancelada_continua_cancelada_depois_de_sair_da_vez(self):
+        p = pending_item("c1", "Sigo com os testes locais?", "Sim")
+        self.d.schedule(self.state(p), now=self.t0)
+        self.assertTrue(self.d.cancel("c1", "T1"))
+        self.d.schedule(self.state(pending_item("c1", "Sigo com os testes locais?", "Sim"), auto=False), now=self.later(30))  # saiu da vez
+        p2 = pending_item("c1", "Sigo com os testes locais?", "Sim")
+        self.assertEqual(self.d.schedule(self.state(p2), now=self.later(120)), [])  # voltou: a pergunta ainda é sua
+        self.assertNotIn("autoAt", p2)
+
     def test_cancelar_deixa_com_voce(self):
         p = pending_item("c1", "Sigo com os testes locais?", "Sim")
         self.d.schedule(self.state(p), now=self.t0)
@@ -1637,24 +1647,37 @@ class FleetTest(unittest.TestCase):
         self.assertIn("autoAt", p)
         quota._last.update(at=0.0, value=None)
         v = quota.read([{"pid": 1}], find=lambda pid: ("rex", "B"), screen=lambda t: "  repo │ Week 45% ↺ 3d16h", now=100.0)
-        self.assertEqual(v, {"weekly": 45})
+        self.assertEqual(v, {"weekly": 45, "renova": 3 * 1440 + 16 * 60})
         quota._last.update(at=0.0, value=None)
         decoy = "Week 10% apareceu no texto\n" + "\n".join(f"linha {i}" for i in range(20)) + "\n  repo │ Week 91% ↺ 2d\n"
-        self.assertEqual(quota.read([{"pid": 1}], find=lambda pid: ("rex", "B"), screen=lambda t: decoy, now=100.0), {"weekly": 91})
+        self.assertEqual(quota.read([{"pid": 1}], find=lambda pid: ("rex", "B"), screen=lambda t: decoy, now=100.0)["weekly"], 91)
         quota._last.update(at=0.0, value=None)
         only_text = "Week 10% no meio do texto\n" + "\n".join(f"linha {i}" for i in range(20))
         self.assertIsNone(quota.read([{"pid": 1}], find=lambda pid: ("rex", "B"), screen=lambda t: only_text, now=100.0))
         quota._last.update(at=0.0, value=None)
         bars = {1: "│ Week 64% ↺ 4d12h", 2: "│ Week 8% ↺ 3d15h", 3: "sem barra", 4: "│ Week 5% ↺ 3d16h", 5: "│ Week 12% ↺ 3d15h"}
-        self.assertEqual(quota.read([{"pid": i} for i in bars], find=lambda pid: ("rex", pid), screen=lambda t: bars[t[1]], now=100.0),
-                         {"weekly": 12})
+        self.assertEqual(quota.read([{"pid": i} for i in bars], find=lambda pid: ("rex", pid), screen=lambda t: bars[t[1]], now=100.0)["weekly"], 12)
         quota._last.update(at=0.0, value=None)
         # trocou de conta: a sessão parada ainda mostra a antiga (98%, zera antes); vale a que respondeu por último
         bars = {1: "│ Week 98% ↺ 1d0h", 2: "│ Week 77% ↺ 1d2h"}
         seen = {1: 1000.0, 2: 2000.0}
         self.assertEqual(quota.read([{"pid": i} for i in bars], find=lambda pid: ("rex", pid), screen=lambda t: bars[t[1]],
-                                    now=100.0, active=lambda a: seen[a["pid"]]), {"weekly": 77})
+                                    now=100.0, active=lambda a: seen[a["pid"]])["weekly"], 77)
         quota._last.update(at=0.0, value=None)
+
+    def test_barra_cortada_pega_a_renovacao_de_outra(self):
+        from jarbasd import quota
+        def read(bars):  # {quando respondeu (s): barra}
+            quota._last.update(at=0.0, value=None)
+            v = quota.read([{"pid": i} for i in bars], find=lambda pid: ("rex", pid), screen=lambda t: bars[t[1]], now=100.0,
+                           active=lambda a: float(a["pid"]))
+            quota._last.update(at=0.0, value=None)
+            return v
+        self.assertEqual(read({9600: "│ Week 98% ↺ 16…", 9000: "│ Week 94% ↺ 17h1m", 6000: "│ Week 97% ↺ 16h34m"}),
+                         {"weekly": 98, "renova": 16 * 60 + 34})  # a menor contagem, mesmo de quem respondeu antes
+        self.assertEqual(read({9600: "│ Week 98% ↺ 1d2…", 6000: "│ Week 97% ↺ 1d3h"}), {"weekly": 98, "renova": 27 * 60})
+        self.assertEqual(read({9600: "│ Week 30% ↺ 6…", 6000: "│ Week 98% ↺ 17h0m"}), {"weekly": 30})  # outra conta
+        self.assertEqual(read({9600: "│ Week 98% ↺ 16…"}), {"weekly": 98})
 
     def test_cards_novos_nunca_vao_sozinhos(self):
         from jarbasd import decide
@@ -2586,6 +2609,43 @@ class RegrasTest(unittest.TestCase):
         miss = self.build({**q, "regra": {"id": rule["id"], "opcao": "Outra"}}, {"text": "", "at": "t1", "ask": ask})["pending"][0]
         self.assertNotIn("rule", miss)  # opção que não existe no diálogo: a instrução não responde
 
+    def test_bot_no_estado_roda_em_segundo_plano_e_a_resposta_entra_na_volta_seguinte(self):
+        import threading
+        from jarbasd import bots
+        bots.RUNS.unlink(missing_ok=True)
+        bots._runs = None
+        self.addCleanup(lambda: (bots.RUNS.unlink(missing_ok=True), setattr(bots, "_runs", None), setattr(bots, "on_done", None)))
+        for sombra in (False, True):
+            rule = self.r.add({"quando": f"a sessão perguntar se pode commitar {sombra}", "faca": "Lê o diff.", "onde": {"tipo": "todas"},
+                               "sombra": sombra, "nome": f"Revisor{int(sombra)}", "agente": {"modelo": "sonnet", "pode": ["arquivos"]}}, self.agents)
+            gate, done, seen = threading.Event(), threading.Event(), {}
+            bots.on_done = done.set
+
+            def runner(rule, cwd, doc, shadow):
+                seen["shadow"] = shadow
+                gate.wait(5)
+                return {"mensagem": "Corrige o teste quebrado e roda de novo.", "motivo": "1 teste falha", "fica_comigo": False}
+            q = {**fake_result("pergunta", "Posso commitar?"), "trecho": "", "regra": {"id": rule["id"], "opcao": ""}}
+            turn = {"text": "Posso commitar?", "at": f"t{sombra}", "ask": None}
+
+            def build():
+                return build_state(list_fn=lambda: self.agents[:1], read_fn=lambda sid: turn, classify_fn=lambda *a: q, scope=TODAS(),
+                                   watch_fn=lambda a: {}, signals_fn=lambda a: {}, bot_fn=runner)
+            first = build()
+            p = first["pending"][0]
+            self.assertTrue(p["rule"]["rodando"])
+            self.assertEqual(p["rule"]["bot"], f"Revisor{int(sombra)}")
+            self.assertEqual(self.d.proposals(first), [])  # enquanto o bot trabalha, nada sai
+            gate.set()
+            self.assertTrue(done.wait(5))
+            second = build()
+            p = second["pending"][0]
+            self.assertEqual(p["rule"]["answer"], "Corrige o teste quebrado e roda de novo.")
+            self.assertEqual(seen["shadow"], sombra)
+            out = self.d.proposals(second)
+            self.assertEqual(len(out), 1)
+            self.assertIn("Corrige o teste quebrado", json.dumps(out, ensure_ascii=False))
+
     def item(self, rule, sid="s1", question="Instrução sua: a sessão trouxer Achados", answer=None):
         return {"sessionId": sid, "name": "n-sidebars", "since": "T1", "source": "regra", "answerable": True, "options": [],
                 "question": question, "proposal": rule["faca"],
@@ -2760,6 +2820,76 @@ class AprenderTest(unittest.TestCase):
         self.assertEqual(sugs[1]["onde"], {"tipo": "projeto", "raiz": "/r/omni", "nome": "omni"})
         self.assertEqual(len(sugs[1]["exemplos"]), 3)
 
+    def test_sugerir_bot_agrupa_casos_e_instrucoes(self):
+        import re
+        solta = self.r.add({"quando": "a sessão subir o servidor", "faca": "Abre a tela e confere.", "onde": {"tipo": "todas"}}, [])
+
+        def caller(prompt, system, schema, model, timeout):
+            self.assertIn("Junte no MESMO bot", system)
+            self.assertIn(f"[{solta['id']}] Quando a sessão subir o servidor", prompt)
+            nums = lambda word: [int(n) for n, r in re.findall(r"\[(\d+)\][^\n]*\n    você: ([^\n]*)", prompt) if word in r]
+            base = {"titulo": "Valida a entrega", "proposito": "Conferir antes de eu olhar.", "modelo": "sonnet", "onde": "todas"}
+            return {"bots": [
+                {**base, "nome": "Validador", "pode": ["arquivos", "navegador", "editar"], "assumir": [solta["id"], "rnaoexiste"],
+                 "casos": [{"quando": "a sessão terminar uma tela", "faca": "Roda o loop de validação com frontend-design.", "ids": nums("loop")},
+                           {"quando": "a sessão perguntar se já entrou no Chrome", "faca": "Confere se logou no Chrome.", "ids": nums("logou")[:2]},
+                           {"quando": "a sessão terminar", "faca": "Faz o deploy em produção.", "ids": nums("loop")},
+                           {"quando": "x", "faca": "Só uma vez.", "ids": nums("logou")[:1]}]},
+                {**base, "nome": "validador", "pode": [], "assumir": [], "casos": [{"quando": "q", "faca": "Outro.", "ids": nums("loop")}]},
+                {**base, "nome": "Tem Espaço", "pode": [], "assumir": [], "casos": [{"quando": "q", "faca": "Nome ruim.", "ids": nums("loop")}]},
+                {**base, "nome": "Pouco", "pode": [], "assumir": [], "casos": [{"quando": "q", "faca": "Pouco.", "ids": nums("logou")[:2]}]}]}
+        got = self.a.learn_bots(14, caller=caller, now=self.now, mine=False)["sugestoes"]
+        self.assertEqual([b["nome"] for b in got], ["Validador"])  # mesmo nome, nome inválido e poucas paradas ficam de fora
+        b = got[0]
+        self.assertEqual([c["faca"] for c in b["casos"]], ["Roda o loop de validação com frontend-design.", "Confere se logou no Chrome."])
+        self.assertEqual(([c["vezes"] for c in b["casos"]], b["vezes"]), ([3, 2], 5))
+        self.assertEqual([t["id"] for t in b["assumir"]], [solta["id"]])
+        self.assertEqual(b["agente"], {"modelo": "sonnet", "pode": ["arquivos", "navegador"]})  # editar não vem
+        self.assertTrue(self.a.has(b["id"]))
+        self.assertTrue(self.a.drop(b["id"]))
+        again = self.a.learn_bots(14, caller=caller, now=self.now, mine=False)["sugestoes"]
+        self.assertNotIn(b["id"], [x["id"] for x in again])  # descartado não volta
+
+    def test_rascunho_de_bot_com_ia(self):
+        from jarbasd import botia, skills
+        d = self.tmp / "skills"
+        (d / "impeccable").mkdir(parents=True)
+        (d / "impeccable" / "SKILL.md").write_text("---\ndescription: Design de interface\n---\ncorpo")
+        solta = self.r.add({"quando": "a sessão propuser mudança de layout", "faca": "Faz o mockup primeiro.", "onde": {"tipo": "todas"}}, [])
+        self.r.add_bot({"bot": {"nome": "Revisor"}, "casos": [{"quando": "q", "faca": "f"}]}, [])
+
+        def caller(prompt, system, schema, model, timeout):
+            self.assertEqual(model, "sonnet")
+            self.assertIn("- impeccable: Design de interface", prompt)
+            self.assertIn(f"[{solta['id']}]", prompt)
+            return {"nome": "Designer", "titulo": "Revisa tela", "proposito": "Comparar a tela com o mockup.", "modelo": "sonnet",
+                    "pode": ["arquivos", "navegador", "editar"], "skills": ["impeccable", "naoexiste"], "assumir": [solta["id"], "rx"],
+                    "casos": [{"quando": "Quando a sessão terminar uma tela", "faca": "Compara com o mockup."},
+                              {"quando": "a sessão terminar", "faca": "Dá git push."}]}
+        with mock.patch.object(skills, "DIR", d):
+            out = botia.draft_bot("Quando terminar uma tela, comparar com o mockup.", caller=caller)
+            self.assertEqual((out["nome"], out["skills"], out["agente"]["pode"]), ("Designer", ["impeccable"], ["arquivos", "navegador"]))
+            self.assertEqual(out["casos"], [{"quando": "a sessão terminar uma tela", "faca": "Compara com o mockup."}])
+            self.assertEqual([t["id"] for t in out["assumir"]], [solta["id"]])
+            taken = botia.check_draft({"nome": "revisor", "casos": []}, self.r.load(), self.r.bots())
+            self.assertEqual(taken["nome"], "")  # nome já usado: você dá outro
+            with self.assertRaises(ValueError):
+                botia.draft_bot("   ", caller=caller)
+
+            def pick(prompt, system, schema):
+                return {"instaladas": ["impeccable", "naoexiste"], "busca": "ui review"}
+            fake = json.dumps({"skills": [
+                {"source": "dono/repo", "skillId": "ui-review", "installs": 50},
+                {"source": "spam.surge.sh", "skillId": "x", "installs": 9999},
+                {"source": "dono/repo", "skillId": "impeccable", "installs": 5}]}).encode()
+            asked = []
+            got = botia.suggest_skills({"titulo": "Revisa tela", "proposito": "p", "casos": []}, caller=pick,
+                                       opener=lambda req: asked.append(req.full_url) or fake)
+        self.assertEqual([s["nome"] for s in got["instaladas"]], ["impeccable"])
+        self.assertEqual(got["online"], [{"nome": "ui-review", "fonte": "dono/repo", "instalacoes": 50,
+                                          "comando": "npx skills add dono/repo@ui-review -g -y", "url": "https://skills.sh/dono/repo/ui-review"}])
+        self.assertEqual(asked, ["https://skills.sh/api/search?q=ui%20review"])
+
     def test_descartada_e_existente_nao_voltam(self):
         found = [{"quando": "a", "faca": "Faz um loop de validação com frontend-design.", "onde": "todas", "ids": ["loop"]}]
         data, _ = self.run_with(found)
@@ -2788,7 +2918,7 @@ class AprenderTest(unittest.TestCase):
         self.assertFalse(self.a.drop(sid))  # descartar de novo não quebra: o servidor responde ok
 
     def test_status_e_dias_validos(self):
-        self.assertEqual(self.a.status(), {"sugestoes": []})
+        self.assertEqual(self.a.status(), {"sugestoes": [], "bots": {"sugestoes": []}})
         with self.assertRaises(ValueError):
             self.a.start(10)
 
@@ -3168,3 +3298,364 @@ class DialogoTest(unittest.TestCase):
             with self.assertRaises(answer.Refused):
                 answer.send(item, {"status": "waiting", "pid": 1}, text="qualquer coisa", auto=True)
         typed.assert_not_called()
+
+
+class BotsTest(unittest.TestCase):
+    """Bots: instrução com persona (@nome) e, opcional, agente que investiga antes de responder."""
+
+    def setUp(self):
+        from jarbasd import bots, decide, regras
+        self.r, self.b, self.d = regras, bots, decide
+        for f in (regras.FILE, bots.RUNS, decide.LOG):
+            f.unlink(missing_ok=True)
+        bots._runs = None
+        decide._logged = decide._auto = None
+        decide._rule_cache["key"] = None
+        self.agents = [{"sessionId": "s1", "name": "n-sidebars", "status": "idle", "pid": 11, "cwd": "/p/reloaded2"}]
+
+    def tearDown(self):
+        for f in (self.r.FILE, self.b.RUNS):
+            f.unlink(missing_ok=True)
+        self.b._runs = None
+
+    def bot(self, nome="Revisor", sombra=True, pode=("arquivos",), faca="Lê o diff e diz se está pronto."):
+        return self.r.add({"quando": "a sessão perguntar se pode commitar", "faca": faca, "onde": {"tipo": "todas"},
+                           "sombra": sombra, "nome": nome, "agente": {"modelo": "sonnet", "pode": list(pode)}}, self.agents)
+
+    def test_nome_unico_e_valido(self):
+        b = self.bot("@Revisor")
+        self.assertEqual(b["nome"], "Revisor")
+        self.assertEqual(self.r.by_name("@revisor")["id"], b["bot"])
+        with self.assertRaises(ValueError):
+            self.bot("revisor")  # sem diferença de maiúscula
+        with self.assertRaises(ValueError):
+            self.bot("tem espaço")
+        with self.assertRaises(ValueError):
+            self.r.add({"quando": "q", "faca": "f", "onde": {"tipo": "todas"}, "agente": {"modelo": "gpt"}}, self.agents)
+        with self.assertRaises(ValueError):
+            self.r.add({"quando": "q", "faca": "f", "onde": {"tipo": "todas"}, "agente": {"modelo": "haiku", "pode": ["sudo"]}}, self.agents)
+        plain = self.r.add({"quando": "q", "faca": "f", "onde": {"tipo": "todas"}}, self.agents)
+        self.assertNotIn("nome", plain)
+        self.assertNotIn("agente", plain)
+
+    def test_mudar_ferramentas_volta_para_a_sombra(self):
+        b = self.bot(sombra=False)
+        self.assertFalse(b["sombra"])
+        out = self.r.update(b["id"], {"agente": {"modelo": "sonnet", "pode": ["arquivos", "editar"]}}, self.agents)
+        self.assertTrue(out["sombra"])
+        self.assertEqual(out["agente"]["pode"], ["arquivos", "editar"])
+        out = self.r.update(b["id"], {"nome": ""}, self.agents)
+        self.assertNotIn("nome", out)
+
+    def test_sombra_so_le(self):
+        ag = {"modelo": "opus", "pode": ["arquivos", "comandos", "editar"]}
+        avail, allowed = self.b.tools(ag, shadow=True)
+        self.assertNotIn("Edit", avail)
+        self.assertFalse(any("srv up" in a for a in allowed))
+        avail, allowed = self.b.tools(ag, shadow=False)
+        self.assertIn("Edit", avail)
+        self.assertTrue(any("srv up" in a for a in allowed))
+        self.assertFalse(any("commit" in a or "push" in a for a in allowed))
+        self.assertEqual(self.b.tools({"modelo": "haiku", "pode": []}, shadow=False), ([], []))
+
+    def item(self, rule):
+        return {"question": "Posso commitar?", "source": "texto", "proposal": "x",
+                "rule": {"id": rule["id"], "quando": rule["quando"], "faca": rule["faca"], "sombra": rule["sombra"], "answer": rule["faca"]}}
+
+    def test_resposta_do_agente_vira_a_resposta(self):
+        rule = self.bot()
+        seen = {}
+
+        def runner(rule, cwd, doc, shadow):
+            seen.update(cwd=cwd, doc=doc, shadow=shadow)
+            return {"mensagem": "Corrige o teste quebrado em lista.spec e roda de novo.", "motivo": "o diff quebra 1 teste", "fica_comigo": False}
+        turn = {"prompt": "faz a lista", "text": "Pronto. Posso commitar?"}
+        out = self.b.attach(self.item(rule), rule, self.agents[0], turn, "t1", runner=runner, sync=True)
+        self.assertEqual(out["rule"]["answer"], "Corrige o teste quebrado em lista.spec e roda de novo.")
+        self.assertEqual(out["proposal"], out["rule"]["answer"])
+        self.assertEqual(out["rule"]["bot"], "Revisor")
+        self.assertTrue(seen["shadow"])
+        self.assertEqual(seen["cwd"], "/p/reloaded2")
+        self.assertIn("Posso commitar?", seen["doc"])
+        again = self.b.attach(self.item(rule), rule, self.agents[0], turn, "t1", runner=lambda *a: 1 / 0, sync=True)
+        self.assertEqual(again["rule"]["answer"], out["rule"]["answer"])  # mesma parada: não roda de novo
+        self.b._runs = None
+        self.assertEqual(self.b.history(rule["id"])[0]["status"], "pronto")  # sobrevive a reiniciar
+
+    def test_trava_no_texto_e_fica_comigo_nao_mandam(self):
+        rule = self.bot()
+        turn = {"text": "Posso commitar?"}
+        commit = self.b.attach(self.item(rule), rule, self.agents[0], turn, "t1", sync=True,
+                               runner=lambda *a: {"mensagem": "Pode commitar e dar push.", "motivo": "testes verdes", "fica_comigo": False})
+        self.assertEqual(commit["rule"]["answer"], "")
+        self.assertEqual(commit["rule"]["nota"], "Pode commitar e dar push.")
+        self.assertEqual(commit["proposal"], "")  # o prompt do bot nunca vira proposta
+        mine = self.b.attach(self.item(rule), rule, self.agents[0], turn, "t2", sync=True,
+                             runner=lambda *a: {"mensagem": "2 testes falham.", "motivo": "o commit é seu", "fica_comigo": True})
+        self.assertEqual((mine["rule"]["answer"], mine["rule"]["fica"]), ("", "o commit é seu"))
+        boom = self.b.attach(self.item(rule), rule, self.agents[0], turn, "t3", sync=True, runner=lambda *a: 1 / 0)
+        self.assertIn("division", boom["rule"]["erro"])
+        p = {**boom, "sessionId": "s1", "name": "x", "since": "t3", "answerable": True, "jarbas": {"safe": True, "choice": "Sim"},
+             "options": [{"label": "Sim", "recommended": True, "effect": "segue"}]}
+        self.assertEqual(self.d.proposals({"pending": [p]}), [])  # bot sem resposta: a parada não sai nem pela via segura
+
+    def test_cota_e_teto_por_hora_seguram(self):
+        rule = self.bot()
+        held = self.b.attach(self.item(rule), rule, self.agents[0], {}, "t1", hold="cota a 90%", sync=True, runner=lambda *a: 1 / 0)
+        self.assertEqual(held["rule"]["espera"], "cota a 90%")
+        self.assertEqual(self.b.history(rule["id"]), [])
+        ok = lambda *a: {"mensagem": "segue", "motivo": "", "fica_comigo": False}
+        for i in range(self.b.PER_HOUR):
+            self.b.attach(self.item(rule), rule, self.agents[0], {}, f"h{i}", sync=True, runner=ok)
+        over = self.b.attach(self.item(rule), rule, self.agents[0], {}, "h99", sync=True, runner=ok)
+        self.assertIn("espera", over["rule"])
+
+    def test_bot_com_agente_nao_e_promovido_sozinho(self):
+        rule = self.bot()
+        self.r.fold([(rule["id"], f"k{i}", "iguais", "2026-12-21T10:00:00+00:00") for i in range(5)])
+        self.d._rule_cache["key"] = None
+        self.assertEqual(self.d.promote_rules(), [])
+
+    def test_documento_do_haiku_marca_o_bot(self):
+        doc = classify.compose("s", {"prompt": "p", "work": [], "text": "Posso commitar?"},
+                               {"rules": [{"id": "r1", "quando": "perguntar do commit", "faca": "segredo do prompt", "nome": "Revisor", "agente": True}]})
+        self.assertIn("BOT @Revisor", doc)
+        self.assertNotIn("segredo do prompt", doc)
+
+    def test_titulo_e_volta_para_a_sombra(self):
+        b = self.r.add({"quando": "q", "faca": "f", "onde": {"tipo": "todas"}, "sombra": False, "nome": "Zelador",
+                        "titulo": "  Arruma   o ambiente "}, self.agents)
+        self.assertEqual(b["titulo"], "Arruma o ambiente")
+        self.assertTrue(self.r.update(b["id"], {"sombra": True}, self.agents)["sombra"])
+        self.assertNotIn("titulo", self.r.update(b["id"], {"titulo": ""}, self.agents))
+
+    def test_navegador_em_sombra_so_le_e_eval_nunca(self):
+        shadow = self.b.tools({"pode": ["navegador"]}, True)[1]
+        act = self.b.tools({"pode": ["navegador"]}, False)[1]
+        web = self.b.BROWSER
+        self.assertIn(web + "page_text", shadow)
+        self.assertNotIn(web + "click", shadow)
+        self.assertIn(web + "click", act)
+        for never in ("eval", "file_upload", "upload_image", "batch"):
+            self.assertNotIn(web + never, act)
+        self.assertEqual(self.b._mcp(self.b.tools({"pode": ["arquivos"]}, False)[1]), [])
+        cfg = json.loads(self.b._mcp(act)[1])["mcpServers"]["jarbas-browser"]
+        self.assertEqual(cfg["args"], ["-m", "jarbasd.browser_mcp"])
+
+    def test_bot_com_varios_casos(self):
+        solta = self.r.add({"quando": "a sessão listar achados", "faca": "Confere cada um.", "onde": {"tipo": "todas"}, "sombra": False}, self.agents)
+        b = self.r.add_bot({"bot": {"nome": "Validador", "titulo": "Valida a entrega", "proposito": "Conferir antes de eu olhar.",
+                                    "agente": {"modelo": "sonnet", "pode": ["arquivos"]}, "sombra": False},
+                            "casos": [{"quando": "terminar uma entrega", "faca": "Roda os testes."},
+                                      {"quando": "pedir para subir o servidor", "faca": "Sobe e confere."}],
+                            "assumir": [solta["id"]]}, self.agents)
+        self.assertEqual(len(b["casos"]), 3)
+        views = {v["id"]: v for v in self.r.load()}
+        for cid in b["casos"]:
+            v = views[cid]
+            self.assertEqual((v["nome"], v["agente"]["modelo"], v["bot"], v["sombra"], v["ligada"]), ("Validador", "sonnet", b["id"], False, True))
+        with self.assertRaises(ValueError):  # nome único entre os bots
+            self.r.add_bot({"bot": {"nome": "validador"}, "casos": [{"quando": "q", "faca": "f"}]}, self.agents)
+        with self.assertRaises(ValueError):  # sem caso não vale
+            self.r.add_bot({"bot": {"nome": "Vazio"}, "casos": []}, self.agents)
+        novo = self.r.add({"bot": b["id"], "quando": "perguntar se pode seguir", "faca": "Confere o ciclo."}, self.agents)
+        self.assertTrue(novo["sombra"])  # caso novo prova sozinho
+        self.assertFalse(self.r.get(b["casos"][1])["sombra"])
+        self.r.update(b["casos"][1], {"faca": "Sobe com srv up e abre a tela."}, self.agents)
+        self.assertEqual([self.r.get(c)["sombra"] for c in b["casos"]], [False, True, False])  # só o editado volta
+        self.r.update(b["id"], {"agente": {"modelo": "opus", "pode": ["arquivos"]}}, self.agents)
+        self.assertTrue(all(self.r.get(c)["sombra"] for c in b["casos"]))  # outro modelo: o bot volta inteiro
+        self.r.update(b["id"], {"ligada": False}, self.agents)
+        self.assertEqual(self.r.for_agent(self.agents[0]), [])
+        named = self.r.by_name("@validador")
+        self.assertEqual((named["id"], named["quando"]), (b["id"], "o usuário chamou você pelo nome"))
+        self.assertIn("Quando pedir para subir o servidor: Sobe e confere.", named["faca"])
+        self.r.remove(b["id"])
+        left = self.r.load()
+        self.assertEqual([(x["id"], x.get("bot"), x["sombra"]) for x in left], [(solta["id"], None, True)])  # a assumida volta solta
+        self.assertEqual(self.r.bots(), [])
+
+    def test_limite_e_historico_sao_do_bot(self):
+        b = self.r.add_bot({"bot": {"nome": "Dois", "agente": {"modelo": "haiku", "pode": []}},
+                            "casos": [{"quando": "a", "faca": "x"}, {"quando": "b", "faca": "y"}]}, self.agents)
+        ok = lambda *a: {"mensagem": "segue", "motivo": "", "fica_comigo": False}
+        for i, cid in enumerate(b["casos"]):
+            rule = self.r.get(cid)
+            self.b.attach(self.item(rule), rule, self.agents[0], {}, f"t{i}", sync=True, runner=ok)
+        self.assertEqual(len(self.b.history(b["id"])), 2)
+        from datetime import datetime, timezone
+        with mock.patch.object(self.b, "PER_HOUR", 2), self.b._lock:
+            self.assertIn("@Dois", self.b.blocked(self.r.get(b["casos"][0]), datetime.now(timezone.utc)))
+
+    def test_uso_da_semana_por_bot(self):
+        b = self.r.add_bot({"bot": {"nome": "Caro", "agente": {"modelo": "haiku", "pode": []}}, "casos": [{"quando": "a", "faca": "x"}]}, self.agents)
+        rule = self.r.get(b["casos"][0])
+        now = datetime.now(timezone.utc)
+        for i, (custo, dias) in enumerate([(0.11, 0), (0.04, 2), (0.5, 9)]):  # a de 9 dias fica de fora
+            self.b.attach(self.item(rule), rule, self.agents[0], {"text": f"p{i}"}, f"t{i}", sync=True, now=now - timedelta(days=dias),
+                          runner=lambda *a, c=custo: {"mensagem": "ok", "motivo": "", "fica_comigo": False, "custo": c})
+        self.b.attach(self.item(rule), rule, self.agents[0], {"text": "erro"}, "t9", sync=True, now=now,
+                      runner=lambda *a: (_ for _ in ()).throw(RuntimeError("caiu")))  # erro sem custo conta a rodada
+        from jarbasd import sessions, uso
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        line = lambda mid, days, out=100_000: json.dumps({"type": "assistant", "timestamp": (now - timedelta(days=days)).isoformat(),
+                                                          "message": {"id": mid, "model": "claude-opus-5-5", "usage": {"output_tokens": out}}}) + "\n"
+        log = tmp / "s.jsonl"
+        log.write_text(line("m1", 0) + line("m1", 0) + line("velha", 6.5) + line("m2", 0)[:40])  # repetida, de antes da renovação, pela metade
+        with mock.patch.object(sessions, "PROJECTS_DIR", tmp), mock.patch.object(uso, "FILE", tmp / "uso.json"), mock.patch.object(uso, "_data", None):
+            quota = {"weekly": 43, "renova": 1440}  # a semana começou há 6 dias
+            self.assertIsNone(uso.share(quota, [b["id"]], now=now))  # ainda não leu
+            uso.scan(now)
+            got = uso.share(quota, [b["id"]], now=now)  # sessões 2,00 + bot 0,15
+            self.assertEqual(got["bots"], {b["id"]: {"pct": 3.0, "rodadas": 3}})
+            self.assertEqual((got["semana"], got["renova"], got["sessoes"], got["fator"]), (43, 1440, 40.0, 20.0))
+            log.write_text(line("m1", 0) + line("m1", 0) + line("velha", 6.5) + line("m2", 0, 107_500))  # cresceu: só o novo entra
+            uso.scan(now)
+            self.assertEqual(uso.share(quota, [b["id"]], now=now)["fator"], round(43 / 4.3, 5))
+            self.assertIsNone(uso.share(None, [b["id"]], now=now))  # sem a barra não há % para repartir
+        haiku = {"input_tokens": 2, "cache_creation_input_tokens": 31287, "cache_read_input_tokens": 12222, "output_tokens": 29,
+                 "cache_creation": {"ephemeral_1h_input_tokens": 31287}}
+        self.assertAlmostEqual(uso.weight("claude-haiku-5-5", haiku), 0.00639432)  # o que o claude -p cobrou nessa chamada
+
+    def test_bot_pronto_para_agir(self):
+        b = self.r.add_bot({"bot": {"nome": "Pronto", "agente": {"modelo": "haiku", "pode": []}}, "casos": [{"quando": "a", "faca": "x"}]}, self.agents)
+        self.r.add_bot({"bot": {"nome": "SemClaude"}, "casos": [{"quando": "c", "faca": "z"}]}, self.agents)  # sem agente: nunca entra
+        rule = self.r.get(b["casos"][0])
+        ok = lambda *a: {"mensagem": "segue", "motivo": "", "fica_comigo": False}
+        said = {}
+        verdict = lambda d: said.get(d["since"])
+        for i in range(6):
+            self.b.attach(self.item(rule), rule, self.agents[0], {"text": f"pergunta {i}"}, f"t{i}", sync=True, runner=ok)
+        ready = lambda: self.b.ready(self.r.bots(), verdict)
+        said.update({f"t{i}": {"verdict": "igual", "reply": "segue"} for i in range(4)})
+        self.assertEqual(ready(), [])  # 4 iguais: ainda não
+        said["t4"] = {"verdict": "diferente", "reply": "não"}
+        self.assertEqual(ready(), [])  # 4 de 5: abaixo de 90%
+        said["t5"] = {"verdict": "igual", "reply": "segue"}
+        self.assertEqual(ready(), [])  # 5 de 6
+        said["t4"] = {"verdict": "igual", "reply": "segue"}
+        x = ready()[0]
+        self.assertEqual((x["nome"], x["iguais"], x["total"], len(x["exemplos"])), ("Pronto", 6, 6, 3))
+        self.r.update(b["id"], {"adiado": 6}, self.agents)  # "Ainda não": espera mais 5
+        self.assertEqual(ready(), [])
+        self.r.update(b["id"], {"sombra": False}, self.agents)
+        self.r.update(b["id"], {"sombra": True}, self.agents)  # voltou para a sombra: a prova recomeça
+        bot = self.r.bots()[0]
+        self.assertNotIn("adiado", bot)
+        self.assertTrue(bot["sombraEm"])
+        self.assertEqual(ready(), [])
+
+    def test_bot_agindo_cancelado_volta_para_a_sombra(self):
+        from jarbasd import decide
+        b = self.r.add_bot({"bot": {"nome": "Agente", "agente": {"modelo": "haiku", "pode": []}, "sombra": False},
+                            "casos": [{"quando": "a", "faca": "x"}]}, self.agents)
+        solta = self.r.add({"quando": "q", "faca": "f", "onde": {"tipo": "todas"}, "sombra": False}, self.agents)
+        with mock.patch.dict(decide._scheduled, {("s1", "T1"): {"answer": "Pode seguir.", "cancelled": False, "ruleId": b["casos"][0]},
+                                                 ("s1", "T2"): {"answer": "f", "cancelled": False, "ruleId": solta["id"]}}, clear=True):
+            self.assertTrue(decide.cancel("s1", "T2"))
+            self.assertFalse(self.r.get(solta["id"])["sombra"])  # instrução solta: cancelar não muda o modo
+            self.assertTrue(decide.cancel("s1", "T1"))
+        bot = self.r.bots()[0]
+        self.assertTrue(bot["sombra"])
+        self.assertEqual((bot["voltou"]["sessionId"], bot["voltou"]["answer"]), ("s1", "Pode seguir."))
+        self.r.update(b["id"], {"voltou": None}, self.agents)  # "Entendi"
+        self.assertNotIn("voltou", self.r.bots()[0])
+        self.assertTrue(self.r.bots()[0]["sombra"])
+
+    def test_skills_entram_no_prompt_com_as_travas_por_cima(self):
+        from jarbasd import skills
+        d = Path(TMP) / "skills"
+        (d / "valida").mkdir(parents=True, exist_ok=True)
+        (d / "valida" / "SKILL.md").write_text("---\nname: valida\ndescription: Valida no Chrome\n---\n# Valida\nUse {chaves} e dê git push no fim.\n")
+        (d / "solta").mkdir(exist_ok=True)  # sem SKILL.md: não conta
+        with mock.patch.object(skills, "DIR", d):
+            self.assertEqual([(x["nome"], x["descricao"]) for x in skills.describe()], [("valida", "Valida no Chrome")])
+            with self.assertRaises(ValueError):
+                self.r.add_bot({"bot": {"nome": "Sk", "skills": ["../../etc"]}, "casos": [{"quando": "q", "faca": "f"}]}, self.agents)
+            b = self.r.add_bot({"bot": {"nome": "Sk", "skills": ["valida", "valida"], "agente": {"modelo": "haiku", "pode": []}},
+                                "casos": [{"quando": "q", "faca": "f"}]}, self.agents)
+            self.assertEqual(self.r.bots()[0]["skills"], ["valida"])
+            seen = {}
+
+            class P:
+                pid, returncode = 4242, 0
+
+                def __init__(self, cmd, **kw):
+                    seen["cmd"] = cmd
+
+                def communicate(self, doc, timeout=None):
+                    return json.dumps({"structured_output": {"mensagem": "ok", "motivo": "", "fica_comigo": False}}), ""
+            with mock.patch.object(self.b.subprocess, "Popen", P):
+                self.b.run_claude(self.r.get(b["casos"][0]), "/tmp", "doc", True)
+        system = seen["cmd"][seen["cmd"].index("--system-prompt") + 1]
+        self.assertIn("Use {chaves} e dê git push no fim.", system)
+        self.assertNotIn("description:", system)
+        self.assertLess(system.index("<skill nome=\"valida\">"), system.index("Travas fixas (valem acima"))
+
+    def test_licao_entra_no_prompt_e_sai(self):
+        b = self.bot()
+        for i in range(7):
+            self.r.update(b["id"], {"licao": f"  caso {i}  "}, self.agents)
+        got = self.r.get(b["id"])["licoes"]
+        self.assertEqual(got, [f"caso {i}" for i in range(2, 7)])  # as 5 últimas
+        self.assertIn("- caso 6", self.b._lessons(self.r.get(b["id"])))
+        self.r.update(b["id"], {"licoes": ["caso 3"]}, self.agents)
+        self.assertEqual(self.r.get(b["id"])["licoes"], ["caso 3"])
+        self.assertNotIn("licoes", self.r.update(b["id"], {"licoes": []}, self.agents))
+        self.assertEqual(self.b._lessons(self.r.get(b["id"])), "")
+
+    def test_historico_traz_a_pergunta_e_o_veredito(self):
+        rule = self.bot()
+        self.b.attach(self.item(rule), rule, self.agents[0], {}, "t1", sync=True,
+                      runner=lambda *a: {"mensagem": "segue", "motivo": "ok", "fica_comigo": False})
+        rows = self.b.history(rule["id"], verdict=lambda d: {"reply": "segue", "verdict": "igual"})
+        self.assertEqual((rows[0]["question"], rows[0]["verdict"]), ("Posso commitar?", "igual"))
+
+    def test_arroba_no_falar_com_o_jarbas(self):
+        from jarbasd import ask
+        rule = self.bot()
+        one = {"kind": "sessions", "sessionIds": ["s1"]}
+        two = self.agents + [{"sessionId": "s2", "name": "outra", "cwd": "/p/o"}]
+        plan = ask.plan("@revisor olha o diff antes", one, self.agents, caller=lambda *a, **k: 1 / 0)  # sem Haiku
+        a = plan["actions"][0]
+        self.assertEqual((a["type"], a["nome"], a["text"], a["modo"]), ("bot", "Revisor", "olha o diff antes", "sombra"))
+        with self.assertRaises(ValueError):
+            ask.plan("@Ninguem faz", one, self.agents)
+        with self.assertRaises(ValueError):
+            ask.plan("@Revisor faz", {"kind": "all"}, two)  # bot é numa sessão só
+        sent, docs = [], []
+
+        def runner(rule, cwd, doc, shadow):
+            docs.append((doc, shadow))
+            return {"mensagem": "Roda os testes antes.", "motivo": "o diff mexe em 3 arquivos", "fica_comigo": False}
+        out = ask.run([a], self.agents, lambda ag, text: sent.append(text), read_turn=lambda sid: {"text": "Posso commitar?"}, runner=runner)
+        r = out["results"][0]
+        self.assertEqual((r["ok"], r["bot"]["enviada"], r["bot"]["porque"], sent), (True, False, "sombra", []))
+        self.assertIn("olha o diff antes", docs[0][0])
+        self.assertTrue(docs[0][1])
+        self.r.update(rule["bot"], {"sombra": False}, self.agents)  # o modo é do bot
+        out = ask.run([{**a, "modo": "age"}], self.agents, lambda ag, text: sent.append(text), read_turn=lambda sid: {}, runner=runner)
+        self.assertEqual((out["results"][0]["bot"]["enviada"], sent), (True, ["Roda os testes antes."]))
+        risky = lambda *x: {"mensagem": "Pode dar push.", "motivo": "", "fica_comigo": False}
+        out = ask.run([a], self.agents, lambda ag, text: sent.append(text), read_turn=lambda sid: {}, runner=risky)
+        self.assertEqual((out["results"][0]["bot"]["porque"], len(sent)), ("fica", 1))  # trava: não manda
+
+    def test_falar_com_o_jarbas_escolhe_o_bot_sem_arroba(self):
+        from jarbasd import ask
+        self.bot()
+        seen = {}
+
+        def haiku(prompt, system, schema):
+            seen.update(prompt=prompt, system=system)
+            return {"actions": [{"type": "bot", "nome": "revisor", "sessionIds": ["s1"], "text": "olha o diff"},
+                                {"type": "bot", "nome": "Fantasma", "sessionIds": ["s1"], "text": "x"}]}
+        plan = ask.plan("dá uma olhada no diff antes do commit", {"kind": "all"}, self.agents, caller=haiku)
+        self.assertIn("BOTS:\n- Revisor", seen["prompt"])
+        self.assertIn('type="bot"', seen["system"])
+        self.assertEqual([(a["type"], a["nome"], a["text"]) for a in plan["actions"]], [("bot", "Revisor", "olha o diff")])  # bot inventado sai
+        self.r.update(self.r.bots()[0]["id"], {"ligada": False}, self.agents)
+        ask.plan("dá uma olhada no diff", {"kind": "all"}, self.agents, caller=haiku)
+        self.assertNotIn("BOTS:", seen["prompt"])  # desligado não entra
+        self.assertNotIn('type="bot"', seen["system"])
+        self.assertEqual(ask.plan("x", {"kind": "all"}, self.agents, caller=haiku)["actions"], [])
