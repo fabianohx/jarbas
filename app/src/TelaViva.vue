@@ -1,10 +1,11 @@
 <script setup>
 // A tela de um servidor do srv, ao vivo, pela aba do grupo Jarbas (/api/tela). Usada na prévia da missão.
+// Com testando, é a aba em que o Jarbas está conferindo a missão: só olhar, com o cursor dele e o que ele acabou de fazer.
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { post } from './api.js'
 import { t } from './i18n.js'
 
-const props = defineProps({ server: { type: String, required: true }, cel: Boolean, picking: Boolean, canAnswer: Boolean })
+const props = defineProps({ server: { type: String, default: '' }, missao: { type: String, default: '' }, testando: { type: Object, default: null }, cel: Boolean, picking: Boolean, canAnswer: Boolean })
 const emit = defineEmits(['pick'])
 const shot = ref(null)
 const err = ref('')
@@ -12,7 +13,7 @@ const box = ref(null)
 const img = ref(null)
 let loop = 0
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
-const tela = (op, extra = {}) => post('/api/tela', { op, server: props.server, ...extra })
+const tela = (op, extra = {}) => post('/api/tela', { op, ...(props.testando ? { missao: props.missao } : { server: props.server }), ...extra })
 
 function scale() {
   if (!box.value || !shot.value) return 0.6
@@ -29,15 +30,14 @@ async function run(id) {
   err.value = ''
   while (id === loop) { // abre a aba e fica olhando; se a tela cair, tenta abrir de novo
     try {
-      await tela('open')
-      await setSize()
+      if (!props.testando) { await tela('open'); await setSize() }
       while (id === loop) {
         if (!document.hidden && !busy) { await grab(); err.value = '' }
         await wait(500)
       }
     } catch (e) {
-      if (id === loop) err.value = e.message
-      await wait(4000)
+      if (id === loop && !props.testando) err.value = e.message
+      await wait(props.testando ? 1000 : 4000)
     }
   }
 }
@@ -52,33 +52,41 @@ async function act(op, extra) {
   } catch (e) { err.value = e.message } finally { busy = false }
 }
 function click(e) {
-  if (!props.canAnswer || !shot.value) return
+  if (props.testando || !props.canAnswer || !shot.value) return
   const r = img.value.getBoundingClientRect()
   act(props.picking ? 'pick' : 'click', { x: Math.round(((e.clientX - r.left) / r.width) * shot.value.w), y: Math.round(((e.clientY - r.top) / r.height) * shot.value.h) })
 }
 let dy = 0, timer = null
 function wheel(e) {
-  if (!props.canAnswer || !shot.value) return
+  if (props.testando || !props.canAnswer || !shot.value) return
   e.preventDefault()
   dy += e.deltaY
   clearTimeout(timer)
   timer = setTimeout(() => { const d = Math.round(dy); dy = 0; if (d) act('scroll', { dy: d }) }, 120)
 }
-watch(() => props.server, () => run(++loop), { immediate: true })
-watch(() => props.cel, () => setSize().then(grab).catch((e) => { err.value = e.message }))
+watch(() => props.server + '|' + !!props.testando, () => run(++loop), { immediate: true })
+watch(() => props.cel, () => props.testando || setSize().then(grab).catch((e) => { err.value = e.message }))
 onBeforeUnmount(() => { loop++; clearTimeout(timer) })
 </script>
 
 <template>
-  <div ref="box" class="tv" :class="{ cel, picking }">
+  <div class="tv-w">
+  <div ref="box" class="tv" :class="{ cel: cel && !testando, picking }">
     <img v-if="shot" ref="img" :src="shot.src" :alt="t('Preview of {name}', { name: server })" draggable="false" @click="click" @wheel="wheel" />
+    <svg v-if="shot && testando?.at" class="tv-cur" :style="{ left: (testando.at[0] / shot.w) * 100 + '%', top: (testando.at[1] / shot.w) * 100 + 'cqw' }" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8-6 1.6L10 19z" fill="#ff5900" stroke="#0b0a0b" stroke-width="1.4" /></svg>
     <p v-if="err" class="tv-msg" role="status">{{ err }}</p>
     <p v-else-if="!shot" class="tv-msg"><span class="ms-ring" aria-hidden="true"></span>{{ t('Opening the preview') }}</p>
+  </div>
+  <div v-if="shot && testando" class="tv-did" role="status">{{ testando.txt }}</div>
   </div>
 </template>
 
 <style scoped>
-.tv { position: relative; min-height: 100%; width: 100%; }
+.tv-w { min-height: 100%; width: 100%; display: grid; }
+.tv { position: relative; min-height: 100%; width: 100%; container-type: inline-size; grid-area: 1 / 1; }
+.tv-cur { position: absolute; transition: left .8s, top .8s; filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .5)); pointer-events: none; }
+.tv-did { position: sticky; bottom: 16px; z-index: 1; place-self: end center; grid-area: 1 / 1; margin: 16px; padding: 10px 16px; border-radius: 12px; background: var(--ink); color: var(--paper); font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .tv-cur { transition: none; } }
 .tv img { display: block; width: 100%; margin: 0 auto; cursor: default; }
 .tv.cel img { max-width: 390px; }
 .tv.picking img { cursor: crosshair; }

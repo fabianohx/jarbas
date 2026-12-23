@@ -21,8 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from jarbasd import endereco  # noqa: E402
+from jarbasd.classify import HOME  # noqa: E402
 
-HOME = Path(os.environ.get("JARBAS_HOME", Path.home() / ".jarbas"))
 LOG, PID, EXT = HOME / "server.log", HOME / "server.pid", HOME / "extension"
 QUIET = "--quiet" in sys.argv
 

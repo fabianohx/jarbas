@@ -90,6 +90,9 @@ function typedWait(i, e) {
 }
 // Autônomo: as skills que a missão leva, por tipo de tarefa
 const TIPOS = [['funcionalidade', 'New feature'], ['correcao', 'Bug fix'], ['tela', 'Screen'], ['pesquisa', 'Research'], ['outro', 'Anything else']]
+const LIVRE = { srv: 'Restart servers', npm: 'Install global npm packages', docker: 'Start and stop Docker containers' }
+const livres = computed(() => Object.entries(v.value.missaoLivre || {}).flatMap(([proj, tipos]) => tipos.map((tipo) => ({ proj, tipo, nome: proj.split('/').pop() }))))
+const tirar = (l) => save({ missaoLivre: { ...v.value.missaoLivre, [l.proj]: v.value.missaoLivre[l.proj].filter((x) => x !== l.tipo) } })
 const skills = ref([])
 const saveSkills = (k, list) => save({ missaoSkills: { ...v.value.missaoSkills, [k]: list } })
 function addSkill(k, e) {
@@ -252,6 +255,7 @@ const PUSH_NOTE = {
 
           <section v-if="v.missaoSkills" id="aj-auto" aria-labelledby="aj-h-auto">
             <h2 id="aj-h-auto" class="aj-h">{{ t('Autonomous') }}</h2>
+            <h3 class="aj-sub first">{{ t('Skills by task type') }}</h3>
             <div class="aj-card">
               <div v-for="[k, label] in TIPOS" :key="k" class="aj-row">
                 <span class="aj-lab"><b>{{ t(label) }}</b></span>
@@ -261,6 +265,16 @@ const PUSH_NOTE = {
                 </span>
               </div>
             </div>
+            <h3 class="aj-sub">{{ t('Always allowed') }}</h3>
+            <div class="aj-card">
+              <div v-for="l in livres" :key="l.proj + l.tipo" class="aj-row aj-one">
+                <span class="aj-lab"><b>{{ t(LIVRE[l.tipo]) }}</b><span>{{ l.nome }}</span></span>
+                <button type="button" class="btn text sm" :aria-label="t('Remove {name}', { name: t(LIVRE[l.tipo]) + ', ' + l.nome })" :disabled="!canAnswer" @click="tirar(l)">{{ t('Remove') }}</button>
+              </div>
+              <div v-if="!livres.length" class="aj-row"><span class="aj-lab"><span>{{ t('Nothing is always allowed. When Jarbas asks, you choose.') }}</span></span></div>
+            </div>
+            <h3 class="aj-sub">{{ t('Always yours') }}</h3>
+            <p class="aj-p">{{ t('Push, merge, deploy, deleting outside the mission folder and passwords. For these, “Always” never shows up.') }}</p>
           </section>
 
           <section id="aj-conexao" aria-labelledby="aj-h-conexao">

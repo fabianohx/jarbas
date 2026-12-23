@@ -7,7 +7,19 @@ import subprocess
 import threading
 from pathlib import Path
 
-HOME = Path(os.environ.get("JARBAS_HOME", Path.home() / ".jarbas"))
+
+
+def _home():
+    """~/.jarbas, ou JARBAS_HOME. O código que está na pasta de uma missão (modo Autônomo no próprio Jarbas) usa a pasta de
+    teste dela: dois Jarbas no ~/.jarbas de verdade responderiam as mesmas sessões, e o srv não repassa JARBAS_HOME."""
+    if os.environ.get("JARBAS_HOME"):
+        return Path(os.environ["JARBAS_HOME"])
+    real = Path.home() / ".jarbas"
+    here, missoes = Path(__file__).resolve(), (real / "missoes").resolve()
+    return missoes / here.relative_to(missoes).parts[0] / "jarbas-teste" if here.is_relative_to(missoes) else real
+
+
+HOME = _home()
 CACHE_PATH = HOME / "cache.json"
 MODEL = "haiku"
 MAX_CHARS = 4000

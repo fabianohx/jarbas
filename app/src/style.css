@@ -631,6 +631,9 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .aj-alert .btn { height: 44px; padding: 0 20px; color: var(--ink); }
 .aj-h { margin: 0 0 12px; font: 500 13px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .aj-card { background: var(--card); border-radius: 20px; padding: 4px 28px; display: flex; flex-direction: column; }
+.aj-sub { margin: 28px 0 6px; font-size: 15px; line-height: 22px; font-weight: 500; letter-spacing: 0; }
+.aj-sub.first { margin-top: 0; }
+.aj-p { margin: 0; max-width: 68ch; font-size: 14px; line-height: 21px; color: var(--body); }
 .aj-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 18px 0; border-top: 1px solid var(--rule); }
 .aj-card > .aj-row:first-child { border-top: 0; }
 .aj-row.pick-row { padding: 18px 0; }
@@ -663,6 +666,8 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
   .aj-top h1 { font-size: 34px; line-height: 40px; }
   .aj-card { padding: 4px 18px; border-radius: 18px; }
   .aj-row { gap: 14px; padding: 14px 0; flex-wrap: wrap; }
+  .aj-row.aj-one { flex-wrap: nowrap; }
+  .aj-one .aj-lab { flex: 1; } .aj-one .btn { flex: none; width: auto; }
   .aj-lab { flex: 1 1 180px; }
   .aj-lab b { font-size: 15px; }
   .aj-range { flex: 1 1 100%; }

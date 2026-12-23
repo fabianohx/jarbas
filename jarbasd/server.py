@@ -553,11 +553,13 @@ def _agents(fresh=False):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def _send(self, code, data, ctype, cache="no-store"):
+    def _send(self, code, data, ctype, cache="no-store", frame=False):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", cache)
+        if frame:  # o app só abre dentro dele mesmo: outra página não o põe por baixo de um clique
+            self.send_header("Content-Security-Policy", "frame-ancestors 'self' http://jarbas.localhost")
         self.end_headers()
         self.wfile.write(data)
 
@@ -596,7 +598,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(503, "App sem build: rode `npm run build` em app/".encode(), "text/plain; charset=utf-8")
         ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         cache = "public, max-age=31536000, immutable" if "/assets/" in str(target) else "no-cache"
-        self._send(200, target.read_bytes(), ctype, cache)
+        self._send(200, target.read_bytes(), ctype, cache, frame=ctype == "text/html")
 
     def _who(self):
         """Quem está pedindo: ("tailnet", login), ("local", None) ou (None, motivo)."""
@@ -608,7 +610,7 @@ class Handler(BaseHTTPRequestHandler):
             if not login:
                 return None, i18n.t("no Tailscale identity")
             return "tailnet", login
-        if host in LOCAL_HOSTS:
+        if host in LOCAL_HOSTS or host.endswith(".jarbas.localhost"):  # o segundo: o Jarbas de uma worktree, no endereço que o srv dá
             return "local", None
         return None, i18n.t("unknown address")
 
@@ -664,12 +666,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": i18n.t("Invalid request.")})
         args, wait = body.get("args") or {}, min(int(body.get("timeout") or 60), 120)
         try:
+            m = missao.do_dono(body.get("owner"))
+            if m:  # sessão do modo Autônomo: clica e digita só na tela dela
+                missao.pode_navegar(m, op, args)
             if op == "open" and args.get("url") and not args.get("new"):  # a sessão reusa a aba dela no mesmo site
                 owner = str(body["owner"])[:500] if body.get("owner") else None
-                return self._json(200, {"data": browser.open_for(args["url"], owner, timeout=wait, browser=body.get("browser"))})
-            args.pop("new", None)
-            return self._json(200, {"data": browser.call(op, args, timeout=wait, web=True, browser=body.get("browser"))})
-        except browser.Failed as exc:
+                data = browser.open_for(args["url"], owner, timeout=wait, browser=body.get("browser"))
+            else:
+                args.pop("new", None)
+                data = browser.call(op, args, timeout=wait, web=True, browser=body.get("browser"))
+            if m:
+                missao.navegou(m, op, args, data)
+            return self._json(200, {"data": data})
+        except (browser.Failed, missao.Fora) as exc:
             return self._json(200, {"error": str(exc)})
 
     def do_POST(self):
@@ -727,6 +736,7 @@ class Handler(BaseHTTPRequestHandler):
                 out = ajustes.reset() if body.get("reset") is True else ajustes.update(body)
             except ValueError as exc:
                 return self._json(400, {"error": str(exc)})
+            missao.licencas_mudaram()
             _refresh_now.set()
             return self._json(200, {"ok": True, "ajustes": out})
         if path == "/api/reevaluate":
@@ -753,7 +763,8 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(200, {"ok": True})
 
     def _missao(self, body):
-        """Modo Autônomo: {acao: "criar", pedido, projeto, teto?} | {acao: "dizer", id, texto} | {acao: aprovar|tentar|pausar|push|cancelar, id}."""
+        """Modo Autônomo: {acao: "criar", pedido, projeto, teto?} | {acao: "dizer", id, texto} | {acao: "licenca", id, licenca, resposta: uma|missao|sempre|nao}
+        | {acao: aprovar|tentar|pausar|push|cancelar, id}."""
         mid, acao = str(body.get("id") or ""), body.get("acao")
         simple = {"aprovar": missao.aprovar, "tentar": missao.tentar, "pausar": missao.pausar, "push": missao.push, "cancelar": missao.cancelar}
         try:
@@ -761,6 +772,8 @@ class Handler(BaseHTTPRequestHandler):
                 m = missao.criar(body.get("pedido"), body.get("projeto"), body.get("teto"))
             elif acao == "dizer":
                 m = missao.dizer(mid, body.get("texto"))
+            elif acao == "licenca":
+                m = missao.licenca(mid, body.get("licenca"), body.get("resposta"))
             elif acao in simple:
                 m = simple[acao](mid)
             else:
@@ -876,6 +889,15 @@ class Handler(BaseHTTPRequestHandler):
         | size {w,h | reset} | login | back | reload | pick {x,y} → {element, shots:{ponto, tela}} (o pedido vai depois por /api/pedido)
         | errors → {errors: [texto]}."""
         op = str(body.get("op") or "")
+        if body.get("missao"):  # a aba em que o Jarbas está testando a missão: só olhar
+            agora = missao.testando(str(body["missao"]))
+            if op != "shot" or not agora:
+                return self._json(409, {"error": i18n.t("Jarbas is not testing the screen now.")})
+            try:
+                r = browser.call("screenshot", {"tab": agora["tab"], "scale": min(max(float(body.get("scale") or 1), 0.3), 1)}, timeout=20)
+            except (browser.Failed, ValueError) as exc:
+                return self._json(409, {"error": str(exc)})
+            return self._json(200, {"image": r["image"], "mime": r["mime"], "viewport": r["viewport"], "dpr": r.get("dpr") or 1})
         name = str(body.get("server") or "")
         srv = servers.find(name)
         if not srv or not srv.get("url"):
@@ -1094,8 +1116,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"skills": skills.describe()})
         if path == "/api/missao/projetos":
             return self._json(200, {"projetos": missao.projetos([a["cwd"] for a in _agents() if a.get("cwd")])})
-        if path.startswith("/api/missao/"):  # a prévia e as mudanças de uma missão
+        if path.startswith("/api/missao/"):  # a prévia e as mudanças de uma missão; /artefato: o mockup dela
             try:
+                if path.endswith("/artefato"):
+                    return self._mockup(missao.artefato(path.split("/")[3]))
                 return self._json(200, missao.resultado(path.rsplit("/", 1)[1]))
             except missao.Fora as exc:
                 return self._json(404, {"error": str(exc)})
@@ -1186,7 +1210,10 @@ class Handler(BaseHTTPRequestHandler):
                 meta = {**meta, "share": artifacts.tailnet_base(), "comments": artifacts.comments(parts[0]),
                         "publicUrl": artifacts.public_url(parts[0]) if not self._guest() else ""}
             return self._json(200, meta) if meta else self._json(404, {"error": i18n.t("Artifact not found.")})
-        data = artifacts.served(parts[0], parts[1]) if len(parts) == 2 else None
+        return self._mockup(artifacts.served(parts[0], parts[1]) if len(parts) == 2 else None)
+
+    def _mockup(self, data):
+        """HTML escrito por uma sessão: origem opaca e sem rede, para não falar com o Jarbas em seu nome."""
         if data is None:
             return self._json(404, {"error": i18n.t("Version not found.")})
         self.send_response(200)

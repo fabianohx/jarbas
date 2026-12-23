@@ -69,7 +69,9 @@ const texto = ref('')
 const input = ref(null)
 const log = ref(null)
 const cancelAsk = ref(false)
-const got = ref({ servidor: null, arquivos: [] })
+const VAZIO = { servidor: null, arquivos: [], artefato: null, testando: null }
+const got = ref(VAZIO)
+const mock = ref(false) // na prévia: o artefato (o que foi planejado) no lugar do browser (o que foi feito)
 const screen = ref([])
 const termErr = ref('')
 const term = ref(null)
@@ -78,10 +80,10 @@ const temTela = computed(() => m.value?.plano?.tem_tela !== false)
 const TABS = computed(() => [['conversa', t('Conversation'), true], ...(temTela.value ? [['previa', t('Preview')]] : []), ['terminal', t('Terminal')], ['mudancas', t('Changes')]])
 const reset = () => {
   tab.value = narrow.matches ? 'conversa' : temTela.value ? 'previa' : 'terminal'
-  got.value = { servidor: null, arquivos: [] }
+  got.value = VAZIO
   screen.value = []
   termErr.value = msg.value = ''
-  cel.value = picking.value = cancelAsk.value = false
+  cel.value = picking.value = cancelAsk.value = mock.value = false
 }
 watch(() => props.selected, reset, { immediate: true })
 watch(temTela, (v) => { if (!v && tab.value === 'previa') tab.value = 'terminal' })
@@ -110,6 +112,17 @@ watch([() => props.selected, tab, worked], poll, { immediate: true })
 onBeforeUnmount(() => { clearTimeout(timer); document.body.style.overflow = '' })
 watch(() => screen.value.length, () => nextTick(() => { if (term.value) term.value.scrollTop = term.value.scrollHeight }))
 watch(() => !!m.value, (on) => { document.body.style.overflow = on ? 'hidden' : '' }, { immediate: true })
+
+// a prévia: iframe no Mac; pela aba do Jarbas no iPhone (*.localhost não abre lá), para apontar e quando a página não deixa
+const local = /(^|\.)localhost$/.test(location.hostname)
+const verMock = computed(() => !!got.value.artefato && (mock.value || (!got.value.servidor && !got.value.testando)))
+watch(() => got.value.artefato?.v, (v) => { if (v && !got.value.artefato.aprovado) mock.value = true }) // proposta nova para você escolher: aparece sozinha
+watch(() => got.value.artefato?.aprovado, (v) => { if (v) mock.value = false }) // aprovado: volta para a tela de verdade assim que ela existir
+const testando = computed(() => (picking.value ? null : got.value.testando))
+const emFrame = computed(() => local && got.value.servidor?.iframe && !picking.value && !testando.value)
+const LICENCA = [['uma', 'Just this once'], ['missao', 'In this mission'], ['sempre', 'Always, in project {name}'], ['nao', 'No']]
+const licenca = (id) => m.value.licencas?.find((l) => l.id === id && !l.resposta)
+const libera = (id, resposta) => call({ acao: 'licenca', id: m.value.id, licenca: id, resposta })
 
 // a conversa: a dúvida não fica em conversa, só a sua resposta; aqui cada uma volta para antes da resposta dela
 const items = computed(() => {
@@ -145,7 +158,7 @@ async function cancel() {
 }
 function point() {
   picking.value = !picking.value
-  if (picking.value) tab.value = 'previa'
+  if (picking.value) { tab.value = 'previa'; mock.value = false }
 }
 function picked(el) {
   picking.value = false
@@ -210,7 +223,16 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
             <h3>{{ m.estado === 'iniciando' ? t('Starting') : m.estado === 'pronta' ? t('All done') : ['trabalhando', 'voce'].includes(m.estado) ? t('Working') : status(m) }}</h3>
             <ul class="ms-tk" :class="{ still: !RUN.includes(m.estado) }"><li v-for="(e, k) in m.plano.etapas" :key="k" :class="stepClass(k)">{{ e }}</li></ul>
           </div>
-          <div v-else-if="i === lastAsk" class="ms-ask"><p>{{ x.txt }}</p></div>
+          <div v-else-if="x.licenca && licenca(x.licenca)" class="ms-ask">
+            <p>{{ x.txt }}</p>
+            <p v-if="licenca(x.licenca).motivo" class="ms-why">{{ licenca(x.licenca).motivo }}</p>
+            <code class="ms-cmd">{{ licenca(x.licenca).o_que }}</code>
+            <div class="ms-op"><button v-for="[k, l] in LICENCA" :key="k" type="button" :class="{ rc: k === 'missao' }" :disabled="!canAnswer || busy" @click="libera(x.licenca, k)">{{ t(l, { name: base(m.projeto) }) }}</button></div>
+          </div>
+          <div v-else-if="i === lastAsk" class="ms-ask">
+            <p>{{ x.txt }}</p>
+            <div v-if="x.opcoes" class="ms-op"><button v-for="(o, k) in x.opcoes" :key="k" type="button" :class="{ rc: k === 0 }" :disabled="!canAnswer || busy" @click="say(o)">{{ o }}</button></div>
+          </div>
           <div v-else :class="x.quem === 'voce' ? 'ms-me' : 'ms-ja'">{{ x.txt }}</div>
         </template>
         <div v-if="m.estado === 'pensando'" class="ms-think"><span class="ms-ring" aria-hidden="true"></span>{{ m.duvidas.length || m.plano ? t('Putting the plan together') : t('Reading the project') }}</div>
@@ -233,7 +255,7 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
         </div>
         <div v-if="m.estado === 'erro'" class="ms-ask"><p>{{ m.erro }}</p><div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy" @click="act('tentar')">{{ t('Try again') }}</button></div></div>
         <p v-if="m.estado === 'trabalhando' && m.espera" class="ms-wait">{{ t('Waiting: {why}', { why: m.espera }) }}</p>
-        <p v-if="m.fila" class="ms-wait">{{ t('Your message goes in when the current step ends.') }}</p>
+        <p v-if="m.fila && m.estado !== 'voce'" class="ms-wait">{{ t('Your message goes in when the current step ends.') }}</p>
       </div>
       <p v-if="msg" class="ms-err" role="status">{{ msg }}</p>
       <form class="ms-box" @submit.prevent="send">
@@ -248,14 +270,21 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
     <section class="ms-pv" :aria-label="TABS.find(([k]) => k === tab)?.[1]">
       <div class="ms-ur">
         <template v-if="tab === 'previa'">
-          <a v-if="got.servidor" :href="got.servidor.url" target="_blank" rel="noopener">{{ got.servidor.url.replace(/^https?:\/\//, '') }}</a><span v-else>{{ t('no preview yet') }}</span>
-          <span v-if="got.servidor" class="ms-sz"><button type="button" :class="{ on: !cel }" :aria-pressed="!cel" @click="cel = false">Mac</button><button type="button" :class="{ on: cel }" :aria-pressed="cel" @click="cel = true">iPhone</button></span>
+          <span v-if="verMock" class="ms-ad">{{ got.artefato.aprovado ? t('approved mockup') : t('mockup for you to choose') }}</span>
+          <a v-else-if="got.servidor" class="ms-ad" :href="got.servidor.url" target="_blank" rel="noopener">{{ got.servidor.url.replace(/^https?:\/\//, '') }}</a><span v-else>{{ t('no preview yet') }}</span>
+          <span v-if="got.artefato && got.servidor" class="ms-sz ms-vw">
+            <button type="button" :class="{ on: !verMock }" :aria-pressed="!verMock" @click="mock = false"><i v-if="got.testando" class="ms-dot" :title="t('Jarbas is testing')"></i><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M3 9h18M6.5 6.6h.01M9.5 6.6h.01" /></svg>{{ t('Browser') }}</button>
+            <button type="button" :class="{ on: verMock }" :aria-pressed="verMock" @click="mock = true; picking = false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l4.5 7.5h-9z" /><rect x="3.5" y="14" width="7" height="7" rx="1" /><circle cx="17" cy="17.5" r="3.5" /></svg>{{ t('Artifact') }}</button>
+          </span>
+          <span v-if="got.servidor || verMock" class="ms-sz"><button type="button" :class="{ on: !cel }" :aria-pressed="!cel" @click="cel = false">Mac</button><button type="button" :class="{ on: cel }" :aria-pressed="cel" @click="cel = true">iPhone</button></span>
         </template>
         <span v-else>{{ head }}</span>
       </div>
       <div class="ms-stg">
         <template v-if="tab === 'previa'">
-          <TelaViva v-if="got.servidor" :server="got.servidor.name" :cel="cel" :picking="picking" :can-answer="canAnswer" @pick="picked" />
+          <iframe v-if="verMock" :key="got.artefato.v" class="ms-fr" :class="{ cel }" :src="`/api/missao/${m.id}/artefato?v=${got.artefato.v}`" sandbox="allow-scripts allow-forms" :title="t('Artifact')"></iframe>
+          <iframe v-else-if="emFrame" class="ms-fr" :class="{ cel }" :src="got.servidor.url" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals" :title="t('Preview of {name}', { name: got.servidor.name })"></iframe>
+          <TelaViva v-else-if="got.servidor" :server="got.servidor.name" :missao="m.id" :testando="testando" :cel="cel" :picking="picking" :can-answer="canAnswer" @pick="picked" />
           <div v-else class="ms-em"><template v-if="m.estado === 'iniciando'"><span class="ms-ring big" aria-hidden="true"></span>{{ t('Starting') }}</template><template v-else-if="m.estado === 'trabalhando'"><span class="ms-ring big" aria-hidden="true"></span>{{ t('Building the first preview') }}</template><template v-else>{{ t('The screen shows up here as soon as it exists') }}</template></div>
         </template>
         <template v-else-if="tab === 'terminal'">
@@ -338,8 +367,16 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
 .ms-lc .ms-snd { width: 36px; height: 36px; }
 .ms-pv { margin: 0 14px 14px 0; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--card); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .ms-ur { display: flex; align-items: center; gap: 10px; min-height: 26px; padding: 9px 14px; border-bottom: 1px solid var(--rule); font: 12px var(--mono); color: var(--muted); }
-.ms-ur a { color: inherit; overflow-wrap: anywhere; }
-.ms-sz { margin-left: auto; display: flex; gap: 4px; }
+.ms-ur a { color: inherit; }
+.ms-ad { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-sz { margin-left: auto; display: flex; gap: 4px; flex: none; }
+.ms-vw + .ms-sz { margin-left: 14px; }
+.ms-vw button { display: inline-flex; align-items: center; gap: 6px; }
+.ms-vw .ms-dot { width: 7px; height: 7px; }
+.ms-fr { width: 100%; height: 100%; min-height: 0; border: 0; background: #fff; justify-self: center; }
+.ms-fr.cel { max-width: 390px; max-height: 844px; }
+.ms-ask .ms-why { margin-top: 6px; color: var(--body); font-size: 14px; line-height: 20px; }
+.ms-cmd { display: block; margin-top: 10px; font: 13px/19px var(--mono); color: var(--body); overflow-wrap: anywhere; }
 .ms-sz button { border: 0; background: none; color: var(--muted); font: inherit; padding: 4px 9px; border-radius: 7px; cursor: pointer; }
 .ms-sz .on { background: var(--line); color: var(--ink); }
 .ms-stg { flex: 1; min-height: 0; overflow: auto; display: grid; background: var(--card-hi); }
@@ -361,7 +398,8 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
   .ms-tb button { flex: 1; padding: 0 6px; height: 40px; } .ms-tb .mv { display: block; }
   .ms-lc, .ms-pv { grid-row: 2; grid-column: 1; }
   .ms-pv { margin: 0 10px 10px; }
-  .ms-ws.c .ms-pv, .ms-ws:not(.c) .ms-lc, .ms-sz { display: none; }
+  .ms-ws.c .ms-pv, .ms-ws:not(.c) .ms-lc, .ms-sz:not(.ms-vw) { display: none; }
+  .ms-ur { padding: 4px 6px 4px 14px; } .ms-vw button { height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) { .ms-lg > * { animation: none; } .ms-tk .now::before { animation-duration: 3s; } }
 </style>

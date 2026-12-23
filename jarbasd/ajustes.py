@@ -27,6 +27,7 @@ SPEC = {
     "resumoHora": (18, 0, 23),        # hora do resumo do dia
     "artefatos": (False, None, None), # mockups das sessões vão para o Jarbas (/a/<id>); desligado, para o Claude Artifacts
     "missaoSkills": ({"funcionalidade": ["brainstorming"], "correcao": ["diagnosing-bugs"], "tela": [], "pesquisa": [], "outro": []}, 5, None),  # skills que a missão usa, por tipo de tarefa (até 5)
+    "missaoLivre": ({}, ("srv", "npm", "docker"), None),  # licenças que você deu "sempre", por projeto (raiz do repositório): {projeto: [tipos]}
     "idioma": ("auto", ("auto", "en", "pt-BR"), None),  # auto: o idioma do navegador que abriu o app
 }
 DEFAULTS = {k: v[0] for k, v in SPEC.items()}
@@ -40,6 +41,9 @@ def _valid(key, value):
         return value if isinstance(value, bool) else None
     if isinstance(default, str):
         return value if value in lo else None
+    if key == "missaoLivre":
+        ok = isinstance(value, dict) and all(isinstance(v, list) and set(map(str, v)) <= set(lo) for v in value.values())
+        return {k: list(dict.fromkeys(v)) for k, v in value.items() if v} if ok else None
     if isinstance(default, dict):
         ok = isinstance(value, dict) and set(value) == set(default) and all(
             isinstance(v, list) and len(v) <= lo and all(isinstance(s, str) and 0 < len(s) <= 80 for s in v) for v in value.values())

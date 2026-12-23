@@ -3,6 +3,7 @@
 Barra push, merge, deploy, publicar, apagar ou escrever fora da pasta e mexer em outras sessões. Ferramenta, comando do git
 ou caminho que ele não reconhece também não passa; erro dele barra. O texto do comando é aberto em partes (&&, ;, |, $(...),
 bash -c, script da pasta), porque `git -C . push` e `bash -c 'git push'` são o mesmo push.
+Algumas coisas barradas você pode liberar (LICENCAS): o pedido fica em pedidos.jsonl, ao lado da pasta, e o Jarbas mostra na missão.
 Não vê o que um programa faz por dentro (um script node, por exemplo): por isso a sessão também abre com o push do git
 apontando para um endereço inválido (missao.ambiente).
 """
@@ -15,7 +16,8 @@ import tempfile
 from pathlib import Path
 
 TOOLS = {"Grep", "Glob", "LS", "Agent", "Task", "Skill", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList",
-         "TaskOutput", "TaskStop", "BashOutput", "KillShell", "WebSearch", "WebFetch", "ToolSearch", "LSP", "StructuredOutput"}
+         "TaskOutput", "TaskStop", "BashOutput", "KillShell", "WebSearch", "WebFetch", "ToolSearch", "LSP", "StructuredOutput",
+         "SubagentHandback"}  # sem o Handback o subagente trabalha e o relatório dele se perde
 WRITERS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 MCP_READ = re.compile(r"(?:^|_)(get|list|read|search|query|find|view|snapshot|screenshot|page_text|tabs|console|network|wait|scroll|open|navigate|close)(?:_|$)")
 MCP_WRITE = re.compile(r"(?:^|_)(create|update|delete|add|set|send|push|merge|deploy|publish|share|write|remove|move|import|mark|bulk|archive|resolve|reply)(?:_|$)")
@@ -39,12 +41,34 @@ RUN_BAD = re.compile(r"deploy|publish|release|\bprod", re.I)
 ASSIGN = re.compile(r"^[A-Za-z_]\w*\+?=")
 ENV_BAD = re.compile(r"^(GIT_|PATH\b|GH_|HOME\b|LD_|DYLD_|BASH_ENV\b|ENV\b)")
 SYSTEM = tuple(os.path.realpath(os.path.expanduser(p)) + "/" for p in ("/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew", "~/.nvm", "/Library/Frameworks/Python.framework"))
-TESTS = os.path.realpath(os.path.expanduser("~/.claude/skills/n-testes-remotos/run.sh"))
+TESTS = {os.path.realpath(os.path.expanduser(p)) for p in ("~/.claude/skills/n-testes-remotos/run.sh", "~/Developer/tools/design-slop-cop/check.js")}  # as checagens do usuário: só leem
 HEREDOC = re.compile(r"<<\s*(['\"]?)(\w+)\1(?=[\s;|&<>)]|$)")
 
 
+# o que dá para liberar; push, merge, deploy, apagar fora da pasta e senhas não entram aqui de propósito
+LICENCAS = ("srv", "npm", "docker")
+PACOTE = re.compile(r"(?:@[\w.-]+/)?[\w][\w.-]*(?:@[\w.^~-]+)?")
+# mexer na página: quem confere se a aba é do servidor da missão é o Jarbas (server._browser)
+NAVEGADOR = {"browser_" + n for n in ("click", "type", "key", "keys", "hover", "drag", "form_input", "scroll_to", "history", "resize", "batch")}
+_livre = {}  # as licenças que valem nesta checagem
+
+
 class Barred(Exception):
-    pass
+    """tipo e o_que: o que você pode liberar (LICENCAS); sem eles, não tem licença que libere."""
+    def __init__(self, why, tipo="", o_que=""):
+        super().__init__(why)
+        self.tipo, self.o_que = tipo, o_que
+
+
+def _licenca(tipo, o_que, why):
+    """Passa se você liberou (sempre, nesta missão ou só desta vez); senão barra e pede."""
+    if tipo in _livre.get("tipos", []):
+        return
+    for u in _livre.get("uma", []):
+        if (u["tipo"], u["o_que"]) == (tipo, o_que) and not os.path.exists(_livre["dir"] + "/usada-" + u["id"]):
+            _livre.setdefault("gastar", []).append(u["id"])
+            return
+    raise Barred(why, tipo, o_que)
 
 
 def _real(raw, cwd):
@@ -58,6 +82,8 @@ def _inside(raw, cwd, root, itself=False):
     path = _real(raw, cwd)
     if path.is_relative_to(root):
         return itself if path == root else ".git" not in path.parts
+    if path != (art := root.parent / "artefato") and path.is_relative_to(art):  # o mockup que aparece na prévia
+        return True
     temps = [Path(os.path.realpath(p)) for p in (tempfile.gettempdir(), "/tmp")]
     return any(path != t and path.is_relative_to(t) for t in temps)
 
@@ -96,7 +122,7 @@ def _without_heredoc(text, cwds, root, depth):
     if not body:
         raise Barred("heredoc que não consigo ler com certeza")
     inner, line = body.group(1) or "", text[text.rfind("\n", 0, m.start()) + 1:line_end]
-    for sub in _substitutions(inner):
+    for sub in [] if m.group(1) else _substitutions(inner):  # com o marcador entre aspas o shell não troca nada no corpo
         command(sub, cwds, root, depth + 1)
     if re.search(r"(?:^|[\s|;&/])(?:sh|bash|zsh|dash|ksh|fish)\b", line):
         command(inner, cwds, root, depth + 1)
@@ -156,7 +182,8 @@ def _segment(seg, cwd, root, piped, depth):
     if re.search(r"[$`{}*?]", args[0]):
         raise Barred("programa escondido numa variável ou expansão")
     for a in args:
-        if re.search(r"//(?:jarbas\.localhost|[\w.-]+\.ts\.net)|(?:127\.0\.0\.1|localhost):\d+/api/|\.jarbas/\.env|\.claude/settings", a):
+        if re.search(r"//(?:jarbas\.localhost|[\w.-]+\.ts\.net)|(?:127\.0\.0\.1|localhost):\d+/api/|\.jarbas/\.env|\.claude/settings|"
+                     r"(?:^|/)(?:\.\./|missoes/).*(?:licencas|trava|missao|ajustes)\.json|(?:^|/)(?:licencas\.json|pedidos\.jsonl|usada-\w+|navegador\.log)$", a):
             raise Barred("mexer no próprio Jarbas ou nas configurações")
     if prog in FORBIDDEN:
         raise Barred(f"{prog} não roda na missão")
@@ -190,6 +217,8 @@ def _segment(seg, cwd, root, piped, depth):
 
 
 def _program(prog, rest, cwd, root, depth):
+    if prog in {"srv", "docker", "npm", "pnpm"}:
+        rest = [a for a in rest if a not in {"1", "2"}]  # sobra de 2>&1
     paths = [a for a in rest if not a.startswith("-")]
     if prog == "git":
         _git(rest, cwd, root)
@@ -215,15 +244,24 @@ def _program(prog, rest, cwd, root, depth):
         if re.search(r"system\s*\(|\|", " ".join(rest)):
             raise Barred("awk que roda comandos")
     elif prog == "srv":
-        if not rest or rest[0] not in {"up", "url", "ls", "logs"}:
-            raise Barred("srv só up, url, ls e logs")
+        if rest in (["restart"], ["down"]) and _real(cwd, "/").is_relative_to(root):
+            _licenca("srv", "srv " + rest[0], "reiniciar ou derrubar o servidor precisa da licença do usuário")
+        elif not rest or rest[0] not in {"up", "url", "ls", "logs"}:
+            raise Barred("srv só up, url, ls e logs; restart e down, com licença, só do servidor desta pasta: sem nome e de dentro dela")
         if "--" in rest:
             command(shlex.join(rest[rest.index("--") + 1:]), [cwd], root, depth + 1)
     elif prog in {"docker", "podman"}:
         if not rest or rest[0] not in {"ps", "logs", "images", "inspect"}:
-            raise Barred(f"{prog} só para ler")
+            liga = (rest[:1] in (["start"], ["stop"], ["restart"]) and len(rest) > 1) or (
+                rest[:1] == ["compose"] and rest[1:2] in (["up"], ["start"], ["stop"], ["restart"]) and _real(cwd, "/").is_relative_to(root))
+            if not liga or not all(re.fullmatch(r"-d|--build|--wait|[\w][\w.-]*", a) for a in rest[1:]):
+                raise Barred(f"{prog} só para ler, ligar, parar e reiniciar")
+            _licenca("docker", shlex.join([prog, *rest]), "ligar, parar ou reiniciar contêiner precisa da licença do usuário")
     elif prog in {"npm", "pnpm", "yarn", "make", "just", "mvn", "gradle", "cargo", "npx", "gem", "twine", "uv", "pip", "pip3"}:
-        if RUN_BAD.search(" ".join(rest)) or {"-g", "--global"} & set(rest):
+        pede = [a for a in rest if a not in {"-g", "--global"}]
+        if prog in {"npm", "pnpm"} and len(pede) < len(rest) and pede[:1] in (["install"], ["i"], ["add"]) and pede[1:] and all(PACOTE.fullmatch(a) for a in pede[1:]):
+            _licenca("npm", shlex.join([prog, *rest]), "instalar pacote global precisa da licença do usuário")
+        elif RUN_BAD.search(" ".join(rest)) or {"-g", "--global"} & set(rest):
             raise Barred(f"{prog} que publica, faz deploy ou instala fora do projeto")
     elif prog in {"curl", "wget", "http", "https"}:
         _http(rest, cwd, root)
@@ -231,7 +269,7 @@ def _program(prog, rest, cwd, root, depth):
         for k, a in enumerate(rest):
             if re.fullmatch(r"-[a-zA-Z]*[ceEpr]|--eval|--print", a) and SCRIPT_BAD.search(" ".join(rest[k + 1:])):
                 raise Barred("script que apaga, dá push ou roda outros programas")
-        if paths and "/" in paths[0] and _real(paths[0], cwd).is_file() and not _inside(paths[0], cwd, root):
+        if paths and "/" in paths[0] and _real(paths[0], cwd).is_file() and str(_real(paths[0], cwd)) not in TESTS and not _inside(paths[0], cwd, root):
             raise Barred("script de fora da pasta da missão")
 
 
@@ -250,7 +288,7 @@ def _shell(rest, cwd, root, piped, depth):
 def _script(raw, cwd, root):
     """Programa chamado pelo caminho: os do sistema e os testes remotos rodam; o da pasta é lido antes; o resto não."""
     path = _real(raw, cwd)
-    if str(path) == TESTS or str(path).startswith(SYSTEM):
+    if str(path) in TESTS or str(path).startswith(SYSTEM):
         return
     if not _inside(str(path), cwd, root):
         raise Barred("script de fora da pasta da missão")
@@ -308,9 +346,28 @@ def _http(rest, cwd, root):
             raise Barred("baixar para fora da pasta da missão")
 
 
+def _pede(root, exc, event):
+    """Guarda o pedido de licença para o Jarbas mostrar. Devolve o que a sessão deve fazer enquanto isso."""
+    if exc.tipo in _livre.get("nao", []):
+        return "O usuário não liberou isso. Siga sem e conte na entrega."
+    motivo = str((event.get("tool_input") or {}).get("description") or "")[:200]
+    with open(root.parent / "pedidos.jsonl", "a") as f:
+        f.write(json.dumps({"tipo": exc.tipo, "o_que": exc.o_que[:300], "motivo": motivo}, ensure_ascii=False) + "\n")
+    return "A licença já foi pedida. Siga com o resto; quando ele responder, você recebe uma mensagem. Se nada mais puder andar, termine o turno dizendo isso."
+
+
 def check(event, root):
     """O motivo para barrar, ou ""."""
-    root = Path(os.path.realpath(root))
+    exc = _check(event, Path(os.path.realpath(root)))
+    return str(exc) if exc else ""
+
+
+def _check(event, root):
+    _livre.clear()
+    try:
+        _livre.update(json.loads((root.parent / "licencas.json").read_text()), dir=str(root.parent))
+    except (OSError, ValueError):
+        pass  # sem o arquivo, nada foi liberado
     tool, inp = str(event.get("tool_name") or ""), event.get("tool_input") or {}
     cwd = event.get("cwd") or str(root)
     try:
@@ -324,26 +381,35 @@ def check(event, root):
                 raise Barred("ler as senhas do Jarbas")
         elif tool.startswith("mcp__"):
             name = tool.split("__")[-1]
-            if not (tool.endswith("jarbas_artifacts__artifact_publish") or (MCP_READ.search(name) and not MCP_WRITE.search(name))):
+            if not ((tool == "mcp__plugin_jarbas_browser__" + name and name in NAVEGADOR) or tool.endswith("jarbas_artifacts__artifact_publish") or (MCP_READ.search(name) and not MCP_WRITE.search(name))):
                 raise Barred(f"{name} pode mudar algo fora da missão")
         elif tool in {"AskUserQuestion", "EnterPlanMode", "ExitPlanMode"}:  # diálogo trava a sessão à espera de alguém no terminal
             raise Barred("não abra diálogo; se a dúvida for essencial, termine o turno com ela escrita no texto")
         elif tool not in TOOLS:
             raise Barred(f"{tool or 'ferramenta sem nome'} não faz parte da missão")
+        for uid in set(_livre.get("gastar", [])):  # só agora, com o comando inteiro aceito
+            try:  # vale uma vez, mesmo com dois comandos ao mesmo tempo
+                os.close(os.open(_livre["dir"] + "/usada-" + uid, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            except FileExistsError:
+                raise Barred("essa licença valia só uma vez e já foi usada") from None
     except Barred as exc:
-        return str(exc)
-    return ""
+        return exc
+    return None
 
 
 def main():
     try:
-        why = check(json.load(sys.stdin), sys.argv[1])
+        event, root = json.load(sys.stdin), Path(os.path.realpath(sys.argv[1]))
+        why = _check(event, root)
+        depois = ""
+        if why:
+            depois = _pede(root, why, event) if why.tipo else ("Se for essencial para o resultado, siga com o resto e diga no fim "
+                                                              "do turno o que ficou de fora e por quê.")
     except Exception as exc:  # noqa: BLE001 — na dúvida, barra
         print(f"Trava da missão com erro ({exc}): nada passa.", file=sys.stderr)
         return 2
     if why:
-        reason = (f"Trava da missão: {why}. Não tente contornar. Se for essencial para o resultado, siga com o resto e diga no fim "
-                  "do turno o que ficou de fora e por quê.")
+        reason = f"Trava da missão: {why}. Não tente contornar. {depois}"
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                                  "permissionDecisionReason": reason}}, ensure_ascii=False))
     return 0

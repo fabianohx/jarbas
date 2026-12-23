@@ -6,15 +6,14 @@ JARBAS_LOGIN_SENHA), que vale para toda tela local e todo worktree; sem o arquiv
 Chrome para aquele host. A senha nunca passa pelo Haiku, pelo app nem pelo log. Só hosts locais: localhost, 127.0.0.1 e
 *.localhost.
 """
-import os
 import re
-from pathlib import Path
 from urllib.parse import urlparse
 
 from . import i18n
+from .classify import HOME
 
 LOCAL = re.compile(r"^(localhost|127\.0\.0\.1|([a-z0-9-]+\.)+localhost)$")
-ENV = Path(os.environ.get("JARBAS_HOME", Path.home() / ".jarbas")) / ".env"
+ENV = HOME / ".env"
 
 
 SCREEN_SAID = ". A tela diz: "  # a tela de login mostrou um erro do app: o defeito é do backend, não do login

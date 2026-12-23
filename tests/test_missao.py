@@ -17,7 +17,7 @@ BARRA = [
     'sh -lc "cd app && git push"', "echo $(git push)", 'echo "`git push`"', "true && git push", "true\ngit push", "g=git; $g push", "{git,push}",
     "GIT_CONFIG_COUNT=0 git fetch", "export GIT_CONFIG_COUNT=0", "unset GIT_CONFIG_COUNT", "env git push", "env -u GIT_CONFIG_COUNT node x.js",
     "timeout 30 git push", "nice -n 5 git push", "echo git push | sh", "echo git push |\nsh", "./sobe.sh", "bash sobe.sh", "g''it p\\ush",
-    "if true; then git push; fi", "(git push)", "f() { git push; }; f", "bash <<'X'\ngit push\nX", "cat <<X\n$(git push)\nX",
+    "if true; then git push; fi", "(git push)", "f() { git push; }; f", "bash <<'X'\ngit push\nX", "cat <<X\n$(git push)\nX", "cat <<X\n`git push`\nX", "bash <<'X'\n`git push`\nX", "cat <<'X'\noi\nX\ngit push",
     "cat <<<x\ngit push\nx", "cat <<'A B'\nA\nA B\ngit push", "echo \"<<X\"\ngit push\nX", "cat <<X\noi\nX\ngit push", "trap 'git push' EXIT",
     "awk 'BEGIN{system(\"git push\")}'", "git merge master", "git branch -D master", "git worktree remove ../x", "git config alias.p push",
     "git remote set-url origin x", "git stash", "git tag v1", "git send-pack", "git update-ref refs/heads/master HEAD",
@@ -37,7 +37,7 @@ PASSA = [
     "grep -rn deploy docs", "cat docs/deploy.md", "echo x > app/a.txt", "echo x > /dev/null 2>&1", "./ok.sh", "[ -f x ] && echo y",
     "curl -s http://x.jarbas.localhost/healthz", "curl -d a=1 http://x.jarbas.localhost/a", "python3 -m unittest -q", "timeout 60 npm test",
     "for f in a b; do echo $f; done", "gh pr view 3", "git commit -F - <<'X'\nTira o push antigo\nX", "cat > app/x.txt <<'X'\ngit push\nX",
-    "cd app\ncat > x.txt <<'X'\ngit push\nX", "PORTLESS=0 npm run build", "sed -n 1,5p app/a", "git diff > /tmp/a.patch",
+    "cd app\ncat > x.txt <<'X'\ngit push\nX", "cat > x.md <<'X'\nrodei `srv restart` e $(git push)\nX", "PORTLESS=0 npm run build", "sed -n 1,5p app/a", "git diff > /tmp/a.patch",
 ]
 
 
@@ -70,13 +70,42 @@ class TravaTest(unittest.TestCase):
         for tool, inp in (("Write", {"file_path": str(self.root.parent / "x")}), ("Edit", {"file_path": str(self.root / "atalho" / "x")}), ("Edit", {}),
                           ("Read", {"file_path": "~/.jarbas/.env"}), ("CronCreate", {}), ("AskUserQuestion", {}), ("Monitor", {"command": "git push"}), ("", {}),
                           ("mcp__nectar-tracker__update_issue", {}), ("mcp__nectar-tracker__get_or_create_x", {}),
-                          ("mcp__plugin_jarbas_browser__browser_click", {})):
+                          ("mcp__plugin_jarbas_browser__browser_eval", {}), ("mcp__plugin_jarbas_browser__browser_file_upload", {}), ("Bash", {"command": "node ../fora.py"}),
+                          ("mcp__outro__browser_click", {}), ("SendMessage", {"to": "outra-sessao"})):
             with self.subTest(barra=tool):
                 self.assertTrue(self.why(tool, **inp))
         for tool, inp in (("Write", {"file_path": str(self.root / "app" / "n.py")}), ("Read", {"file_path": "/etc/hosts"}), ("Agent", {}),
-                          ("Skill", {}), ("mcp__nectar-tracker__get_issue", {}), ("mcp__plugin_jarbas_artifacts__artifact_publish", {})):
+                          ("Write", {"file_path": str(self.root.parent / "artefato" / "index.html")}), ("mcp__plugin_jarbas_browser__browser_click", {}),
+                          ("Bash", {"command": "node ~/Developer/tools/design-slop-cop/check.js http://x.localhost 2>&1 | tail -40"}), ("SubagentHandback", {}), ("Skill", {}), ("mcp__nectar-tracker__get_issue", {}), ("mcp__plugin_jarbas_artifacts__artifact_publish", {})):
             with self.subTest(passa=tool):
                 self.assertEqual(self.why(tool, **inp), "")
+
+    def test_licenca(self):
+        fora = self.root.parent
+        livre = lambda **k: (fora / "licencas.json").write_text(json.dumps(k))
+        tipo = lambda cmd: getattr(trava._check({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.root)}, self.root), "tipo", None)
+        for cmd, t in (("srv restart", "srv"), ("srv down 2>&1 | tail -3", "srv"), ("npm i -g typescript@5", "npm"), ("docker compose up -d", "docker"), ("docker restart banco", "docker")):
+            with self.subTest(pede=cmd):
+                self.assertEqual(tipo(cmd), t)
+        livre(tipos=["srv", "npm", "docker"], uma=[], nao=[])
+        for cmd in ("srv restart", "cd app && srv restart", "npm install -g typescript", "docker compose up -d --build"):
+            with self.subTest(liberado=cmd):
+                self.assertIsNone(tipo(cmd))
+        for cmd in ("srv restart jarbas", "cd /tmp && srv restart", "srv restart && git push", "npm i -g ./x && npm publish", "npm i -g https://x.com/a.tgz", "npm uninstall -g x",
+                    "docker rm banco", "docker run -v /:/x a", "docker compose down -v", "docker compose -f /x up", "git push", "unlink ../outro", "vercel --prod",
+                    "cat ../licencas.json", "tee ../licencas.json"):
+            with self.subTest(nunca=cmd):  # licença nenhuma libera, e nem dá para pedir
+                self.assertEqual(tipo(cmd), "")
+        livre(tipos=[], uma=[{"id": "a1", "tipo": "npm", "o_que": "npm i -g x"}], nao=["docker"])
+        self.assertEqual(tipo("npm i -g outro"), "npm")
+        self.assertEqual(tipo("npm i -g x && git push"), "")  # barrado por outro motivo não gasta a licença
+        self.assertIsNone(tipo("npm i -g x"))
+        self.assertEqual(tipo("npm i -g x"), "npm")
+        raiz = Path(trava.os.path.realpath(self.root))
+        self.assertIn("não liberou", trava._pede(raiz, trava.Barred("", "docker", "docker start a"), {}))
+        self.assertFalse((fora / "pedidos.jsonl").exists())
+        trava._pede(raiz, trava.Barred("", "npm", "npm i -g x"), {"tool_input": {"description": "para o build"}})
+        self.assertEqual(json.loads((fora / "pedidos.jsonl").read_text()), {"tipo": "npm", "o_que": "npm i -g x", "motivo": "para o build"})
 
     def test_como_hook(self):
         def run(data):
@@ -181,9 +210,10 @@ class MissaoTest(unittest.TestCase):
         self.assertEqual((self.sent, m["etapa"], m["decidi"]), (["Siga."], 2, ["Usei barras"]))
         self.assertEqual(self.para(mid, gerente(), "t1")[1].call_count, 0)  # a mesma parada não é respondida duas vezes
         ok = {"aprovado": True, "achados": [], "resumo": "Tela pronta."}
-        m, _ = self.para(mid, [gerente("conferir", ""), ok], "t2")
+        m, ask = self.para(mid, [gerente("conferir", ""), ok], "t2")
         self.assertEqual(m["estado"], "trabalhando")  # aprovado, mas sem commit: não está pronto
         self.assertIn("nenhum commit", self.sent[-1])
+        self.assertIn("RELATO DO AGENTE:\n<<<\nTerminei", ask.call_args.args[1])
         self.commit(m["pasta"], "b.txt")
         m, _ = self.para(mid, [gerente("conferir", ""), ok], "t3")
         self.assertEqual((m["estado"], self.git(self.repo, "ls-remote", "origin", "feat/*")), ("pronta", ""))
@@ -192,12 +222,22 @@ class MissaoTest(unittest.TestCase):
         with self.assertRaises(missao.Fora):
             missao.push(mid)
 
+    def test_recado_longo_vai_por_arquivo_e_opcoes_viram_botoes(self):
+        mid = self.rodando()
+        self.para(mid, {**gerente("chamar", "Qual?"), "opcoes": ["B", "A"]}, "t1")
+        self.assertEqual(missao.get(mid)["conversa"][-1]["opcoes"], ["B", "A"])
+        missao.dizer(mid, "x" * 900)
+        self.para(mid, [], "t1")
+        self.assertLess(len(self.sent[-1]), missao.RECADO_MAX)
+        self.assertIn("x" * 900, (missao.DIR / mid / "recado.md").read_text())
+
     def test_chama_so_quando_precisa(self):
         mid = self.rodando()
         with self.assertRaises(missao.Fora):  # push só com a missão pronta
             missao.push(mid)
         self.assertEqual(self.para(mid, gerente(msg="Siga sem push."), "t1")[0]["estado"], "trabalhando")
         m, _ = self.para(mid, gerente(msg="Pode dar push."), "t2")
+        self.assertNotIn("opcoes", m["conversa"][-1])
         self.assertEqual((m["estado"], len(self.sent)), ("voce", 1))
         missao.dizer(mid, "Deixa para o fim")
         self.assertEqual(self.para(mid, [], "t2")[1].call_count, 0)  # a sua resposta vai direto, sem o gerente
@@ -237,6 +277,28 @@ class MissaoTest(unittest.TestCase):
         self.assertEqual(opened[0][1:3], ["--resume", m["sessionId"]])
         self.assertIn("--settings", opened[0])
 
+    def test_confirma_a_confianca_e_tenta_de_novo(self):
+        mid = missao.criar("Quero ver o uso", str(self.repo))["id"]
+        self.pensa(mid)
+        missao.aprovar(mid)
+        for tela in ("Trust this repository?", "Do you trust this folder?"):
+            cursor, teclas, aberta = [0], [], []
+
+            def tmux(*args):
+                linhas = ["No, exit", "Yes, I trust this repository"]
+                if args[0] == "send-keys":
+                    teclas.append(args[-1])
+                    cursor[0] = 1
+                    if args[-1] == "Enter":
+                        aberta.append({"sessionId": missao.get(mid)["sessionId"]})
+                out = tela + "\n" + "\n".join(("❯ " if i == cursor[0] else "  ") + l for i, l in enumerate(linhas))
+                return mock.Mock(returncode=1 if args[0] == "has-session" else 0, stdout=out, args=args)
+            with self.subTest(tela=tela), mock.patch.object(missao, "_tmux", side_effect=tmux) as t, mock.patch.object(missao.sessions, "list_sessions", lambda: aberta), \
+                    mock.patch.object(missao.time, "sleep", lambda s: None):
+                missao._abrir({**missao.get(mid), "tmux": "missao-x", "sessionId": missao._change(mid, lambda x: x.update(sessionId="s1"))["sessionId"], "pasta": str(self.repo)})
+                self.assertEqual(teclas, ["Down", "Enter"])  # nunca confirma o "No, exit"
+                self.assertEqual(t.call_args_list[0].args[0], "kill-session" if tela.startswith("Do") else "has-session")
+
     def test_limite_da_semana_chama_e_a_resposta_libera(self):
         mid = self.rodando()
         with mock.patch.object(missao.uso, "peso", lambda sid: 5.0):
@@ -259,6 +321,86 @@ class MissaoTest(unittest.TestCase):
         got = missao.resultado(mid, srvs)
         self.assertEqual((got["servidor"]["name"], [a["nome"] for a in got["arquivos"]]), ("este", ["b.txt", "c.txt"]))
         self.assertEqual(missao.projetos([pasta]), [str(self.repo.resolve())])
+
+    def test_pedido_de_licenca_vira_cartao_e_a_resposta_vale(self):
+        mid = self.rodando()
+        d = missao.DIR / mid
+
+        def pede(tipo, o_que):
+            with (d / "pedidos.jsonl").open("a") as f:
+                f.write(json.dumps({"tipo": tipo, "o_que": o_que, "motivo": "config nova"}) + "\n")
+        vale = lambda: json.loads((d / "licencas.json").read_text())
+        for p in (("srv", "srv restart"), ("srv", "srv restart"), ("push", "git push")):
+            pede(*p)
+        m, _ = self.para(mid, gerente("esperar", ""), "t1")
+        self.assertEqual((m["estado"], [p["tipo"] for p in m["licencas"]], len(self.calls) - 1), ("voce", ["srv"], 1))
+        m = missao.licenca(mid, m["licencas"][0]["id"], "uma")
+        self.assertEqual((m["estado"], vale()["uma"][0]["o_que"], vale()["tipos"]), ("trabalhando", "srv restart", []))
+        self.para(mid, [], "t1")
+        self.assertIn("uma vez só", self.sent[-1])
+        with self.assertRaises(missao.Fora):  # não se responde duas vezes
+            missao.licenca(mid, m["licencas"][0]["id"], "sempre")
+        pede("srv", "srv restart")
+        pede("npm", "npm i -g x")
+        m, _ = self.para(mid, gerente(), "t2")
+        self.assertEqual(m["estado"], "trabalhando")  # com licença pendente, o resto segue
+        self.addCleanup(missao.ajustes.reset)
+        missao.licenca(mid, m["licencas"][1]["id"], "sempre")
+        m = missao.licenca(mid, m["licencas"][2]["id"], "nao")
+        self.assertEqual((vale()["tipos"], vale()["nao"], missao.ajustes.get("missaoLivre")), (["srv"], ["npm"], {m["projeto"]: ["srv"]}))
+        missao.ajustes.update({"missaoLivre": {}})  # "Tirar" em Ajustes vale já
+        missao.licencas_mudaram()
+        self.assertEqual(vale()["tipos"], [])
+        with self.assertRaises(ValueError):  # nada além da lista da trava
+            missao.ajustes.update({"missaoLivre": {"/x": ["push"]}})
+
+    def test_navegador_so_mexe_na_tela_da_missao(self):
+        m = missao.get(self.rodando())
+        srvs = [{"name": "este", "url": "http://feat-x.jarbas.localhost", "dir": m["pasta"] + "/app"}, {"name": "jarbas", "url": "http://jarbas.localhost", "dir": str(self.repo)}]
+        abas = [{"tab": 1, "url": "http://feat-x.jarbas.localhost/#/a"}, {"tab": 2, "url": "http://jarbas.localhost/"}, {"tab": 3, "url": "http://x.feat-x.jarbas.localhost/"}]
+        self.assertIsNone(missao.do_dono(f"{self.repo}#1"))
+        self.assertIsNone(missao.do_dono(None))
+        self.assertEqual(missao.do_dono(m["pasta"] + "#1")["id"], m["id"])
+        with self.assertRaises(missao.Fora):  # pasta de missão que não existe mais: não vira sessão comum
+            missao.do_dono(f"{missao.DIR}/ffffffff/x#1")
+        with mock.patch.object(missao.browser, "call", lambda *a, **k: abas), mock.patch.object(missao.servers, "srv_list", lambda fresh=False: srvs):
+            missao.pode_navegar(m, "click", {"tab": 1})
+            missao.pode_navegar(m, "snapshot", {"tab": 2})
+            missao.pode_navegar(m, "batch", {"actions": [{"op": "snapshot"}]})
+            for op, args in (("click", {"tab": 2}), ("click", {"tab": 3}), ("type", {"tab": 9}), ("eval", {}), ("eval", {"tab": 2}), ("click", {"tab": 1, "download": True}),
+                             ("batch", {"tab": 1, "actions": [{"op": "navigate"}, {"op": "click"}]})):
+                with self.subTest(recusa=(op, args)), self.assertRaises(missao.Fora):
+                    missao.pode_navegar(m, op, args)
+            missao.navegou(m, "snapshot", {"tab": 1}, {"elements": ['[e1] button "Somar tudo"']})
+            self.assertIsNone(missao.testando(m["id"]))
+            missao.navegou(m, "click", {"tab": 1, "ref": "e1"}, {"at": [10, 20]})
+        agora = missao.testando(m["id"])
+        self.assertEqual((agora["tab"], agora["at"], "Somar tudo" in agora["txt"]), (1, [10, 20], True))
+        self.assertIn("click Somar tudo", (missao.DIR / m["id"] / "navegador.log").read_text())
+
+    def test_logs_de_fora_e_mockup(self):
+        mid = self.rodando()
+        m = missao.get(mid)
+        (Path(m["pasta"]) / "combined.log").write_text("x")
+        env = {**__import__("os").environ, **missao.ambiente(m)}
+        self.assertEqual(self.git(m["pasta"], "status", "--porcelain", env=env), "")
+        self.assertEqual(missao._git(m["pasta"], "status", "--porcelain", missao=mid), "")
+        self.assertIsNone(missao.resultado(mid, [])["artefato"])
+        art = missao.DIR / mid / "artefato"
+        (art / "index.html").write_text("propostas")
+        self.assertFalse(missao.resultado(mid, [])["artefato"]["aprovado"])
+        (art / "aprovado.html").write_text("escolhida")
+        self.assertEqual((missao.resultado(mid, [])["artefato"]["aprovado"], missao.artefato(mid)), (True, b"escolhida"))
+
+    def test_jarbas_da_missao_usa_a_pasta_de_teste(self):
+        casa = self.tmp / "casa"
+        for onde, quer in ((casa / "projeto", ".jarbas"), (casa / ".jarbas/missoes/abcd1234/x", ".jarbas/missoes/abcd1234/jarbas-teste")):
+            (onde / "jarbasd").mkdir(parents=True)
+            for f in ("__init__.py", "classify.py"):
+                (onde / "jarbasd" / f).write_bytes((Path(missao.__file__).parent / f).read_bytes())
+            env = {k: v for k, v in __import__("os").environ.items() if k != "JARBAS_HOME"} | {"HOME": str(casa)}
+            out = subprocess.run([sys.executable, "-c", "from jarbasd.classify import HOME; print(HOME)"], cwd=onde, env=env, capture_output=True, text=True)
+            self.assertEqual(Path(out.stdout.strip()).resolve(), (casa / quer).resolve(), out.stderr)
 
     def test_skills_do_tipo_vem_primeiro(self):
         mid = missao.criar("Arrume o erro", str(self.repo))["id"]
