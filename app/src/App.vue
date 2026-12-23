@@ -371,6 +371,7 @@ let retryTimer = null
 function connect() {
   clearTimeout(retryTimer)
   source?.close()
+  if (document.visibilityState === 'hidden') return
   source = new EventSource('/api/events')
   source.onopen = () => (live.value = true)
   source.onerror = () => {
@@ -382,8 +383,11 @@ function connect() {
     state.value = JSON.parse(e.data)
   }
 }
+// O Chrome só abre 6 conexões por site, somando todas as abas, e cada EventSource segura uma: com 6 abas do Jarbas
+// nenhum outro pedido saía (o terminal ficava em "Lendo o terminal…"). Aba escondida solta a dela.
 function onVisible() {
-  if (document.visibilityState === 'visible' && (!source || source.readyState === EventSource.CLOSED)) connect()
+  if (document.visibilityState === 'hidden') { clearTimeout(retryTimer); source?.close(); return }
+  if ((!source || source.readyState === EventSource.CLOSED)) connect()
 }
 
 onBeforeUnmount(() => {

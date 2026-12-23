@@ -281,17 +281,62 @@ function tapTerm() {
 function closeFull() { stopTyping(); full.value = false }
 watch(full, (on) => document.documentElement.classList.toggle('term-full-on', on))
 onBeforeUnmount(() => document.documentElement.classList.remove('term-full-on'))
+// Tamanho automático: o app espelha o terminal de verdade, que tem a largura do painel no Rex (108 colunas dividido, 220 inteiro);
+// a letra cresce ou encolhe para essas colunas ocuparem o quadro. O traço da caixa de digitação dá a largura exata.
+const RULE = /^\s*─{8,}/
+const termW = ref(0)
+const cols = ref(0)
+watch(() => view.value?.screen, (s) => {
+  if (!s?.length) { cols.value = 0; return }
+  const widest = Math.max(...s.map((l) => l.t.length))
+  cols.value = s.some((l) => RULE.test(l.t)) ? widest : Math.max(cols.value, widest)
+})
+const pen = document.createElement('canvas').getContext('2d')
+const charW = computed(() => { // largura de uma letra, em relação ao tamanho da fonte escolhida
+  pen.font = '100px ' + (TERM_FONTS.find(([k]) => k === termLook.value.fonte) || TERM_FONTS[0])[1]
+  return pen.measureText('0').width / 100
+})
+const autoSize = computed(() => {
+  const min = narrow.matches ? 10 : 9
+  if (!termW.value || cols.value < 40) return narrow.matches ? 10 : 12
+  const fit = termW.value / (cols.value * charW.value)
+  return Math.min(20, Math.max(min, Math.floor(fit * 10) / 10))
+})
+let termRo = null
+onMounted(() => {
+  termRo = new ResizeObserver(([e]) => { if (e.contentRect.width) termW.value = e.contentRect.width })
+  termRo.observe(termEl.value)
+})
+onBeforeUnmount(() => termRo?.disconnect())
+watch(autoSize, () => requestAnimationFrame(() => { if (termEl.value) termEl.value.scrollTop = termEl.value.scrollHeight }))
+// Com outro tamanho cabem mais ou menos colunas do que o terminal tem: o traço e o vão das linhas alinhadas à direita
+// esticam ou encolhem até a borda, e o texto que não cabe quebra embaixo do próprio texto, não na margem.
+const lines = computed(() => {
+  const room = Math.floor(termW.value / ((termLook.value.tam || autoSize.value) * charW.value)) || cols.value
+  const diff = room - cols.value
+  return (view.value?.screen || []).map((l) => {
+    const rule = RULE.test(l.t), box = BOX.test(l.t)
+    let text = l.t
+    if (!box && diff && (rule || text.length >= cols.value - 4)) {
+      const run = (text.match(rule ? /─+/g : /(?<=\S) {3,}(?=\S)|^ {30,}(?=\S)/g) || []).sort((a, b) => b.length - a.length)[0]
+      if (run) text = text.replace(run, (rule ? '─' : ' ').repeat(Math.max(2, run.length + diff)))
+    }
+    const pad = !box && !rule && text.length > room ? text.match(/^\s*(?:[-•*⏺●○❯✻※]\s+|\d+\.\s+)?/)[0].length : 0
+    return { t: text, dim: l.dim, rule, box, style: pad && pad < room / 2 ? { paddingLeft: pad + 'ch', textIndent: -pad + 'ch' } : null }
+  })
+})
 const termVars = computed(() => {
+  const size = termLook.value.tam || autoSize.value
   const th = TERM_THEMES.find(([k]) => k === termLook.value.tema) || TERM_THEMES[0]
   const f = TERM_FONTS.find(([k]) => k === termLook.value.fonte) || TERM_FONTS[0]
-  return { '--tb': th[2], '--tf': th[3], '--ta': th[4], '--tff': f[1], ...(termLook.value.tam ? { '--tfs': termLook.value.tam + 'px', '--tlh': Math.round(termLook.value.tam * 1.5) + 'px' } : {}) }
+  return { '--tb': th[2], '--tf': th[3], '--ta': th[4], '--tff': f[1], '--tfs': size + 'px', '--tlh': Math.round(size * 1.5) + 'px' }
 })
 // tabela ou caixa desenhada: quebrar a linha desmonta o desenho; essas linhas rolam para o lado
-const BOX = /[│┃┌┐└┘├┤┬┴┼]/
+const BOX = /^\s*[│┃┌┐└┘├┤┬┴┼]/ // só quem começa com a borda: a barra de status usa │ como separador
 const closeLook = (e) => { if (!e.target.closest('.term-look, .term-aa')) lookOpen.value = false }
 watch(lookOpen, (o) => (o ? document.addEventListener('pointerdown', closeLook) : document.removeEventListener('pointerdown', closeLook)))
 onBeforeUnmount(() => document.removeEventListener('pointerdown', closeLook))
-const bump = (d) => { const cur = termLook.value.tam || (matchMedia('(max-width: 720px)').matches ? 10 : 12); termLook.value.tam = Math.min(20, Math.max(8, cur + d)) }
+const bump = (d) => { const cur = termLook.value.tam || Math.round(autoSize.value); termLook.value.tam = Math.min(20, Math.max(8, cur + d)) }
 const PROPOSAL = ['texto', 'proximo', 'circulo', 'contexto', 'fechamento']
 // Acompanhar de perto: o diálogo liga/ajusta; a faixa mostra o que falta e para na hora
 const perto = computed(() => props.session.deperto)
@@ -420,7 +465,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
           <input v-if="canAnswer" ref="keyIn" class="term-in" :aria-label="t('Keys for the session terminal')" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" @keydown="onKey" @input="onInput" />
           <div ref="termEl" class="term-body mono" :title="full ? '' : t('Tap to open full screen')" @click="tapTerm">
             <template v-if="view?.screen?.length">
-              <div v-for="(l, i) in view.screen" :key="i" class="tl" :class="{ dim: l.dim, rule: /^\s*─{8,}/.test(l.t), box: BOX.test(l.t), mark: /^\s*[❯⏺●✻※*]\s/.test(l.t) }">{{ l.t || ' ' }}<span v-if="typing && i === caretAt" class="caret"></span></div>
+              <div v-for="(l, i) in lines" :key="i" class="tl" :style="l.style" :class="{ dim: l.dim, rule: l.rule, box: l.box, mark: /^\s*[❯⏺●✻※*]\s/.test(l.t) }">{{ l.t || ' ' }}<span v-if="typing && i === caretAt" class="caret"></span></div>
             </template>
             <p v-else-if="view" class="tl dim">{{ t('Could not find this session’s terminal (it must be in Rex or tmux).') }}</p>
             <p v-else class="tl dim">{{ loadErr || t('Reading the terminal…') }}</p>
