@@ -24,6 +24,7 @@ from . import quota as quota_mod
 from . import uso as uso_mod
 from . import regras as regras_mod
 from . import bots as bots_mod
+from . import missao as missao_mod
 from . import browser as browser_mod
 from . import preview as preview_mod
 from . import sessionview as sessionview_mod
@@ -321,6 +322,9 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
     for sid in close:  # de perto vale como Age enquanto dura; pasta ignorada e Jarbas desligado continuam vencendo
         if where[sid] == "fora" and not cfg.get("paused"):
             where[sid] = "atua"
+    mission = missao_mod.sessoes()
+    for sid in mission & set(where):  # sessão de missão só tem um dono: o gerente dela (missao.py)
+        where[sid] = "fora"
     turns = {a["sessionId"]: read_fn(a["sessionId"]) or {} for a in agents}
     sigs = {a["sessionId"]: signals_fn(a) for a in agents if where[a["sessionId"]] == "atua"}
 
@@ -477,6 +481,7 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
             "scope": scope_mod.public(cfg), "quota": quota_now,
             "regras": [{**{k: v for k, v in x.items() if k != "vida"}, **stats.get(x["id"], {})}
                        for x in rules],  # as chaves já contadas ficam no servidor
+            "missoes": [missao_mod.public(m) for m in missao_mod.todas()[:20]],
             "bots": (bots_ := regras_mod.bots()),
             "prontos": bots_mod.ready(bots_, decide_mod.known_outcome),
             "uso": uso_mod.share(quota_now, [b["id"] for b in bots_]),

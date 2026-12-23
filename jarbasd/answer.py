@@ -164,8 +164,9 @@ def _wait(cond, seconds=10.0, step=0.4):
     return False
 
 
-def send(item, agent, label=None, text=None, auto=False, slash=False, answers=None):
+def send(item, agent, label=None, text=None, auto=False, slash=False, answers=None, missao=False):
     """item: a pendência como o app mostrou; agent: a linha atual do `claude agents`. auto: quem digita é o Jarbas.
+    missao: a sessão é de uma missão do modo Autônomo e quem digita é o gerente dela; o nível da sessão não se aplica.
     answers: o diálogo de opções inteiro, [{labels, text}] por pergunta (várias perguntas, várias respostas ou escrita)."""
     sid, since, name = item["sessionId"], item.get("since"), item.get("name")
     entry = {"sessionId": sid, "name": name, "since": since, "label": label, "text": text, "ok": False, "auto": auto}
@@ -175,7 +176,7 @@ def send(item, agent, label=None, text=None, auto=False, slash=False, answers=No
         try:
             if scope.load().get("paused"):
                 raise Refused(i18n.t("Jarbas is off. Turn it on in “Acts on”, at the top."))
-            if not scope.acts(agent):  # confere de novo na hora: o escopo pode ter mudado
+            if not missao and not scope.acts(agent):  # confere de novo na hora: o escopo pode ter mudado
                 raise Refused(i18n.t("Jarbas does not act on this session. Turn on its switch in Sessions."))
             if auto and sessionview.typing(sid):
                 raise Refused(i18n.t("You are typing in this session from the app; Jarbas is waiting."), "digitando")

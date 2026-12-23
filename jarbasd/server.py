@@ -12,7 +12,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import ajustes, alive, ask, botia, bots, skills, i18n, answer, aprender, artifacts, public, browser, classify, decide, deperto, goals, login, pedidos, preview, push, quota, regras, revisao, scope, servers, sessions, sessionview, summary, terminal, uso, validate
+from . import ajustes, alive, ask, botia, bots, missao, skills, i18n, answer, aprender, artifacts, public, browser, classify, decide, deperto, goals, login, pedidos, preview, push, quota, regras, revisao, scope, servers, sessions, sessionview, summary, terminal, uso, validate
 from .state import _read as read_turn, build_state
 
 REFRESH_S = 10
@@ -186,6 +186,8 @@ def _review():
 
 def _refresh_forever():
     global _snapshot, _version, _built_from
+    missao.on_change = _refresh_now.set
+    missao.on_call = lambda m, text: threading.Thread(target=push.send_all, args=({"title": m["nome"], "tag": "missao-" + m["id"], "url": "/", "body": text[:300]},), daemon=True).start()
     bots.on_done = _refresh_now.set  # o bot terminou: a resposta dele entra na próxima volta
     while True:
         begin = time.monotonic()
@@ -212,6 +214,7 @@ def _refresh_forever():
                 artifacts.sync()  # o Claude editou o .html de um artefato sem republicar: vira a próxima versão
             except Exception as exc:  # noqa: BLE001 — artefato nunca derruba a volta
                 print(f"artifacts.sync: {exc}", file=sys.stderr)
+            missao.tick(_agents(), read_turn, hold=quota.held(snap.get("quota")))
             if pedidos.queued():
                 threading.Thread(target=_deliver_queue, daemon=True).start()
             if any(e.get("status") == "trabalhando" for e in pedidos.acomp()):
@@ -689,7 +692,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._artifact_share(raw)
         if path not in {"/api/answer", "/api/push/subscribe", "/api/push/test", "/api/scope", "/api/ajustes", "/api/regras", "/api/reevaluate", "/api/goal", "/api/auto", "/api/deperto",
                         "/api/session", "/api/session/focus", "/api/session/keys", "/api/session/screen", "/api/nudge", "/api/validate", "/api/validation/shot",
-                        "/api/servers/bind", "/api/pedido", "/api/pedido/conferir", "/api/tela", "/api/ask/plan", "/api/ask/do"}:
+                        "/api/servers/bind", "/api/pedido", "/api/pedido/conferir", "/api/tela", "/api/ask/plan", "/api/ask/do", "/api/missao"}:
             return self._json(404, {"error": i18n.t("not found")})
         ok, why = self._may_answer()
         if not ok:
@@ -717,6 +720,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._ask(path, body)
         if path == "/api/regras":
             return self._regras(body)
+        if path == "/api/missao":
+            return self._missao(body)
         if path == "/api/ajustes":  # {"reset": true} | {chave: valor, ...}
             try:
                 out = ajustes.reset() if body.get("reset") is True else ajustes.update(body)
@@ -746,6 +751,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(409, {"error": str(exc)})
         _refresh_now.set()
         return self._json(200, {"ok": True})
+
+    def _missao(self, body):
+        """Modo Autônomo: {acao: "criar", pedido, projeto} | {acao: "dizer", id, texto} | {acao: aprovar|tentar|pausar|push|cancelar, id}."""
+        mid, acao = str(body.get("id") or ""), body.get("acao")
+        simple = {"aprovar": missao.aprovar, "tentar": missao.tentar, "pausar": missao.pausar, "push": missao.push, "cancelar": missao.cancelar}
+        try:
+            if acao == "criar":
+                m = missao.criar(body.get("pedido"), body.get("projeto"))
+            elif acao == "dizer":
+                m = missao.dizer(mid, body.get("texto"))
+            elif acao in simple:
+                m = simple[acao](mid)
+            else:
+                raise missao.Fora(i18n.t("Unknown action."))
+        except missao.Fora as exc:
+            return self._json(409, {"error": str(exc)})
+        _refresh_now.set()
+        return self._json(200, {"ok": True, "missao": missao.public(m)})
 
     def _reevaluate(self, body):
         """Botão Reavaliar: relê a sessão do zero, olha a tela e, se caiu por erro de conexão, retoma já."""
