@@ -55,6 +55,7 @@ const bad = (d) => (d.mode === 'sombra' ? differ(d) : d.gaveUp || !d.ok)
 function text(d) {
   if (d.mode === 'sombra') return d.answer
   if (d.gaveUp) return t('gave up retrying')
+  if (d.what === 'login' && d.ok && d.raised) return t('Brought {servers} back up, logged in to {host} and told the session', { ...d, servers: d.raised.join(', ') })
   if (d.what === 'login') return d.ok ? t('Logged in to {host} and told the session', d) : t('Could not log in to {host}: {error}', d)
   if (!d.ok) return t('Could not type “{answer}”', d)
   if (d.what === 'devolutiva') return t('Told the session the goal stopped moving')

@@ -165,7 +165,9 @@ def _reeval_note(snap, sid):
     p = next((x for x in snap.get("pending", []) if x["sessionId"] == sid), None)
     if not p:
         line = s.get("line") or ""
-        return i18n.t("Reread: {state}{line}. Nothing to answer right now.", state=s.get("state") or i18n.t("nothing new"), line=" · " + line if line else "")
+        return i18n.t("Reread: {state}{line}. Nothing to answer right now.", state=s.get("state") or i18n.t("nothing new"), line=" · " + line.rstrip(".") if line else "")
+    if (p.get("login") or {}).get("doing"):
+        return p["login"]["doing"] + "."
     if p.get("autoAnswer"):
         return i18n.t("Reread and I will answer: “{answer}”.", answer=p["autoAnswer"][:160])
     on = {x["sessionId"] for x in snap.get("sessions", []) if x.get("auto")}
@@ -1055,7 +1057,8 @@ class Handler(BaseHTTPRequestHandler):
         if self._guest() and path.startswith("/api/") and not (path == "/api/whoami" or path.startswith("/api/artifacts/")):  # a lista não: o link é o segredo
             return self._json(403, {"error": i18n.t("Refused: only the machine owner sees this.")})
         if path == "/api/state":
-            i18n.seen(self.headers.get("Accept-Language"))  # só depois de confirmar o dono: pedido sem autorização não muda o idioma
+            if "Headless" not in f'{self.headers.get("User-Agent")} {self.headers.get("Sec-CH-UA")}':  # checagem automática abre em inglês e trocaria o seu idioma
+                i18n.seen(self.headers.get("Accept-Language"))  # só depois de confirmar o dono: pedido sem autorização não muda o idioma
             with _cond:
                 return self._json(200, _snapshot)
         if path == "/api/events":

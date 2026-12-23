@@ -19,5 +19,6 @@ export default {
   'you have not answered yet': 'você ainda não respondeu',
   'did it on its own': 'fez sozinho',
   'Could not type “{answer}”': 'Não conseguiu digitar “{answer}”',
+  'Brought {servers} back up, logged in to {host} and told the session': 'Subiu {servers}, entrou em {host} e avisou a sessão',
   'Told the session: “{answer}”': 'Avisou a sessão: “{answer}”',
 }

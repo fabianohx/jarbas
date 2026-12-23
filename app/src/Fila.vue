@@ -370,7 +370,8 @@ onBeforeUnmount(() => {
         <button type="button" class="auto-cancel" :disabled="!canAnswer" @click="guard(() => cancelAuto(cur))">{{ t('Cancel') }}</button>
       </div>
       <div v-if="cur.login" class="login-box" role="status">
-        <span v-if="!cur.login.ready">{{ t('For me to log in on my own to') }} <b>{{ cur.login.host }}</b>, {{ t('turn on the Jarbas extension in Chrome (folder') }} <code class="mono">jarbas/extension</code>).</span>
+        <span v-if="cur.login.doing">{{ cur.login.doing }}…</span>
+        <span v-else-if="!cur.login.ready">{{ t('For me to log in on my own to') }} <b>{{ cur.login.host }}</b>, {{ t('turn on the Jarbas extension in Chrome (folder') }} <code class="mono">jarbas/extension</code>).</span>
         <span v-else-if="cur.login.via === 'env'">{{ t('I will log in to') }} <b>{{ cur.login.host }}</b> {{ t('with the login from') }} <code class="mono">~/.jarbas/.env</code>, {{ t('through the Jarbas extension, in a background tab, and tell the session.') }}</span>
         <span v-else>{{ t('I will log in to') }} <b>{{ cur.login.host }}</b> {{ t('with the password saved in Chrome, through the Jarbas extension, in a background tab, and tell the session.') }}</span>
       </div>

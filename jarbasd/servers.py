@@ -394,3 +394,55 @@ def by_url(url, servers=None):
     site = where(url)
     servers = srv_list() if servers is None else servers
     return next((s for s in servers if where(s["url"]) == site), None)
+
+
+# ---- Servidor caído atrás de uma tela de login: o Jarbas sobe de novo ----
+RAISE_MAX, RAISE_EVERY_S = 2, 3600  # um servidor que cai toda hora precisa de alguém olhando, não de mais uma subida
+_raised = {}  # nome → horas das subidas
+
+
+class RaiseFailed(Exception):
+    pass
+
+
+def fallen(url, session_id, servers=None):
+    """Os servidores do srv fora do ar ("caiu": o processo morreu; "subindo": ainda não responde; `srv down` tira da lista)
+    e de que esta tela depende: o dela e os do mesmo trabalho (feat-x.nectar-reloaded → feat-x.nectarcrm); sem branch no nome, os da mesma sessão."""
+    host = where(url).removesuffix(".localhost")
+    out = []
+    for s in (srv_list() if servers is None else servers) if MODE == "srv" else []:
+        if s.get("state") not in {"caiu", "subindo"}:
+            continue
+        branch = "." in host and "." in s["name"]
+        if s["name"] == host or (group(s["name"]) == group(host) if branch else "." not in host + s["name"] and s.get("session_id") == session_id):
+            if len([t for t in _raised.get(s["name"], []) if time.monotonic() - t < RAISE_EVERY_S]) < RAISE_MAX:
+                out.append(s["name"])
+    return out
+
+
+def raise_again(name, session_id):
+    """`srv restart` com o mesmo comando e variáveis; a dona continua sendo a sessão. RaiseFailed com o fim do erro."""
+    state = lambda: next((s for s in srv_list(fresh=True) if s["name"] == name), {}).get("state")
+    now = state()
+    if now not in {"caiu", "subindo"}:
+        return  # alguém já subiu
+    _raised.setdefault(name, []).append(time.monotonic())
+    if now == "subindo":  # já tem quem suba: só espera responder
+        end = time.monotonic() + 900
+        while now == "subindo" and time.monotonic() < end:
+            time.sleep(5)
+            now = state()
+        if now == "no ar":
+            return
+        if now != "caiu":
+            raise RaiseFailed(f"srv: {now or 'down'}")
+    env = {**os.environ, "PORTLESS": "0", "CLAUDE_CODE_SESSION_ID": session_id}
+    env.pop("CLAUDE_CODE_BRIDGE_SESSION_ID", None)
+    try:
+        out = subprocess.run([SRV, "restart", name], capture_output=True, text=True, timeout=900, env=env)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RaiseFailed(str(exc)[:200])
+    finally:
+        _fetch(True)
+    if out.returncode:
+        raise RaiseFailed(" ".join((out.stderr or out.stdout or "").split())[-200:])

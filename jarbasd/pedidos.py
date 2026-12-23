@@ -344,7 +344,7 @@ def finished(e, agent, turn):
     e não deixou pergunta aberta; "fechou" se a sessão saiu; None enquanto trabalha (ou parou perguntando algo)."""
     if not agent:
         return "fechou"
-    if agent.get("status") != "idle" or not turn or turn.get("ask"):
+    if agent.get("status") != "idle" or agent.get("shells") or not turn or turn.get("ask"):
         return None
     started = _ts(turn.get("startedAt"))
     return "conferir" if started and started >= e.get("sentAt", 0) - 2 else None

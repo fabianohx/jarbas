@@ -1368,6 +1368,67 @@ class LoginTest(unittest.TestCase):
         state = build_state(list_fn=lambda: agents, read_fn=lambda sid: turns.get(sid), classify_fn=lambda *a: r, scope=TODAS())
         self.assertEqual(state["pending"], [])  # host de fora: nada de login
 
+    def test_acha_o_rex_fora_do_path(self):
+        from jarbasd import terminal
+        d = Path(tempfile.mkdtemp())
+        (d / "rex").write_text("#!/bin/sh\n")
+        (d / "rex").chmod(0o755)
+        with mock.patch.object(terminal, "REX_DIR", d), mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+            terminal.rex_on_path()
+            self.assertEqual(shutil.which("rex"), str(d / "rex"))
+
+    def test_turno_acabou_com_comando_de_fundo_rodando(self):
+        """O `claude agents` diz "busy", mas o arquivo da sessão diz "shell": quem pede algo a você vira card."""
+        import subprocess
+        out = [{"sessionId": "L1", "name": "nchat", "pid": 71, "status": "busy"}, {"sessionId": "L2", "name": "outra", "pid": 72, "status": "busy"}]
+        d = Path(tempfile.mkdtemp())
+        (d / "71.json").write_text(json.dumps({"sessionId": "L1", "status": "shell"}))
+        (d / "72.json").write_text(json.dumps({"sessionId": "L2", "status": "busy"}))
+        with mock.patch.object(sessions, "STATUS_DIR", d), \
+             mock.patch.object(sessions.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(out), "")):
+            agents = sessions.list_sessions()
+        self.assertEqual([(a["status"], a.get("shells")) for a in agents], [("idle", True), ("busy", None)])
+
+        def run(r):
+            turn = {"text": "Entre de novo no CRM local. Nenhum novo.", "at": "t1", "ask": None}
+            st = build_state(list_fn=lambda: agents[:1], read_fn=lambda sid: turn, classify_fn=lambda *a: r, scope=TODAS())
+            return [p["source"] for p in st["pending"]], st["sessions"][0]["state"]
+        self.assertEqual(run({**fake_result("parada"), "login": "http://localhost:7703"}), (["login"], "espera"))
+        self.assertEqual(run(fake_result("pergunta")), (["texto"], "espera"))
+        self.assertEqual(run(fake_result("parada")), ([], "trabalhando"))  # só esperando os testes: segue sozinha
+
+    def test_backend_caido_sobe_antes_do_login(self):
+        from jarbasd import servers
+        ls = [{"name": "feat-x.nectarcrm", "url": "http://feat-x.nectarcrm.localhost", "state": "caiu", "session_id": "S9"},
+              {"name": "feat-x.nectar-reloaded", "url": "http://feat-x.nectar-reloaded.localhost", "state": "no ar", "session_id": "S9"},
+              {"name": "feat-y.nectarcrm", "url": "http://feat-y.nectarcrm.localhost", "state": "caiu", "session_id": "S9"}]
+        p = {"sessionId": "S9", "name": "nchat", "since": "T1", "question": "Entra?",
+             "source": "texto", "login": {**self.l.target("http://feat-x.nectar-reloaded.localhost"), "ready": True}}
+        agent = {"sessionId": "S9", "pid": 1, "cwd": "/p", "status": "idle"}
+        servers._raised.clear()
+        self.addCleanup(servers._raised.clear)
+        done = mock.Mock(returncode=0, stdout="", stderr="")
+        with mock.patch.object(servers, "MODE", "srv"), mock.patch.object(servers, "srv_list", lambda fresh=False: ls), \
+             mock.patch.object(servers, "_fetch"), mock.patch.object(servers.subprocess, "run", return_value=done) as run:
+            # o login já tinha falhado e o erro já foi contado à sessão: o servidor caído reabre a tentativa
+            self.d._claim(p, {"mode": "auto", "what": "login-aviso", "sessionId": "S9", "since": "T1", "ok": True})
+            got = self.d.logins({"pending": [p]})
+            self.assertEqual(got[0]["loginRaise"], ["feat-x.nectarcrm"])  # nem o que está no ar, nem o de outra branch
+            order = mock.Mock(side_effect=lambda t: self.assertTrue(run.called) or "logou")
+            send = mock.Mock()
+            row = self.d.login_now(got[0], list_fn=lambda: [agent], sign_fn=order, send_fn=send)
+            self.assertEqual((row["ok"], run.call_args[0][0][1:]), (True, ["restart", "feat-x.nectarcrm"]))
+            self.assertEqual(run.call_args.kwargs["env"]["CLAUDE_CODE_SESSION_ID"], "S9")
+            self.assertTrue(send.call_args.kwargs["text"].startswith("feat-x.nectarcrm tinha caído; subi de novo. Loguei em"))
+            self.assertIn("não responde a sua outra pergunta", send.call_args.kwargs["text"])  # "pode seguir" não vira ok do commit
+            self.assertEqual(self.d._login_doing, {})
+            run.return_value = mock.Mock(returncode=1, stdout="", stderr="srv: caiu durante a subida")
+            sign = mock.Mock()
+            row = self.d.login_now(self.d.logins({"pending": [p]})[0], list_fn=lambda: [agent], sign_fn=sign, send_fn=send)
+            self.assertIn("não subiu de novo", row["error"])
+            sign.assert_not_called()
+            self.assertEqual(servers.fallen(p["login"]["url"], "S9"), [])  # duas subidas na hora: para de insistir
+
     def test_loga_avisa_a_sessao_e_nao_grava_senha(self):
         p = {"sessionId": "L2", "name": "flow", "since": "T9", "question": "Parou esperando você entrar em localhost:7703.",
              "login": {**self.l.target("http://localhost:7703"), "ready": True}}

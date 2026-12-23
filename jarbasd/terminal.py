@@ -1,10 +1,24 @@
 """O terminal de cada sessão: achar (Rex pelo PID em primeiro plano, tmux pelo tty), ler a tela e digitar."""
 import json
+import os
 import re
+import shutil
 import subprocess
+from pathlib import Path
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][A-Za-z0-9]|\x1b[=>]")
 DIM = re.compile(r"\x1b\[2m.*?(\x1b\[0m|\x1b\[22m|$)")
+
+# o Rex só entra no PATH de quem abre um terminal dele: subido pelo launchd, o Jarbas não achava nenhuma sessão do Rex
+REX_DIR = Path.home() / "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"
+
+
+def rex_on_path():
+    if not shutil.which("rex") and (REX_DIR / "rex").exists():
+        os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + str(REX_DIR)
+
+
+rex_on_path()
 
 
 def _run(args, timeout=10):

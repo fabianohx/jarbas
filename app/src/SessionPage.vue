@@ -401,6 +401,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
         <button type="button" class="btn text sm" :disabled="!canAnswer || stopping" @click="stopPerto">{{ stopping ? t('Stopping…') : t('Stop') }}</button>
       </span>
     </section>
+    <p v-if="pending?.login?.doing" class="mono note sp-note" role="status">{{ pending.login.doing }}…</p>
     <p v-if="note" class="mono note sp-note" role="status">{{ note }}</p>
 
     <div class="sp-seg" role="tablist" :aria-label="t('Session parts')">

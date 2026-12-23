@@ -371,6 +371,9 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
             base["shadow"] = shadow[base["name"]]
         status = a.get("status") or a.get("state")
         r = results.get(sid)
+        # só comandos em segundo plano: se a última mensagem não pede nada a você, a sessão segue sozinha quando eles acabarem
+        if a.get("shells") and not (turn.get("ask") or turn.get("apiError") or (r and (r["kind"] == "pergunta" or _login(r, sid)))):
+            status = "busy"
         if where[sid] != "atua":  # só uma linha em Sessões, sem card, aviso, sombra ou resposta
             waiting = status == "waiting" or (turn.get("ask") and status == "idle")
             ask_q = ((turn.get("ask") or {}).get("questions") or [{}])[0].get("question")
@@ -425,6 +428,8 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
                 item = {**item, "question": i18n.t("I tried to sign in at {host} {n} time and it did not work." if len(fails) == 1
                                                    else "I tried to sign in at {host} {n} times and it did not work.", host=lg["host"], n=len(fails)),
                         "context": fails[-1]["error"][:300], "loginFail": {"vezes": len(fails), "erro": fails[-1]["error"][:300]}}
+            if doing := decide_mod._login_doing.get(sid):
+                lg = {**lg, "doing": doing}
             pending.append({**base, **item, "login": lg})
             listed.append({**base, "state": "espera", "line": i18n.t("waiting for login at {host}", host=lg["host"])})
         elif r and r["kind"] == "pergunta":

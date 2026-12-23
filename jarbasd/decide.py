@@ -5,7 +5,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import ajustes, answer, deperto, i18n, login, quota, regras, scope, sessions
+from . import ajustes, answer, deperto, i18n, login, quota, regras, scope, servers, sessions
 from .classify import HOME
 from .locales import pt_BR
 
@@ -975,6 +975,7 @@ def redo_give_up(p, now=None):
 
 
 _LOGIN_RULE = "stopped asking for login on a local screen → signs in through the extension, with the login from ~/.jarbas/.env or the password saved in Chrome"
+_login_doing = {}  # sessionId → o que o login automático está fazendo agora (aparece no card)
 _login_tried = {}  # (sessionId, since) → hora da última tentativa nesta execução
 
 
@@ -1042,6 +1043,11 @@ def logins(state, now=None):
             if not (p.get("login") or {}).get("ready"):
                 continue
             key = (p["sessionId"], p.get("since"))
+            down = servers.fallen(p["login"]["url"], p["sessionId"])
+            if down:  # o servidor da tela (ou o backend dela) caiu: sobe e tenta de novo, mesmo que o login já tenha falhado
+                _login_tried[key] = now
+                out.append({**p, "loginRetry": True, "loginRaise": down})
+                continue
             last = [_login_tried[key]] if key in _login_tried else []
             if key in done:
                 fails = _login_fails(key)
@@ -1092,19 +1098,31 @@ def login_now(p, list_fn=None, sign_fn=None, send_fn=None, now=None):
            "sessionId": p["sessionId"], "session": p.get("name"), "since": p.get("since"), "ask": p.get("question"),
            "rule": i18n.t(_LOGIN_RULE)}
     try:
+        for name in p.get("loginRaise") or []:
+            _login_doing[p["sessionId"]] = i18n.t("{server} is down: bringing it back up to sign in at {host}", server=name, host=lg["host"])
+            try:
+                servers.raise_again(name, p["sessionId"])
+            except servers.RaiseFailed as exc:
+                raise login.Failed(i18n.t("{server} had gone down and did not come back up: {error}", server=name, error=exc))
+        if p.get("loginRaise"):
+            row["raised"] = p["loginRaise"]
         how = (sign_fn or login.sign_in)(lg)
-        row["answer"] = (i18n.t("I signed in to {host} in Chrome.", host=lg["host"]) if how == "logou"
+        row["answer"] = (i18n.t("{server} had gone down; I brought it back up.", server=", ".join(row["raised"])) + " " if row.get("raised") else "") + (i18n.t("I signed in to {host} in Chrome.", host=lg["host"]) if how == "logou"
                          else i18n.t("{host} is already signed in in Chrome.", host=lg["host"])) + \
             i18n.t(" If your tab still shows the login, reload the page and go ahead.")
         item = {"sessionId": p["sessionId"], "name": p.get("name"), "since": p.get("since"), "answerable": True,
                 "source": "texto", "options": []}
         try:
-            (send_fn or answer.send)(item, agent, text=row["answer"], auto=True)
+            # havia outra pergunta junto (ex.: "posso commitar?"): "pode seguir" não pode valer como o sim dela
+            guard = "" if p.get("source", "login") == "login" else i18n.t(" This is only about the login: it does not answer your other question, which is still with me.") + i18n.t(_NUDGE_GUARD)
+            (send_fn or answer.send)(item, agent, text=row["answer"] + guard, auto=True)
             row["ok"] = True
         except answer.Refused as exc:
             row.update(ok=False, error=i18n.t("I signed in, but could not tell the session: {error}", error=exc))
     except login.Failed as exc:
         row.update(ok=False, answer="", error=str(exc))
+    finally:
+        _login_doing.pop(p["sessionId"], None)
     return row if _claim({"sessionId": p["sessionId"], "since": p.get("since")}, row, again=bool(p.get("loginRetry"))) else None
 
 

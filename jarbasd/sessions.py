@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 PROJECTS_DIR = Path(os.environ.get("JARBAS_PROJECTS", Path.home() / ".claude" / "projects"))
+STATUS_DIR = Path.home() / ".claude" / "sessions"
 TAIL_BYTES = 1_500_000  # o fim do transcript basta: só interessa o último turno
 TAIL_MAX = 24_000_000  # sem mensagem nenhuma na janela (compactação e registros internos enchem o fim): amplia até aqui
 SELF_NAMES = {n for n in os.environ.get("JARBAS_SELF", "jarbas").split(",") if n}
@@ -25,8 +26,20 @@ def list_sessions():
             continue
         if a.get("kind") == "background" and a.get("state") in {"failed", "completed", "stopped"}:
             continue
+        if a.get("status") == "busy" and _only_shells(a):
+            a = {**a, "status": "idle", "shells": True}
         alive.append(a)
     return alive
+
+
+def _only_shells(agent):
+    """O turno acabou e só sobraram comandos em segundo plano? O `claude agents` diz "busy" nos dois casos; o arquivo da
+    sessão separa ("shell"). Com ela em "busy", um pedido de login ou uma pergunta ficava sem ninguém ler."""
+    try:
+        s = json.loads((STATUS_DIR / f"{agent.get('pid')}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return s.get("status") == "shell" and s.get("sessionId") == agent.get("sessionId")
 
 
 def transcript_path(session_id):
