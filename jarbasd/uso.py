@@ -71,6 +71,22 @@ def _read_file(path, start, ids, cut, hours):
     return start
 
 
+_sess = {}  # transcript de uma sessão -> [até onde leu, ids, {hora: peso}]
+
+
+def peso(sid):
+    """O peso de uma sessão inteira, com os subagentes dela. Lê só o que cresceu desde a última chamada."""
+    total = 0
+    for path in [*sessions.PROJECTS_DIR.glob(f"*/{sid}.jsonl"), *sessions.PROJECTS_DIR.glob(f"*/{sid}/**/*.jsonl")]:
+        got = _sess.setdefault(str(path), [0, [], {}])
+        try:
+            got[0] = _read_file(path, got[0], got[1], "", got[2])
+        except OSError:
+            continue
+        total += sum(got[2].values())
+    return total
+
+
 def scan(now=None):
     now = now or datetime.now(timezone.utc)
     cut = now - KEEP

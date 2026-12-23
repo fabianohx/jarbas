@@ -237,6 +237,37 @@ class MissaoTest(unittest.TestCase):
         self.assertEqual(opened[0][1:3], ["--resume", m["sessionId"]])
         self.assertIn("--settings", opened[0])
 
+    def test_limite_da_semana_chama_e_a_resposta_libera(self):
+        mid = self.rodando()
+        with mock.patch.object(missao.uso, "peso", lambda sid: 5.0):
+            sid = missao.get(mid)["sessionId"]
+            ask = mock.Mock()
+            missao.tick([{"sessionId": sid, "status": "idle", "pid": 1}], lambda s: {"text": "Parte 1.", "at": "g1"}, ask=ask, sync=True, fator=2.1)
+        m = missao.get(mid)
+        self.assertEqual((m["estado"], m["gasto"], ask.call_count), ("voce", 10.5, 0))
+        missao.dizer(mid, "Pode seguir")
+        self.assertEqual((missao.get(mid)["estado"], missao.get(mid)["teto"]), ("trabalhando", 20))
+        with self.assertRaises(missao.Fora):
+            missao.criar("x", str(self.repo), 0)
+
+    def test_previa_mudancas_e_projetos(self):
+        mid = self.rodando()
+        pasta = missao.get(mid)["pasta"]
+        self.commit(pasta, "b.txt")
+        (Path(pasta) / "c.txt").write_text("y")
+        srvs = [{"name": "outro", "url": "u0", "dir": pasta + "-outro"}, {"name": "este", "url": "u1", "dir": pasta + "/app"}]
+        got = missao.resultado(mid, srvs)
+        self.assertEqual((got["servidor"]["name"], [a["nome"] for a in got["arquivos"]]), ("este", ["b.txt", "c.txt"]))
+        self.assertEqual(missao.projetos([pasta]), [str(self.repo.resolve())])
+
+    def test_skills_do_tipo_vem_primeiro(self):
+        mid = missao.criar("Arrume o erro", str(self.repo))["id"]
+        plano = {**PLANO, "tipo": "correcao", "skills": ["b", "a"]}
+        with mock.patch.object(missao.skills_mod, "installed", lambda: {"a": 1, "b": 1}), \
+                mock.patch.object(missao.ajustes, "get", lambda k: {"correcao": ["a", "sumiu"]}):
+            missao.pensar(mid, ask=lambda *a, **k: {"duvidas": [], "plano": plano, "_peso": 0.5})
+        self.assertEqual((missao.get(mid)["plano"]["skills"], missao.get(mid)["peso"]), (["a", "b"], 0.5))
+
     def test_o_resto_do_jarbas_nao_responde_a_sessao(self):
         sid = missao.get(self.rodando())["sessionId"]
         read = mock.Mock(side_effect=AssertionError("não era para ler"))

@@ -21,7 +21,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import answer, bots, i18n, sessions
+from . import ajustes, answer, bots, i18n, servers, sessions, uso
 from . import skills as skills_mod
 from .classify import HOME, SKIP_ENV
 
@@ -35,6 +35,8 @@ SEM_AVANCO_MAX = 6  # respostas seguidas sem mudar de etapa
 ENTREGA_MAX = 5  # tentativas de digitar na sessão
 SUMIU = timedelta(minutes=2)
 ABRIR_S = 60
+TETO, TETO_MAX = 10, 50  # % da semana que a missão pode gastar
+TIPOS = ["funcionalidade", "correcao", "tela", "pesquisa", "outro"]
 PUSH_BLOQUEADO = "bloqueado://jarbas/"  # não existe: todo push da sessão falha, para qualquer endereço
 SEU = re.compile(r"\bpush\b|\bmerge\b|deploy|produ[çc]|\bprod\b|publica|force", re.I)
 _lock = threading.RLock()
@@ -45,8 +47,9 @@ on_call = None  # o servidor põe aqui o aviso no celular: (missão, texto)
 _LISTA = {"type": "array", "items": {"type": "string"}}
 _PLANO = {"type": "object", "properties": {
     "nome": {"type": "string"}, "resultado": {"type": "string"}, "prova": {"type": "string"}, "etapas": _LISTA, "equipe": _LISTA,
-    "skills": _LISTA, "assumidas": _LISTA, "tem_tela": {"type": "boolean"}},
-    "required": ["nome", "resultado", "prova", "etapas", "equipe", "skills", "assumidas", "tem_tela"]}
+    "skills": _LISTA, "assumidas": _LISTA, "tem_tela": {"type": "boolean"},
+    "tipo": {"type": "string", "enum": TIPOS}},
+    "required": ["nome", "resultado", "prova", "etapas", "equipe", "skills", "assumidas", "tem_tela", "tipo"]}
 PENSAR_SCHEMA = {"type": "object", "properties": {
     "duvidas": {"type": "array", "items": {"type": "object", "properties": {
         "pergunta": {"type": "string"}, "opcoes": _LISTA, "recomendada": {"type": "integer"}}, "required": ["pergunta", "opcoes", "recomendada"]}},
@@ -60,7 +63,7 @@ CONFERE_SCHEMA = {"type": "object", "properties": {"aprovado": {"type": "boolean
 
 PENSAR = """Você é o Jarbas, que recebeu uma missão do usuário para entregar pronta, quase sem chamá-lo. Agora você só lê: entenda o projeto e o que já existe (código, branches, git log, documentos) antes de perguntar.
 duvidas: só o que muda o resultado e não dá para descobrir lendo, no máximo {max}. Cada uma com 2 ou 3 opções curtas e o índice da recomendada (a partir de 0). Dúvida reversível não vira pergunta: decida e anote em plano.assumidas. Se já houver respostas do usuário, não pergunte de novo.
-plano: nome curto (até 4 palavras); resultado em uma frase; prova: como outra pessoa confere que ficou pronto; 3 a 6 etapas curtas; equipe: os papéis de subagente que o trabalho pede (no máximo 3); skills: só desta lista, as que ajudam: {skills}; tem_tela: o resultado aparece numa tela.
+plano: nome curto (até 4 palavras); resultado em uma frase; prova: como outra pessoa confere que ficou pronto; 3 a 6 etapas curtas; equipe: os papéis de subagente que o trabalho pede (no máximo 3); skills: só desta lista, as que ajudam: {skills}; tem_tela: o resultado aparece numa tela; tipo: o tipo da tarefa.
 Commit local é livre. Push, merge, deploy, produção e apagar dados ficam com o usuário e não são etapa. Escreva em {lingua}, simples, sem jargão."""
 
 GERENTE = """Você é o gerente de uma missão: responde por ele quando a sessão que executa para. Decida você tudo o que for reversível e siga a recomendação da sessão quando ela for razoável; aprovar partes de um desenho, seguir para a próxima etapa, corrigir teste e fazer commit local são com você.
@@ -190,7 +193,15 @@ def _ask(system, doc, schema, cwd, timeout=900, tests=False):
         got = {}
     if proc.returncode or got.get("is_error") or not got.get("structured_output"):
         raise RuntimeError(str(got.get("result") or stderr or "sem saída estruturada")[:300])
-    return got["structured_output"]
+    return {**got["structured_output"], "_peso": got.get("total_cost_usd") or 0}
+
+
+def _soma(mid, got):
+    """Guarda quanto pesou uma chamada do gerente ou da conferência (ver uso.py) e devolve a resposta."""
+    peso = got.pop("_peso", 0)
+    if peso:
+        _change(mid, lambda x: x.update(peso=x.get("peso", 0) + peso))
+    return got
 
 
 def _spawn(fn, *args):
@@ -199,12 +210,15 @@ def _spawn(fn, *args):
 
 # ---- alinhar: pensar, tirar as dúvidas e mostrar o plano ----
 
-def criar(pedido, projeto):
+def criar(pedido, projeto, teto=None):
     pedido = str(pedido or "").strip()
     if not pedido:
         raise Fora(i18n.t("Write what you want done."))
     if len(pedido) > 8000:
         raise Fora(i18n.t("That mission is too long: keep it under 8,000 characters."))
+    teto = TETO if teto is None else teto
+    if isinstance(teto, bool) or not isinstance(teto, int) or not 1 <= teto <= TETO_MAX:
+        raise Fora(i18n.t("The limit goes from 1% to {n}% of the week.", n=TETO_MAX))
     try:
         root = _git(os.path.realpath(os.path.expanduser(str(projeto or ""))), "rev-parse", "--show-toplevel")
     except (RuntimeError, OSError):
@@ -214,7 +228,7 @@ def criar(pedido, projeto):
             raise Fora(i18n.t("There is already a mission in progress. Finish or cancel it first."))
         m = {"id": uuid.uuid4().hex[:8], "criada": _now().isoformat(), "estado": "pensando", "nome": pedido[:60], "pedido": pedido, "projeto": root,
              "conversa": [], "duvidas": [], "plano": None, "etapa": 0, "diario": [], "decidi": [], "fila": [], "chamadas": 0, "reprovas": 0,
-             "semAvanco": 0, "falhas": 0}
+             "semAvanco": 0, "falhas": 0, "teto": teto, "passo": teto, "peso": 0, "gasto": 0}
         _say(m, "voce", pedido)
         _save(m)
     _spawn(pensar, m["id"])
@@ -236,7 +250,7 @@ def pensar(mid, ask=None):
     if m.get("ajuste"):
         doc += f"\n\nPLANO ANTERIOR:\n{json.dumps(m['plano'], ensure_ascii=False)}\n\nO QUE O USUÁRIO QUER MUDAR NELE:\n<<<\n{m['ajuste']}\n>>>"
     try:
-        got = (ask or _ask)(system, doc, PENSAR_SCHEMA, m["projeto"])
+        got = _soma(mid, (ask or _ask)(system, doc, PENSAR_SCHEMA, m["projeto"]))
     except Exception as exc:  # noqa: BLE001 — sem resposta do modelo: a tela mostra e oferece tentar de novo
         error = str(exc)[:300]
         _change(mid, lambda x: x.update(estado="erro", erro=error, volta="pensando"), {"pensando"})
@@ -245,7 +259,8 @@ def pensar(mid, ask=None):
     def apply(x):
         plano = got["plano"]
         have = skills_mod.installed()
-        plano["skills"] = [s for s in plano["skills"] if s in have][:skills_mod.MAX_SKILLS]
+        suas = ajustes.get("missaoSkills").get(plano.get("tipo"), [])  # as que você marcou para esse tipo vêm primeiro
+        plano["skills"] = [s for s in dict.fromkeys([*suas, *plano["skills"]]) if s in have][:skills_mod.MAX_SKILLS]
         plano["etapas"], plano["equipe"] = plano["etapas"][:8], plano["equipe"][:3]
         x.update(plano=plano, nome=plano["nome"][:60] or x["nome"])
         first = not x["duvidas"] and not x.pop("ajuste", None)
@@ -278,6 +293,8 @@ def dizer(mid, texto):
             think.append(1)
         elif m["estado"] in {"trabalhando", "voce", "pausada", "iniciando", "pronta"}:
             m["fila"].append(texto)
+            if m.pop("noTeto", None):  # você respondeu ao aviso do limite: vale mais uma parcela igual
+                m["teto"] = int(m["gasto"]) + m["passo"]
             if m["estado"] in {"voce", "pronta"}:
                 m.update(estado="trabalhando", reprovas=0, semAvanco=0, falhas=0)
         else:
@@ -300,7 +317,7 @@ def tentar(mid):
 # ---- iniciar: branch, pasta, trava e sessão ----
 
 def aprovar(mid):
-    m = _change(mid, lambda x: (_say(x, "voce", i18n.t("Approved.")), x.update(estado="iniciando")), {"aprovar"})
+    m = _change(mid, lambda x: (_say(x, "voce", i18n.t("Approved."), aprovou=True), x.update(estado="iniciando")), {"aprovar"})
     if not m:
         raise Fora(i18n.t("There is no plan waiting for approval."))
     _spawn(iniciar, mid)
@@ -419,8 +436,8 @@ def _abrir(m, volta=False):
 
 # ---- trabalhar: a cada parada, o gerente ----
 
-def tick(agents, read_turn, hold="", send=None, ask=None, sync=False, now=None):
-    """Chamado a cada volta do servidor. Uma parada nova da sessão da missão vai para o gerente."""
+def tick(agents, read_turn, hold="", send=None, ask=None, sync=False, now=None, fator=None):
+    """Chamado a cada volta do servidor. Uma parada nova da sessão da missão vai para o gerente. fator: % da semana por unidade de peso."""
     now = now or _now()
     for m in todas():
         if m["estado"] != "trabalhando" or m["id"] in _busy:
@@ -436,12 +453,19 @@ def tick(agents, read_turn, hold="", send=None, ask=None, sync=False, now=None):
             continue
         if m.get("sumiu"):
             _change(m["id"], lambda x: x.pop("sumiu", None))
+        if fator:
+            gasto = round((m.get("peso", 0) + uso.peso(m["sessionId"])) * fator, 1)
+            if gasto != m.get("gasto"):
+                m = _change(m["id"], lambda x: x.update(gasto=gasto))
         turn = read_turn(m["sessionId"]) or {}
         since = sessions.turn_since(turn)
         if agent.get("status") == "waiting" and since != m.get("visto"):
             _change(m["id"], lambda x: (x.update(visto=since), _call(x, i18n.t("The session is asking for a permission in the terminal."))), {"trabalhando"})
             continue
         if agent.get("status") != "idle" or agent.get("shells") or not turn.get("text") or not since or (since == m.get("visto") and not m["fila"]):
+            continue
+        if m.get("teto") and m["gasto"] >= m["teto"] and not m["fila"]:
+            _change(m["id"], lambda x: (x.update(visto=since, noTeto=True), _call(x, i18n.t("The mission used {used}% of the week and the limit was {limit}%. Answer here to go on with {more}% more, or cancel it.", used=x["gasto"], limit=x["teto"], more=x["passo"]))), {"trabalhando"})
             continue
         if hold and not m["fila"]:
             if m.get("espera") != hold:
@@ -461,7 +485,7 @@ def _parada(mid, agent, turn, since, send, ask):
         if (m.get("pendente") or [None])[0] == since:  # já decidiu, só faltou digitar
             _entrega(mid, agent, since, m["pendente"][1], send)
             return
-        got = ask(GERENTE.format(lingua=i18n.name()), _relato(m, turn), GERENTE_SCHEMA, m["pasta"])
+        got = _soma(mid, ask(GERENTE.format(lingua=i18n.name()), _relato(m, turn), GERENTE_SCHEMA, m["pasta"]))
         n = len(m["plano"]["etapas"])
         etapa = min(max(got["etapa"], m["etapa"], 1), n)
         parado = 0 if etapa > m["etapa"] else m["semAvanco"] + 1
@@ -539,7 +563,7 @@ def _falhou(mid, since, error, conta=True):
 def _conferir(mid, agent, since, send, ask):
     m = get(mid)
     system = CONFERIR.format(base=m["base"][:12], tests=bots.TESTS, lingua=i18n.name())
-    got = ask(system, documento(m), CONFERE_SCHEMA, m["pasta"], tests=True)
+    got = _soma(mid, ask(system, documento(m), CONFERE_SCHEMA, m["pasta"], tests=True))
     dirty = _git(m["pasta"], "status", "--porcelain")
     commits = int(_git(m["pasta"], "rev-list", "--count", f"{m['base']}..HEAD"))
     if got["aprovado"] and not dirty and commits:
@@ -598,7 +622,41 @@ def cancelar(mid):
     return m
 
 
+def resultado(mid, srvs=None):
+    """O que a tela mostra ao lado da conversa: o servidor da pasta da missão (a prévia) e os arquivos que mudaram na branch."""
+    m = get(mid)
+    if not m.get("pasta") or not os.path.isdir(m["pasta"]):
+        return {"servidor": None, "arquivos": []}
+    pasta = os.path.realpath(m["pasta"])
+    dentro = lambda d: d and (os.path.realpath(d) + os.sep).startswith(pasta + os.sep)
+    srv = next((s for s in (servers.srv_list() if srvs is None else srvs) if dentro(s.get("dir"))), None)
+    arquivos = []
+    for line in _git(pasta, "diff", "--numstat", "--no-renames", m["base"]).splitlines():
+        mais, menos, nome = line.split("\t", 2)
+        arquivos.append({"nome": nome, "mais": int(mais) if mais.isdigit() else None, "menos": int(menos) if menos.isdigit() else None})
+    arquivos += [{"nome": n, "novo": True} for n in _git(pasta, "ls-files", "--others", "--exclude-standard").splitlines()]
+    return {"servidor": {"name": srv["name"], "url": srv["url"]} if srv else None, "arquivos": arquivos[:300]}
+
+
+def projetos(cwds):
+    """Repositórios para escolher na tela: os das sessões abertas e das missões, e os vizinhos deles. Worktree conta como o repositório dela."""
+    raiz = {}
+    for cwd in {*cwds, *(m["projeto"] for m in todas())}:
+        try:
+            comum = Path(_git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir", timeout=5))
+        except (RuntimeError, OSError, subprocess.TimeoutExpired):
+            continue
+        if comum.name == ".git":
+            raiz[str(comum.parent)] = True
+    for pai in {Path(r).parent for r in raiz}:
+        try:
+            raiz.update({str(d): True for d in pai.iterdir() if (d / ".git").is_dir()})
+        except OSError:
+            continue
+    return sorted(raiz, key=lambda p: os.path.basename(p).lower())
+
+
 def public(m):
     """O que o app mostra."""
-    keys = ("base", "id", "nome", "estado", "projeto", "criada", "conversa", "duvidas", "plano", "etapa", "decidi", "chamadas", "sessionId", "branch", "tmux", "push", "erro", "espera")
+    keys = ("base", "id", "nome", "estado", "projeto", "criada", "conversa", "duvidas", "plano", "etapa", "decidi", "chamadas", "sessionId", "branch", "tmux", "push", "erro", "espera", "teto", "gasto")
     return {**{k: m.get(k) for k in keys}, "fila": len(m.get("fila") or []), "conversa": m["conversa"][-100:]}

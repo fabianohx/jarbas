@@ -16,7 +16,7 @@ const props = defineProps({
   regras: { type: Array, default: () => [] },
   sessions: { type: Array, default: () => [] },
 })
-const emit = defineEmits(['close', 'explain', 'ask'])
+const emit = defineEmits(['close', 'explain', 'ask', 'mission'])
 const STATE_LABEL = computed(() => ({ espera: t('waiting for you'), trabalhando: t('working'), parada: t('stopped'), concluida: t('done') }))
 const ICON = { você: '❯', comando: '›_', edição: '✎', leitura: '≡', navegador: '◐', agente: '◇', web: '⌁', skill: '✦', pergunta: '?', plano: '☰', artifact: '▣', ferramenta: '·' }
 
@@ -372,6 +372,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
             <p v-if="level === 'fora'" class="mono mode-note">{{ t('Ignored: Jarbas does not read or notify. Pick a level to bring it back.') }}</p>
             <button v-for="[k, lb, hint] in LEVELS" :key="k" type="button" class="mode-opt" :aria-pressed="mode === k" :disabled="!canAnswer || !!perto" @click="setLevel(k)"><span class="rd" aria-hidden="true"></span><b>{{ lb }}</b><small>{{ hint }}</small></button>
             <button type="button" class="mode-opt" :aria-pressed="mode === 'perto'" :disabled="!canAnswer" @click="pickPerto"><span class="rd" aria-hidden="true"></span><b>{{ t('Close watch') }}</b><small>{{ perto ? t('{time} left · adjust or stop', { time: left(perto.restanteMin) }) : t('Answers every stop right away, for a while') }}</small></button>
+            <button type="button" class="mode-opt" aria-pressed="false" :disabled="!canAnswer" @click="emit('mission', session.cwd)"><span class="rd" aria-hidden="true"></span><b>{{ t('Autonomous') }}</b><small>{{ t('You hand over a task, in a new session, and get the result') }}</small></button>
           </template>
           <hr />
           <p class="mono mode-note">{{ t('Commit, push, deploy and delete stay with you.') }}</p>

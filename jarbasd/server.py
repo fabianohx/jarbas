@@ -214,7 +214,7 @@ def _refresh_forever():
                 artifacts.sync()  # o Claude editou o .html de um artefato sem republicar: vira a próxima versão
             except Exception as exc:  # noqa: BLE001 — artefato nunca derruba a volta
                 print(f"artifacts.sync: {exc}", file=sys.stderr)
-            missao.tick(_agents(), read_turn, hold=quota.held(snap.get("quota")))
+            missao.tick(_agents(), read_turn, hold=quota.held(snap.get("quota")), fator=(snap.get("uso") or {}).get("fator"))
             if pedidos.queued():
                 threading.Thread(target=_deliver_queue, daemon=True).start()
             if any(e.get("status") == "trabalhando" for e in pedidos.acomp()):
@@ -753,12 +753,12 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(200, {"ok": True})
 
     def _missao(self, body):
-        """Modo Autônomo: {acao: "criar", pedido, projeto} | {acao: "dizer", id, texto} | {acao: aprovar|tentar|pausar|push|cancelar, id}."""
+        """Modo Autônomo: {acao: "criar", pedido, projeto, teto?} | {acao: "dizer", id, texto} | {acao: aprovar|tentar|pausar|push|cancelar, id}."""
         mid, acao = str(body.get("id") or ""), body.get("acao")
         simple = {"aprovar": missao.aprovar, "tentar": missao.tentar, "pausar": missao.pausar, "push": missao.push, "cancelar": missao.cancelar}
         try:
             if acao == "criar":
-                m = missao.criar(body.get("pedido"), body.get("projeto"))
+                m = missao.criar(body.get("pedido"), body.get("projeto"), body.get("teto"))
             elif acao == "dizer":
                 m = missao.dizer(mid, body.get("texto"))
             elif acao in simple:
@@ -1092,6 +1092,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, servers_view())
         if path == "/api/skills":  # as skills instaladas que um bot pode carregar, com o custo em tokens
             return self._json(200, {"skills": skills.describe()})
+        if path == "/api/missao/projetos":
+            return self._json(200, {"projetos": missao.projetos([a["cwd"] for a in _agents() if a.get("cwd")])})
+        if path.startswith("/api/missao/"):  # a prévia e as mudanças de uma missão
+            try:
+                return self._json(200, missao.resultado(path.rsplit("/", 1)[1]))
+            except missao.Fora as exc:
+                return self._json(404, {"error": str(exc)})
+            except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+                return self._json(409, {"error": str(exc)[:300]})
         if path.startswith("/api/bots/"):  # o histórico de um bot: o que ele fez e, em sombra, se você fez igual
             return self._json(200, {"runs": bots.history(path.rsplit("/", 1)[1], verdict=decide.known_outcome)})
         if path == "/api/whoami":

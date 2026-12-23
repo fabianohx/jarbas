@@ -4,6 +4,7 @@ import AskJarbas from './AskJarbas.vue'
 import BotsPage from './BotsPage.vue'
 import Feito from './Feito.vue'
 import Fila from './Fila.vue'
+import MissaoPage from './MissaoPage.vue'
 import BotPronto from './BotPronto.vue'
 import SessionPage from './SessionPage.vue'
 import SettingsPage from './SettingsPage.vue'
@@ -124,6 +125,7 @@ function showSession(id) {
 const showNow = (s) => where(s) === 'atua' && s.state === 'trabalhando' && !s.apiWait
 function rowClick(e, s) {
   if (e.target.closest('button:not(.name-btn), a, input')) return
+  if (missaoDe(s)) return openMissao(missaoDe(s).id)
   showSession(s.sessionId)
 }
 // os dois jogam o erro para a fila mostrar junto da pendência
@@ -257,7 +259,7 @@ const sessions = computed(() => state.value?.sessions ?? [])
 // Sessões em grupos pelo estado; as que estão fora do Jarbas vão para o fim, apagadas
 const SES_GROUPS = computed(() => [['espera', t('Waiting for you')], ['trabalhando', t('Working')], ['parada', t('Stopped')], ['fora', t('Outside Jarbas')]])
 const LEVEL_LABEL = computed(() => ({ age: t('Act'), avisa: t('Watch'), fora: t('Ignored'), ignorada: t('ignored folder') }))
-const groupOf = (s) => (where(s) !== 'atua' ? 'fora' : ['espera', 'trabalhando'].includes(s.state) ? s.state : 'parada')
+const groupOf = (s) => (where(s) !== 'atua' && !missaoDe(s) ? 'fora' : ['espera', 'trabalhando'].includes(s.state) ? s.state : 'parada')
 const sessionGroups = computed(() => SES_GROUPS.value.map(([key, label]) => ({ key, label, items: sessions.value.filter((s) => groupOf(s) === key) })).filter((g) => g.items.length))
 // Onde a sessão está: só o ícone da pasta e a branch; a pasta abre com o mouse na linha (ou toque no ícone)
 const dirName = (s) => (s.cwd || '').split('/').filter(Boolean).pop() || ''
@@ -302,12 +304,28 @@ watch([scopeOpen, sessionOpen], ([sc, so]) => { document.body.style.overflow = s
 function go(name) {
   moreOpen.value = false
   if (name === 'bots') botOpen.value = null
+  if (name === 'missao') missaoOpen.value = null
   tab.value = name
   window.scrollTo({ top: 0 })
 }
 
 // a aba e a sessão aberta vão para o endereço (#/decidiu, #/sessoes, #/sessao/<id>): o refresh e o voltar respeitam
-const HASH = { pending: '', decided: 'decidiu', sessions: 'sessoes', bots: 'bots', servers: 'servidores' }
+const HASH = { pending: '', decided: 'decidiu', sessions: 'sessoes', bots: 'bots', servers: 'servidores', missao: 'missao' }
+// Modo Autônomo: a missão aberta (#/missao/<id>); fora da tela dela, a que está em curso vira o botão de carregamento
+const missoes = computed(() => state.value?.missoes ?? [])
+const missaoOpen = ref(null)
+const missaoProjeto = ref('')
+const missaoVista = ref(localStorage.getItem('jarbas.missaoVista') || '') // a pronta que você já abriu não chama mais
+const missaoAtiva = computed(() => missoes.value.find((m) => !['pronta', 'cancelada'].includes(m.estado)) ?? missoes.value.find((m) => m.estado === 'pronta' && !m.push && m.id !== missaoVista.value) ?? null)
+const missaoRoda = computed(() => ['pensando', 'iniciando', 'trabalhando'].includes(missaoAtiva.value?.estado))
+const missaoStatus = computed(() => {
+  const m = missaoAtiva.value
+  return { pensando: t('thinking'), iniciando: t('starting'), trabalhando: t('step {n} of {total}', { n: Math.min(m.etapa || 1, m.plano?.etapas.length || 1), total: m.plano?.etapas.length || 1 }), pausada: t('paused'), pronta: t('ready') }[m.estado] ?? t('needs you')
+})
+const missaoDe = (s) => missoes.value.find((m) => m.sessionId === s.sessionId && m.estado !== 'cancelada') ?? null
+watch(() => missoes.value.find((m) => m.id === missaoOpen.value)?.estado, (e) => { if (e === 'pronta') localStorage.setItem('jarbas.missaoVista', missaoVista.value = missaoOpen.value) })
+function openMissao(id) { sessionOpen.value = null; missaoOpen.value = id; tab.value = 'missao' }
+function newMissao(cwd = '') { sessionOpen.value = null; missaoProjeto.value = cwd; go('missao') }
 const botOpen = ref(null) // #/bot/<id> ou #/bot/novo
 const botCount = computed(() => (state.value?.bots ?? []).length)
 const moreOpen = ref(false) // iPhone: "Mais" na barra de baixo
@@ -334,14 +352,16 @@ function fromHash() {
   pedidoOpen.value = pd ? pd[1] : null
   const bt = h.match(/^bot\/(.+)$/)
   botOpen.value = bt ? decodeURIComponent(bt[1]) : null
-  tab.value = m ? 'sessions' : sv || pd ? 'servers' : bt ? 'bots' : (Object.keys(HASH).find((k) => HASH[k] === h) ?? 'pending')
+  const ms = h.match(/^missao\/([a-f0-9]{8})$/)
+  missaoOpen.value = ms ? ms[1] : null
+  tab.value = ms ? 'missao' : m ? 'sessions' : sv || pd ? 'servers' : bt ? 'bots' : (Object.keys(HASH).find((k) => HASH[k] === h) ?? 'pending')
 }
 function toHash() {
-  const want = settingsOpen.value ? '#/ajustes' : sessionOpen.value ? `#/sessao/${encodeURIComponent(sessionOpen.value)}` : tab.value === 'servers' && serverOpen.value ? `#/servidores/${encodeURIComponent(serverOpen.value)}` : tab.value === 'servers' && pedidoOpen.value ? `#/pedido/${pedidoOpen.value}` : tab.value === 'bots' && botOpen.value ? `#/bot/${encodeURIComponent(botOpen.value)}` : HASH[tab.value] ? `#/${HASH[tab.value]}` : ''
+  const want = settingsOpen.value ? '#/ajustes' : tab.value === 'missao' && missaoOpen.value && !sessionOpen.value ? `#/missao/${missaoOpen.value}` : sessionOpen.value ? `#/sessao/${encodeURIComponent(sessionOpen.value)}` : tab.value === 'servers' && serverOpen.value ? `#/servidores/${encodeURIComponent(serverOpen.value)}` : tab.value === 'servers' && pedidoOpen.value ? `#/pedido/${pedidoOpen.value}` : tab.value === 'bots' && botOpen.value ? `#/bot/${encodeURIComponent(botOpen.value)}` : HASH[tab.value] ? `#/${HASH[tab.value]}` : ''
   if (location.hash !== want) history.pushState(null, '', want || location.pathname + location.search)
 }
 fromHash()
-watch([tab, sessionOpen, settingsOpen, serverOpen, pedidoOpen, botOpen], toHash)
+watch([tab, sessionOpen, settingsOpen, serverOpen, pedidoOpen, botOpen, missaoOpen], toHash)
 
 onMounted(async () => {
   window.addEventListener('popstate', fromHash)
@@ -408,6 +428,7 @@ onBeforeUnmount(() => {
       <span>jarbas</span>
     </a>
     <nav class="tabs" :aria-label="t('Lists')">
+      <button type="button" class="ms-start" :aria-label="t('Start a task')" @click="newMissao()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg><span>{{ t('Start a task') }}</span></button>
       <button type="button" class="tab" :class="{ on: tab === 'pending' }" @click="go('pending')">{{ t('For you') }} <span class="n">{{ pending.length }}</span></button>
       <button type="button" class="tab" :class="{ on: tab === 'sessions' }" @click="go('sessions')">{{ t('Sessions') }} <span class="n">{{ sessions.length }}</span></button>
       <button type="button" class="tab" :class="{ on: tab === 'bots' }" @click="go('bots')">{{ t('Bots') }} <span class="n">{{ botCount }}</span></button>
@@ -440,6 +461,9 @@ onBeforeUnmount(() => {
 
   <ServersPage v-if="tab === 'servers'" :can-answer="me.canAnswer" :selected="serverOpen" :pedido="pedidoOpen"
                  @open="(n) => { serverOpen = n; pedidoOpen = null }" @pedido="(id) => { pedidoOpen = id; serverOpen = null }" />
+
+  <MissaoPage v-else-if="tab === 'missao'" :missoes="missoes" :selected="missaoOpen" :projeto="missaoProjeto" :can-answer="me.canAnswer"
+              @open="openMissao" @leave="missaoOpen = null" @settings="settingsOpen = true" />
 
   <main v-else class="main" :class="{ solo: tab !== 'pending' }">
     <section id="pending" class="pending view" :class="{ on: tab === 'pending' }" :aria-label="t('Needs you')">
@@ -496,7 +520,7 @@ onBeforeUnmount(() => {
                 <span v-if="lvl(s) === 'avisa' || lvl(s) === 'age'" class="seg sg-seg" role="group" :aria-label="t('Jarbas mode in this session')">
                   <button v-for="[k, lb] in LEVELS" :key="k" type="button" class="mono" :class="[k, { on: lvl(s) === k }]" :aria-pressed="lvl(s) === k" :disabled="!me.canAnswer" @click.stop="setLevel(s, k)">{{ lb }}</button>
                 </span>
-                <span v-else class="mono sg-lvl" :class="lvl(s)">{{ LEVEL_LABEL[lvl(s)] }}</span>
+                <span v-else class="mono sg-lvl" :class="missaoDe(s) ? 'auto' : lvl(s)">{{ missaoDe(s) ? t('Autonomous') : LEVEL_LABEL[lvl(s)] }}</span>
                 <button v-if="where(s) === 'atua'" type="button" class="sg-reeval" :class="{ busy: rereading[s.sessionId] }" :disabled="!me.canAnswer || rereading[s.sessionId]" :aria-label="t('Reevaluate {name}', { name: s.name })" :title="t('Reevaluate')" @click.stop="reevalRow(s)">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7" /><path d="M21 3v6h-6" /></svg>
                 </button>
@@ -597,10 +621,14 @@ onBeforeUnmount(() => {
     </div>
   </Transition>
 
+  <button v-if="missaoAtiva && !(tab === 'missao' && missaoOpen) && !sessionOpen && !settingsOpen" type="button" class="ms-pill" @click="openMissao(missaoAtiva.id)">
+    <span v-if="missaoRoda" class="ms-ring" aria-hidden="true"></span><i v-else class="ms-pill-dot" aria-hidden="true"></i><span>{{ missaoAtiva.nome }} <small>{{ missaoStatus }}</small></span>
+  </button>
+
   <SessionPage v-if="openSession" :session="openSession" :pending="pending.find((p) => p.sessionId === openSession.sessionId) ?? null"
                :decided="decided.filter((d) => d.sessionId === openSession.sessionId)" :can-answer="me.canAnswer" :ago="ago"
                :regras="state?.regras ?? []" :sessions="sessions"
-               @close="sessionOpen = null" @ask="openAsk" @explain="(p) => focusOn(p.sessionId)" />
+               @close="sessionOpen = null" @mission="newMissao" @ask="openAsk" @explain="(p) => focusOn(p.sessionId)" />
 
   <AskJarbas v-if="askOpen" :sessions="sessions" :initial="askInitial" :prefill="askPrefill" :bots="(state?.bots ?? []).filter((b) => b.nome && b.ligada)" @close="askOpen = false" />
 

@@ -276,7 +276,7 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
   .brand span { font-size: 17px; }
   .live { font-size: 11px; }
   /* iPhone: a barra de baixo (Para você, Sessões, Bots, Feito, Mais) */
-  .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0;
+  .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; display: grid; grid-template-columns: 52px repeat(5, minmax(0, 1fr)); align-items: center; gap: 0;
     padding: 6px 4px calc(env(safe-area-inset-bottom) + 6px); background: var(--paper); border-top: 1px solid var(--rule); }
   .tab { height: 48px; padding: 0 2px; gap: 2px; flex-direction: column; justify-content: center; border: 0; border-radius: 12px; font-size: 12.5px; line-height: 16px; color: var(--muted); }
   .tab.on { background: none; color: var(--ink); font-weight: 500; }
@@ -844,3 +844,24 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .tl-size button:not(.linkish) { width: 40px; height: 32px; background: none; color: #e9e8e9; border: 1px solid #3a383a; border-radius: 8px; cursor: pointer; font: 500 13px Roboto, -apple-system, sans-serif; }
 .tl-size .mono { min-width: 48px; text-align: center; font-size: 12px; }
 .term-look button:focus-visible, .term-look select:focus-visible { outline: 2px solid #ff5900; outline-offset: 1px; }
+
+/* Modo Autônomo: "Iniciar tarefa", o anel de carregamento e o botão da missão em curso (mockup docs/mockups/autonomo/lov) */
+.ms-start { flex: none; height: 44px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--orange); color: #0b0a0b; font-size: 15px; font-weight: 500; display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; white-space: nowrap; }
+.ms-start:hover { background: var(--orange-hover); }
+.ms-start:focus-visible, .ms-pill:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+.ms-ring { width: 18px; height: 18px; flex: none; box-sizing: border-box; border-radius: 50%; border: 2.5px solid color-mix(in srgb, var(--orange) 25%, transparent); border-top-color: var(--orange); animation: ms-sp .9s linear infinite; }
+.ms-ring.sm { width: 14px; height: 14px; border-width: 2px; }
+.ms-ring.big { width: 52px; height: 52px; border-width: 4px; }
+.ms-pill { position: fixed; right: 28px; bottom: 28px; z-index: 14; height: 54px; max-width: calc(100vw - 32px); padding: 0 22px 0 18px; border: 0; border-radius: 27px; background: var(--orange); color: #0b0a0b; font-size: 15px; font-weight: 500; display: flex; align-items: center; gap: 12px; cursor: pointer; box-shadow: 0 10px 30px var(--shade); }
+.ms-pill > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-pill small { font-size: 13px; font-weight: 400; }
+.ms-pill .ms-ring { border-color: rgba(11, 10, 11, .25); border-top-color: #0b0a0b; }
+.ms-pill-dot { width: 10px; height: 10px; flex: none; border-radius: 50%; background: #0b0a0b; }
+.sg-lvl.auto { color: var(--orange-ink); }
+@keyframes ms-sp { to { transform: rotate(1turn); } }
+@media (min-width: 1181px) { .ms-start { margin: 0 0 12px; } }
+@media (max-width: 1180px) { .ms-start { width: 44px; padding: 0; border-radius: 50%; } .ms-start span { display: none; } }
+@media (max-width: 720px) { .ms-pill { right: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); } }
+@media (prefers-reduced-motion: reduce) { .ms-ring { animation-duration: 3s; } }
+.aj-chip-x { border: 0; background: none; color: inherit; padding: 0 0 0 8px; font-size: 15px; line-height: 1; cursor: pointer; }
+.aj-add { height: 32px; max-width: 150px; padding: 0 10px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); color: var(--body); font: inherit; font-size: 13px; }

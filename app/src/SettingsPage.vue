@@ -26,7 +26,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'scope', 'servers'])
 
 const LEVELS = [['avisa', 'Watch'], ['age', 'Act']]
-const SECTIONS = [['ins', 'Rules'], ['geral', 'General'], ['sozinho', 'When it acts alone'], ['empurra', 'Nudges'], ['conexao', 'Connection error'],
+const SECTIONS = [['ins', 'Rules'], ['geral', 'General'], ['sozinho', 'When it acts alone'], ['empurra', 'Nudges'], ['auto', 'Autonomous'], ['conexao', 'Connection error'],
   ['login', 'Automatic login'], ['artefatos', 'Artifacts'], ['vigia', 'Watching and alerts'], ['sempre', 'Always with you']]
 const ALWAYS = ['commit', 'push', 'deploy', 'merge', 'rebase', 'delete', 'production', 'publish']
 // chave: [mínimo, máximo, passo, unidade]
@@ -88,6 +88,16 @@ function typedWait(i, e) {
   list[i] = n
   save({ retryEsperas: list })
 }
+// Autônomo: as skills que a missão leva, por tipo de tarefa
+const TIPOS = [['funcionalidade', 'New feature'], ['correcao', 'Bug fix'], ['tela', 'Screen'], ['pesquisa', 'Research'], ['outro', 'Anything else']]
+const skills = ref([])
+const saveSkills = (k, list) => save({ missaoSkills: { ...v.value.missaoSkills, [k]: list } })
+function addSkill(k, e) {
+  const s = e.target.value
+  e.target.value = ''
+  if (s) saveSkills(k, [...v.value.missaoSkills[k], s])
+}
+onMounted(async () => { try { skills.value = ((await (await fetch('/api/skills')).json()).skills || []).map((s) => s.nome) } catch { /* sem a lista, só dá para tirar */ } })
 const cotaDraft = ref(null)
 const cota = computed(() => cotaDraft.value ?? v.value.cota ?? 80)
 const weekly = computed(() => props.quota?.weekly ?? null)
@@ -236,6 +246,19 @@ const PUSH_NOTE = {
               <div class="aj-row" :class="{ dim: !v.empurra }">
                 <span class="aj-lab"><b>{{ t('Calls you after') }}</b><span>{{ t('Nudges in a row with no progress toward the goal.') }}</span></span>
                 <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('empurroParada', -1)">−</button><input :value="v.empurroParada" inputmode="numeric" :aria-label="t('Nudges with no progress')" :disabled="!canAnswer" @change="typed('empurroParada', $event)" /><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('empurroParada', 1)">+</button></span>
+              </div>
+            </div>
+          </section>
+
+          <section v-if="v.missaoSkills" id="aj-auto" aria-labelledby="aj-h-auto">
+            <h2 id="aj-h-auto" class="aj-h">{{ t('Autonomous') }}</h2>
+            <div class="aj-card">
+              <div v-for="[k, label] in TIPOS" :key="k" class="aj-row">
+                <span class="aj-lab"><b>{{ t(label) }}</b></span>
+                <span class="aj-chips">
+                  <span v-for="s in v.missaoSkills[k]" :key="s" class="aj-chip">{{ s }}<button type="button" class="aj-chip-x" :aria-label="t('Remove {name}', { name: s })" :disabled="!canAnswer" @click="saveSkills(k, v.missaoSkills[k].filter((x) => x !== s))">×</button></span>
+                  <select v-if="v.missaoSkills[k].length < 5" class="aj-add" :aria-label="t('Add a skill to {type}', { type: t(label) })" :disabled="!canAnswer" @change="addSkill(k, $event)"><option value="">{{ t('Add skill') }}</option><option v-for="s in skills.filter((x) => !v.missaoSkills[k].includes(x))" :key="s">{{ s }}</option></select>
+                </span>
               </div>
             </div>
           </section>

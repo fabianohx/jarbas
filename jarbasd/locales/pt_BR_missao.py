@@ -15,6 +15,8 @@ TEXTS = {
     "The session did not open. See the terminal {name}.": "A sessão não abriu. Veja o terminal {name}.",
     "The mission's session closed.": "A sessão da missão fechou.",
     "The mission's session closed. Can I reopen it?": "A sessão da missão fechou. Posso reabrir?",
+    "The limit goes from 1% to {n}% of the week.": "O limite vai de 1% a {n}% da semana.",
+    "The mission used {used}% of the week and the limit was {limit}%. Answer here to go on with {more}% more, or cancel it.": "A missão usou {used}% da semana e o limite era {limit}%. Responda aqui para seguir com mais {more}%, ou cancele.",
     "Unknown action.": "Ação desconhecida.",
     "The session is asking for a permission in the terminal.": "A sessão está pedindo uma permissão no terminal.",
     "I answered {n} times and the mission did not move forward. How do you want to go on?": "Respondi {n} vezes e a missão não avançou. Como você quer seguir?",

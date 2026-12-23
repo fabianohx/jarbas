@@ -26,6 +26,7 @@ SPEC = {
     "circulo": (3, 2, 20),            # mesmo erro N vezes no turno = andando em círculos
     "resumoHora": (18, 0, 23),        # hora do resumo do dia
     "artefatos": (False, None, None), # mockups das sessões vão para o Jarbas (/a/<id>); desligado, para o Claude Artifacts
+    "missaoSkills": ({"funcionalidade": ["brainstorming"], "correcao": ["diagnosing-bugs"], "tela": [], "pesquisa": [], "outro": []}, 5, None),  # skills que a missão usa, por tipo de tarefa (até 5)
     "idioma": ("auto", ("auto", "en", "pt-BR"), None),  # auto: o idioma do navegador que abriu o app
 }
 DEFAULTS = {k: v[0] for k, v in SPEC.items()}
@@ -39,6 +40,10 @@ def _valid(key, value):
         return value if isinstance(value, bool) else None
     if isinstance(default, str):
         return value if value in lo else None
+    if isinstance(default, dict):
+        ok = isinstance(value, dict) and set(value) == set(default) and all(
+            isinstance(v, list) and len(v) <= lo and all(isinstance(s, str) and 0 < len(s) <= 80 for s in v) for v in value.values())
+        return value if ok else None
     if isinstance(default, list):
         if not isinstance(value, list) or len(value) != len(default):
             return None

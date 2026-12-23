@@ -1,0 +1,367 @@
+<script setup>
+// Modo Autônomo: entregar uma tarefa e acompanhar a missão. Mockup aprovado: docs/mockups/autonomo/lov/index.html.
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import TelaViva from './TelaViva.vue'
+import { post } from './api.js'
+import { t } from './i18n.js'
+
+const props = defineProps({
+  missoes: { type: Array, default: () => [] },
+  selected: { type: String, default: null },
+  projeto: { type: String, default: '' }, // veio da tela de uma sessão: a pasta dela
+  canAnswer: Boolean,
+})
+const emit = defineEmits(['open', 'leave', 'settings'])
+
+// ---- início ----
+const pedido = ref(localStorage.getItem('jarbas.pedido') || '')
+watch(pedido, (v) => localStorage.setItem('jarbas.pedido', v))
+const projetos = ref([])
+const proj = ref('')
+const teto = ref(10)
+const msg = ref('')
+const busy = ref(false)
+const base = (p) => (p || '').split('/').filter(Boolean).pop() || ''
+function pickProject() {
+  const want = props.projeto || localStorage.getItem('jarbas.projeto') || ''
+  const hit = projetos.value.filter((p) => want === p || want.startsWith(p + '/')).sort((a, b) => b.length - a.length)[0]
+  if (!hit && props.projeto) projetos.value.unshift(props.projeto)
+  proj.value = hit || props.projeto || projetos.value[0] || ''
+}
+onMounted(async () => {
+  try { projetos.value = (await (await fetch('/api/missao/projetos')).json()).projetos || [] } catch { msg.value = t('No connection to Jarbas.') }
+  pickProject()
+})
+watch(() => props.projeto, pickProject)
+
+async function call(body) {
+  if (busy.value) return null
+  busy.value = true
+  msg.value = ''
+  try { return (await post('/api/missao', body)).missao } catch (e) { msg.value = e.message; return null } finally { busy.value = false }
+}
+async function start() {
+  if (!pedido.value.trim() || !props.canAnswer) return
+  const m = await call({ acao: 'criar', pedido: pedido.value, projeto: proj.value, teto: teto.value })
+  if (!m) return
+  localStorage.setItem('jarbas.projeto', proj.value)
+  pedido.value = ''
+  emit('open', m.id)
+}
+const RUN = ['pensando', 'iniciando', 'trabalhando']
+const YOU = ['duvidas', 'aprovar', 'voce', 'erro']
+function status(m) {
+  const n = m.plano?.etapas.length || 0
+  return {
+    pensando: t('Thinking'), duvidas: t('Has questions for you'), aprovar: t('Waiting for your approval'), iniciando: t('Starting'),
+    trabalhando: t('Step {n} of {total}', { n: Math.min(m.etapa || 1, n), total: n }), voce: t('Needs you'), pausada: t('Paused'), erro: t('Stopped by an error'),
+    pronta: m.push ? t('Delivered') : t('Ready, waiting for the push'), cancelada: t('Cancelled'),
+  }[m.estado]
+}
+const tail = (m) => m.conversa.filter((c) => c.quem === 'jarbas').slice(-3).map((c) => c.txt).join('\n') || m.conversa[0]?.txt || ''
+
+// ---- a missão aberta ----
+const m = computed(() => props.missoes.find((x) => x.id === props.selected) ?? null)
+const tab = ref('')
+const cel = ref(false)
+const picking = ref(false)
+const texto = ref('')
+const input = ref(null)
+const log = ref(null)
+const cancelAsk = ref(false)
+const got = ref({ servidor: null, arquivos: [] })
+const screen = ref([])
+const termErr = ref('')
+const term = ref(null)
+const narrow = window.matchMedia('(max-width: 820px)')
+const temTela = computed(() => m.value?.plano?.tem_tela !== false)
+const TABS = computed(() => [['conversa', t('Conversation'), true], ...(temTela.value ? [['previa', t('Preview')]] : []), ['terminal', t('Terminal')], ['mudancas', t('Changes')]])
+const reset = () => {
+  tab.value = narrow.matches ? 'conversa' : temTela.value ? 'previa' : 'terminal'
+  got.value = { servidor: null, arquivos: [] }
+  screen.value = []
+  termErr.value = msg.value = ''
+  cel.value = picking.value = cancelAsk.value = false
+}
+watch(() => props.selected, reset, { immediate: true })
+watch(temTela, (v) => { if (!v && tab.value === 'previa') tab.value = 'terminal' })
+
+const worked = computed(() => ['trabalhando', 'voce', 'pausada', 'pronta', 'erro'].includes(m.value?.estado) && !!m.value.branch)
+let timer = null
+async function poll() {
+  clearTimeout(timer)
+  const id = props.selected
+  if (id && worked.value && !document.hidden) {
+    if (tab.value === 'terminal') {
+      try {
+        const r = await post('/api/session', { sessionId: m.value.sessionId })
+        if (id === props.selected) { screen.value = r.screen || []; termErr.value = '' }
+      } catch (e) { termErr.value = e.message }
+    } else {
+      try {
+        const r = await fetch('/api/missao/' + id)
+        if (r.ok && id === props.selected) got.value = await r.json()
+      } catch { /* a próxima volta tenta de novo */ }
+    }
+  }
+  timer = setTimeout(poll, 3000)
+}
+watch([() => props.selected, tab, worked], poll, { immediate: true })
+onBeforeUnmount(() => { clearTimeout(timer); document.body.style.overflow = '' })
+watch(() => screen.value.length, () => nextTick(() => { if (term.value) term.value.scrollTop = term.value.scrollHeight }))
+watch(() => !!m.value, (on) => { document.body.style.overflow = on ? 'hidden' : '' }, { immediate: true })
+
+// a conversa: a dúvida não fica em conversa, só a sua resposta; aqui cada uma volta para antes da resposta dela
+const items = computed(() => {
+  if (!m.value) return []
+  const c = m.value.conversa
+  const done = m.value.duvidas.filter((d) => d.resposta)
+  const whole = c.length < 100
+  return c.flatMap((x, i) => {
+    const q = whole && i > 0 && i <= done.length ? [{ quem: 'jarbas', txt: done[i - 1].pergunta }] : []
+    return [...q, x, ...(x.aprovou ? [{ card: true }] : [])]
+  })
+})
+const lastAsk = computed(() => (m.value?.estado === 'voce' ? items.value.findLastIndex((x) => x.pede) : -1))
+const doubt = computed(() => (m.value?.estado === 'duvidas' ? m.value.duvidas.find((d) => !d.resposta) : null))
+const stepClass = (i) => { const n = m.value.etapa - 1; return i < n ? 'ok' : i === n ? 'now' : '' }
+const down = () => nextTick(() => { if (log.value) log.value.scrollTop = log.value.scrollHeight })
+watch(() => [props.selected, m.value?.conversa.length, m.value?.estado, doubt.value?.pergunta], down, { immediate: true })
+watch(tab, (k) => { if (k === 'conversa') down() })
+
+const act = (acao) => call({ acao, id: m.value.id })
+async function say(txt) {
+  if (await call({ acao: 'dizer', id: m.value.id, texto: txt })) return true
+}
+async function send() {
+  const v = texto.value.trim()
+  if (v && (await say(v))) texto.value = ''
+}
+const canSay = computed(() => props.canAnswer && ['duvidas', 'aprovar', 'iniciando', 'trabalhando', 'voce', 'pausada', 'pronta'].includes(m.value.estado) && !m.value.push)
+async function cancel() {
+  if (!cancelAsk.value) return (cancelAsk.value = true)
+  cancelAsk.value = false
+  if (await act('cancelar')) emit('leave')
+}
+function point() {
+  picking.value = !picking.value
+  if (picking.value) tab.value = 'previa'
+}
+function picked(el) {
+  picking.value = false
+  const where = [el.selector?.split(' > ').slice(-2).join(' > '), el.vue || el.component].filter(Boolean).join(', ')
+  texto.value = t('At this point ({where}): ', { where }) + texto.value
+  if (narrow.matches) tab.value = 'conversa'
+  nextTick(() => input.value?.focus())
+}
+const enter = (e, fn) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); fn() } }
+const head = computed(() => ({ previa: '', terminal: m.value.tmux || '', mudancas: m.value.branch || '' })[tab.value])
+const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write your answer') : m.value.estado === 'voce' ? t('Write your answer') : m.value.estado === 'aprovar' ? t('What should change in the plan?') : t('Ask for a change')))
+</script>
+
+<template>
+  <main v-if="!m" class="main solo ms-home">
+    <section class="ms-hero">
+      <h1>{{ t('What do you want done?') }}</h1>
+      <form class="ms-box" @submit.prevent="start">
+        <textarea v-model="pedido" :aria-label="t('Task')" :placeholder="t('Describe the result. Jarbas clears up its questions before starting.')" maxlength="8000" @keydown="enter($event, start)"></textarea>
+        <div class="ms-bar">
+          <label class="ms-pk"><span>{{ t('Project: {name}', { name: base(proj) || '…' }) }}</span><select v-model="proj" :aria-label="t('Project')"><option v-for="p in projetos" :key="p" :value="p">{{ base(p) }}</option></select></label>
+          <label class="ms-pk"><span>{{ t('Up to {n}% of the week', { n: teto }) }}</span><select v-model.number="teto" :aria-label="t('Weekly quota limit')"><option v-for="n in [3, 5, 10, 20, 30]" :key="n" :value="n">{{ n }}%</option></select></label>
+          <button type="button" class="ms-pk" @click="emit('settings')">{{ t('Skills by task type') }}</button>
+          <button class="ms-snd" :aria-label="t('Start')" :disabled="!canAnswer || busy || !pedido.trim() || !proj"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>
+        </div>
+      </form>
+      <p v-if="msg" class="ms-err" role="status">{{ msg }}</p>
+    </section>
+    <section v-if="missoes.length" class="ms-list">
+      <h2>{{ t('Missions') }}</h2>
+      <div class="ms-gr">
+        <button v-for="x in missoes" :key="x.id" type="button" @click="emit('open', x.id)">
+          <div class="ms-th">{{ tail(x) }}</div>
+          <b><i v-if="RUN.includes(x.estado)" class="ms-ring sm" aria-hidden="true"></i><i v-else-if="YOU.includes(x.estado)" class="ms-dot" aria-hidden="true"></i>{{ x.nome }}</b>
+          <small>{{ status(x) }}</small>
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <div v-else class="ms-ws" :class="{ c: tab === 'conversa' }" role="dialog" aria-modal="true" :aria-label="m.nome">
+    <header class="ms-wt">
+      <div class="ms-l">
+        <button type="button" class="close" :aria-label="t('Back')" @click="emit('leave')"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg></button>
+        <h1>{{ m.nome }}</h1>
+      </div>
+      <div class="ms-tb" role="tablist" :aria-label="t('Mission parts')">
+        <button v-for="[k, lb, mv] in TABS" :key="k" type="button" role="tab" :aria-selected="tab === k" :class="{ on: tab === k, mv }" @click="tab = k">{{ lb }}</button>
+      </div>
+      <div class="ms-r">
+        <span v-if="worked && m.teto">{{ t('used {n}% of {limit}%', { n: m.gasto || 0, limit: m.teto }) }}</span>
+        <button v-if="!['pronta', 'cancelada'].includes(m.estado)" type="button" class="btn text sm" :disabled="!canAnswer || busy" @click="cancel" @blur="cancelAsk = false">{{ cancelAsk ? t('Cancel it?') : t('Cancel') }}</button>
+        <button v-if="['trabalhando', 'pausada'].includes(m.estado)" type="button" class="btn text sm" :disabled="!canAnswer || busy" @click="act('pausar')">{{ m.estado === 'pausada' ? t('Continue') : t('Pause') }}</button>
+        <button v-if="m.estado === 'pronta' && !m.push" type="button" class="btn rec sm" :disabled="!canAnswer || busy" @click="act('push')">{{ t('Push') }}</button>
+      </div>
+    </header>
+
+    <section class="ms-lc" :aria-label="t('Conversation')">
+      <div ref="log" class="ms-lg" aria-live="polite">
+        <template v-for="(x, i) in items" :key="i">
+          <div v-if="x.card" class="ms-pc">
+            <h3>{{ m.estado === 'iniciando' ? t('Starting') : m.estado === 'pronta' ? t('All done') : ['trabalhando', 'voce'].includes(m.estado) ? t('Working') : status(m) }}</h3>
+            <ul class="ms-tk" :class="{ still: !RUN.includes(m.estado) }"><li v-for="(e, k) in m.plano.etapas" :key="k" :class="stepClass(k)">{{ e }}</li></ul>
+          </div>
+          <div v-else-if="i === lastAsk" class="ms-ask"><p>{{ x.txt }}</p></div>
+          <div v-else :class="x.quem === 'voce' ? 'ms-me' : 'ms-ja'">{{ x.txt }}</div>
+        </template>
+        <div v-if="m.estado === 'pensando'" class="ms-think"><span class="ms-ring" aria-hidden="true"></span>{{ m.duvidas.length || m.plano ? t('Putting the plan together') : t('Reading the project') }}</div>
+        <div v-if="doubt" class="ms-ask">
+          <p>{{ doubt.pergunta }}</p>
+          <div class="ms-op"><button v-for="(o, k) in doubt.opcoes" :key="k" type="button" :class="{ rc: k === doubt.recomendada }" :disabled="!canAnswer || busy" @click="say(o)">{{ o }}</button></div>
+        </div>
+        <div v-if="m.estado === 'aprovar'" class="ms-pc">
+          <h3>{{ t('Can I start?') }}</h3>
+          <dl>
+            <dt>{{ t('Result') }}</dt><dd>{{ m.plano.resultado }}</dd>
+            <dt>{{ t('Proof') }}</dt><dd>{{ m.plano.prova }}</dd>
+            <template v-if="m.plano.assumidas.length"><dt>{{ t('I assumed') }}</dt><dd><div v-for="a in m.plano.assumidas" :key="a">{{ a }}</div></dd></template>
+            <template v-if="m.plano.equipe.length"><dt>{{ t('Team') }}</dt><dd>{{ m.plano.equipe.join(', ') }}</dd></template>
+            <template v-if="m.plano.skills.length"><dt>{{ t('Skills') }}</dt><dd>{{ m.plano.skills.join(', ') }}</dd></template>
+            <template v-if="m.teto"><dt>{{ t('Spend') }}</dt><dd>{{ t('Up to {n}% of the week', { n: m.teto }) }}</dd></template>
+          </dl>
+          <ol><li v-for="(e, k) in m.plano.etapas" :key="k">{{ k + 1 }}. {{ e }}</li></ol>
+          <div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy" @click="act('aprovar')">{{ t('Approve and start') }}</button><button type="button" class="btn text sm" :disabled="!canAnswer" @click="input?.focus()">{{ t('Change something') }}</button></div>
+        </div>
+        <div v-if="m.estado === 'erro'" class="ms-ask"><p>{{ m.erro }}</p><div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy" @click="act('tentar')">{{ t('Try again') }}</button></div></div>
+        <p v-if="m.estado === 'trabalhando' && m.espera" class="ms-wait">{{ t('Waiting: {why}', { why: m.espera }) }}</p>
+        <p v-if="m.fila" class="ms-wait">{{ t('Your message goes in when the current step ends.') }}</p>
+      </div>
+      <p v-if="msg" class="ms-err" role="status">{{ msg }}</p>
+      <form class="ms-box" @submit.prevent="send">
+        <textarea ref="input" v-model="texto" :aria-label="t('Message')" :placeholder="placeholder" maxlength="1500" :disabled="!canSay" @keydown="enter($event, send)"></textarea>
+        <div class="ms-bar">
+          <button v-if="got.servidor && temTela && canSay" type="button" class="ms-pk" :class="{ on: picking }" :aria-pressed="picking" @click="point">{{ picking ? t('Click on the screen') : t('Point at the screen') }}</button>
+          <button class="ms-snd" :aria-label="t('Send')" :disabled="!canSay || busy || !texto.trim()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>
+        </div>
+      </form>
+    </section>
+
+    <section class="ms-pv" :aria-label="TABS.find(([k]) => k === tab)?.[1]">
+      <div class="ms-ur">
+        <template v-if="tab === 'previa'">
+          <a v-if="got.servidor" :href="got.servidor.url" target="_blank" rel="noopener">{{ got.servidor.url.replace(/^https?:\/\//, '') }}</a><span v-else>{{ t('no preview yet') }}</span>
+          <span v-if="got.servidor" class="ms-sz"><button type="button" :class="{ on: !cel }" :aria-pressed="!cel" @click="cel = false">Mac</button><button type="button" :class="{ on: cel }" :aria-pressed="cel" @click="cel = true">iPhone</button></span>
+        </template>
+        <span v-else>{{ head }}</span>
+      </div>
+      <div class="ms-stg">
+        <template v-if="tab === 'previa'">
+          <TelaViva v-if="got.servidor" :server="got.servidor.name" :cel="cel" :picking="picking" :can-answer="canAnswer" @pick="picked" />
+          <div v-else class="ms-em"><template v-if="m.estado === 'iniciando'"><span class="ms-ring big" aria-hidden="true"></span>{{ t('Starting') }}</template><template v-else-if="m.estado === 'trabalhando'"><span class="ms-ring big" aria-hidden="true"></span>{{ t('Building the first preview') }}</template><template v-else>{{ t('The screen shows up here as soon as it exists') }}</template></div>
+        </template>
+        <template v-else-if="tab === 'terminal'">
+          <div v-if="worked && screen.length" ref="term" class="ms-trm"><div v-for="(l, i) in screen" :key="i" :class="{ dim: l.dim }">{{ l.t || ' ' }}</div></div>
+          <div v-else class="ms-em">{{ !worked ? t('The terminal opens when you approve') : termErr || t('Reading the terminal…') }}</div>
+        </template>
+        <template v-else-if="tab === 'mudancas'">
+          <div v-if="got.arquivos.length" class="ms-df"><div v-for="a in got.arquivos" :key="a.nome"><b>{{ a.nome }}</b><span>{{ a.novo ? t('new') : a.mais === null ? t('binary') : [a.mais && '+' + a.mais, a.menos && '-' + a.menos].filter(Boolean).join(' ') }}</span></div></div>
+          <div v-else class="ms-em">{{ t('No file changed') }}</div>
+        </template>
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.ms-home { max-width: none; padding: 0 32px 90px; display: block; }
+.ms-hero { max-width: 760px; margin: 0 auto; padding-top: clamp(56px, 17vh, 150px); }
+.ms-hero h1 { margin: 0 0 26px; font-size: clamp(30px, 4vw, 44px); line-height: 1.1; font-weight: 400; letter-spacing: -1.4px; text-align: center; }
+.ms-box { background: var(--card); border: 1px solid var(--line); border-radius: 26px; padding: 18px 18px 14px; }
+.ms-box:focus-within { border-color: var(--orange); }
+.ms-box textarea { display: block; box-sizing: border-box; width: 100%; min-height: 92px; border: 0; outline: 0; background: none; resize: none; color: var(--ink); font: inherit; font-size: 18px; line-height: 27px; padding: 2px 4px; }
+.ms-box textarea::placeholder { color: var(--muted); }
+.ms-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ms-pk { position: relative; display: inline-flex; align-items: center; height: 36px; padding: 0 13px; border: 1px solid var(--line); border-radius: 18px; background: none; color: var(--body); font-size: 14px; cursor: pointer; }
+.ms-pk.on { border-color: var(--orange); color: var(--ink); }
+.ms-pk select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.ms-pk:focus-within, .ms-pk:focus-visible, .ms-snd:focus-visible, .ms-tb button:focus-visible, .ms-gr button:focus-visible, .ms-sz button:focus-visible, .ms-op button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ms-snd { margin-left: auto; width: 42px; height: 42px; border: 0; border-radius: 50%; background: var(--orange); color: #0b0a0b; display: grid; place-items: center; cursor: pointer; }
+.ms-snd:disabled { opacity: .45; cursor: default; }
+.ms-err { margin: 12px 6px; color: var(--err); font-size: 14px; }
+.ms-list { max-width: 1060px; margin: 72px auto 0; }
+.ms-list h2 { font-size: 17px; font-weight: 500; margin: 0 0 14px; }
+.ms-gr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 20px; }
+.ms-gr button { border: 0; background: none; color: var(--ink); padding: 0; text-align: left; cursor: pointer; min-width: 0; border-radius: 14px; }
+.ms-gr b { display: flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 500; margin-top: 12px; }
+.ms-gr small { display: block; font-size: 13px; color: var(--muted); margin-top: 3px; }
+.ms-th { height: 150px; box-sizing: border-box; border-radius: 14px; background: var(--card); border: 1px solid var(--rule); overflow: hidden; padding: 16px; font: 11px/18px var(--mono); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ms-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--orange); }
+
+.ms-ws { position: fixed; inset: 0; z-index: 50; background: var(--paper); display: grid; grid-template: 56px minmax(0, 1fr) / 400px minmax(0, 1fr); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+.ms-wt { grid-column: 1 / -1; display: grid; grid-template-columns: 400px 1fr auto; align-items: center; padding-right: 14px; }
+.ms-l { display: flex; align-items: center; gap: 10px; padding-left: 12px; min-width: 0; }
+.ms-l h1 { margin: 0; font-size: 16px; line-height: 22px; letter-spacing: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-l .close { width: 36px; height: 36px; margin: 0; flex: none; }
+.ms-tb { display: flex; gap: 2px; }
+.ms-tb button { height: 34px; padding: 0 14px; border: 0; border-radius: 10px; background: none; color: var(--muted); font-size: 14px; cursor: pointer; }
+.ms-tb .on { background: var(--line); color: var(--ink); }
+.ms-tb .mv { display: none; }
+.ms-r { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+.ms-r .btn { white-space: nowrap; }
+.ms-lc { display: flex; flex-direction: column; min-height: 0; padding: 0 14px 14px; }
+.ms-lg { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 16px; padding: 12px 6px 18px; }
+.ms-lg > * { animation: ms-in .3s; flex: none; }
+.ms-me { align-self: flex-end; max-width: 88%; box-sizing: border-box; background: var(--line); border-radius: 18px 18px 4px 18px; padding: 12px 16px; }
+.ms-me, .ms-ja, .ms-ask p { font-size: 15px; line-height: 23px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ms-ask { border: 1px solid var(--orange); border-radius: 16px; padding: 16px 18px; background: var(--tint); }
+.ms-ask p { margin: 0; }
+.ms-op { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.ms-op button { text-align: left; padding: 11px 14px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--ink); font-size: 15px; cursor: pointer; }
+.ms-op button:hover, .ms-op .rc { border-color: var(--orange); }
+.ms-op .rc { background: var(--tint-2); }
+.ms-think { display: flex; gap: 11px; align-items: center; font-size: 15px; color: var(--body); }
+.ms-wait { margin: 0; font-size: 13px; line-height: 19px; color: var(--muted); }
+.ms-pc { border: 1px solid var(--line); border-radius: 16px; padding: 16px; background: var(--card); font-size: 14px; line-height: 20px; }
+.ms-pc h3 { margin: 0 0 10px; font-size: 16px; font-weight: 500; }
+.ms-pc ol, .ms-pc ul { margin: 0; padding: 0; list-style: none; }
+.ms-pc li { padding: 5px 0; color: var(--body); }
+.ms-pc dl { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 6px 10px; margin: 0 0 12px; }
+.ms-pc dt { color: var(--muted); } .ms-pc dd { margin: 0; overflow-wrap: anywhere; }
+.ms-f { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.ms-tk li { display: grid; grid-template-columns: 18px 1fr; gap: 10px; align-items: center; }
+.ms-tk li::before { content: ''; width: 9px; height: 9px; margin: auto; border-radius: 50%; border: 1.5px solid var(--quiet); box-sizing: border-box; }
+.ms-tk .ok::before { background: var(--ink); border-color: var(--ink); }
+.ms-tk .now { color: var(--ink); font-weight: 500; }
+.ms-tk .now::before { width: 14px; height: 14px; border: 2px solid color-mix(in srgb, var(--orange) 25%, transparent); border-top-color: var(--orange); animation: ms-sp .9s linear infinite; }
+.ms-tk.still .now::before { animation: none; border-color: var(--orange); }
+.ms-lc .ms-box { border-radius: 20px; padding: 12px; }
+.ms-lc .ms-box textarea { min-height: 46px; font-size: 16px; line-height: 23px; }
+.ms-lc .ms-snd { width: 36px; height: 36px; }
+.ms-pv { margin: 0 14px 14px 0; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--card); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.ms-ur { display: flex; align-items: center; gap: 10px; min-height: 26px; padding: 9px 14px; border-bottom: 1px solid var(--rule); font: 12px var(--mono); color: var(--muted); }
+.ms-ur a { color: inherit; overflow-wrap: anywhere; }
+.ms-sz { margin-left: auto; display: flex; gap: 4px; }
+.ms-sz button { border: 0; background: none; color: var(--muted); font: inherit; padding: 4px 9px; border-radius: 7px; cursor: pointer; }
+.ms-sz .on { background: var(--line); color: var(--ink); }
+.ms-stg { flex: 1; min-height: 0; overflow: auto; display: grid; background: var(--card-hi); }
+.ms-em { place-self: center; display: grid; justify-items: center; gap: 18px; color: var(--muted); font-size: 16px; text-align: center; padding: 24px; }
+.ms-trm { background: #141314; color: #d9d7d9; padding: 20px 22px; font: 13px/21px var(--mono); overflow: auto; min-height: 0; }
+.ms-trm div { white-space: pre-wrap; overflow-wrap: anywhere; } .ms-trm .dim { color: #8f8c8f; }
+.ms-df { padding: 18px 22px; font: 13px/22px var(--mono); color: var(--body); }
+.ms-df div { display: flex; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--rule); }
+.ms-df b { font-weight: 400; overflow-wrap: anywhere; } .ms-df span { margin-left: auto; color: var(--muted); white-space: nowrap; }
+@keyframes ms-in { from { opacity: 0; transform: translateY(6px); } }
+
+@media (max-width: 820px) {
+  .ms-home { padding: 0 16px 150px; }
+  .ms-gr { grid-template-columns: 1fr; } .ms-th { height: 96px; } .ms-list { margin-top: 44px; }
+  .ms-ws { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .ms-wt { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 8px 10px 6px 0; }
+  .ms-r span { display: none; }
+  .ms-tb { grid-row: 2; grid-column: 1 / -1; padding-left: 10px; }
+  .ms-tb button { flex: 1; padding: 0 6px; height: 40px; } .ms-tb .mv { display: block; }
+  .ms-lc, .ms-pv { grid-row: 2; grid-column: 1; }
+  .ms-pv { margin: 0 10px 10px; }
+  .ms-ws.c .ms-pv, .ms-ws:not(.c) .ms-lc, .ms-sz { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .ms-lg > * { animation: none; } .ms-tk .now::before { animation-duration: 3s; } }
+</style>
