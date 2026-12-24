@@ -500,7 +500,7 @@ onBeforeUnmount(() => {
               <StateDot :state="s.state" :api-wait="s.apiWait" />
               <div class="sg-body">
                 <div class="sg-top">
-                  <button type="button" class="name-btn sg-name" :aria-label="t('Open session {name}', { name: s.name })">{{ s.name }}</button>
+                  <button type="button" class="name-btn sg-name" :aria-label="t('Open session {name}', { name: missaoDe(s)?.nome ?? s.name })">{{ missaoDe(s)?.nome ?? s.name }}</button>
                   <span v-if="s.cwd" class="mono sg-where">
                     <button type="button" class="sg-dir" :class="{ open: dirOpen[s.sessionId] }" :title="tilde(s.cwd)" :aria-label="t('Folder {path}', { path: tilde(s.cwd) })" :aria-expanded="!!dirOpen[s.sessionId]" @click.stop="dirOpen = { ...dirOpen, [s.sessionId]: !dirOpen[s.sessionId] }"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z" /></svg><span>/{{ dirName(s) }}</span></button>
                     <span v-if="s.branch" class="sg-br" :class="{ feat: !MAIN_BRANCHES.includes(s.branch) }" :title="s.branch"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="7" r="2" /><path d="M6 7v10M18 9c0 5-12 3-12 8" /></svg><span>{{ s.branch }}</span></span>
@@ -517,7 +517,7 @@ onBeforeUnmount(() => {
                 <p v-if="showNow(s)" class="mono sg-meta"><template v-if="nowOf(s, ago).act">{{ nowOf(s, ago).act }}<br></template>{{ [nowOf(s, ago).left, nowOf(s, ago).you].filter(Boolean).join(' · ') }}</p>
               </div>
               <span class="sg-acts">
-                <span v-if="lvl(s) === 'avisa' || lvl(s) === 'age'" class="seg sg-seg" role="group" :aria-label="t('Jarbas mode in this session')">
+                <span v-if="!missaoDe(s) && (lvl(s) === 'avisa' || lvl(s) === 'age')" class="seg sg-seg" role="group" :aria-label="t('Jarbas mode in this session')">
                   <button v-for="[k, lb] in LEVELS" :key="k" type="button" class="mono" :class="[k, { on: lvl(s) === k }]" :aria-pressed="lvl(s) === k" :disabled="!me.canAnswer" @click.stop="setLevel(s, k)">{{ lb }}</button>
                 </span>
                 <span v-else class="mono sg-lvl" :class="missaoDe(s) ? 'auto' : lvl(s)">{{ missaoDe(s) ? t('Autonomous') : LEVEL_LABEL[lvl(s)] }}</span>
@@ -566,13 +566,14 @@ onBeforeUnmount(() => {
               <div v-for="s in sessions" :key="s.sessionId" class="lvl-row" :class="{ ignored: lvl(s) === 'ignorada' }">
                 <div class="lvl-head">
                   <StateDot :state="s.state" :api-wait="s.apiWait" />
-                  <span class="name" :title="tilde(s.cwd)">{{ s.name }}</span>
-                  <span v-if="lvl(s) === 'ignorada'" class="mono ign">{{ t('ignored folder') }}</span>
+                  <span class="name" :title="tilde(s.cwd)">{{ missaoDe(s)?.nome ?? s.name }}</span>
+                  <span v-if="missaoDe(s)" class="mono sg-lvl auto">{{ t('Autonomous') }}</span>
+                  <span v-else-if="lvl(s) === 'ignorada'" class="mono ign">{{ t('ignored folder') }}</span>
                   <span v-else class="seg" role="group" :aria-label="t('Level in {name}', { name: s.name })">
                     <button v-for="[k, label] in LEVELS" :key="k" type="button" :class="{ on: lvl(s) === k, age: k === 'age' }" :aria-pressed="lvl(s) === k" :disabled="!me.canAnswer || paused" @click="setLevel(s, k)">{{ label }}</button>
                   </span>
                 </div>
-                <div v-if="lvl(s) !== 'ignorada'" class="lvl-meta mono">
+                <div v-if="!missaoDe(s) && lvl(s) !== 'ignorada'" class="lvl-meta mono">
                   <template v-if="lvl(s) === 'fora'">{{ t('Does not read or notify') }}</template>
                   <template v-else-if="lvl(s) === 'age'"><span>{{ s.levelAt ? t('Act since {time}', { time: clock(s.levelAt) }) : t('Act (new session)') }} · {{ tn(actsToday(s), '{n} action today', '{n} actions today') }} · <button type="button" class="linkish" @click="seeActs">{{ t('see') }}</button></span></template>
                   <template v-else>

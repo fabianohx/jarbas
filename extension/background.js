@@ -15,6 +15,9 @@ const LOCAL = /^(localhost|127\.0\.0\.1|([a-z0-9-]+\.)+localhost)$/
 const HEADERS = { 'Content-Type': 'application/json', 'X-Jarbas-Ext': '1' }
 const GROUP = 'Jarbas'
 const IDLE_MS = 3 * 60 * 1000
+const JOB_MS = 85 * 1000 // um pedido preso (script que nunca termina) não segura os das outras sessões; o Jarbas desiste aos 90 s
+const MARK = 'Jarbas · \u2060' // começo do nome da aba enquanto ele atua; o caractere invisível separa do título da página
+const unmark = (s) => String(s).split(MARK).join('')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const isLocal = (url) => { try { const u = new URL(url); return ['http:', 'https:'].includes(u.protocol) && LOCAL.test(u.hostname) } catch (e) { return false } }
 // qualquer site http(s) e about:blank; nada de chrome:, file:, data:, Web Store nem user:senha@host
@@ -28,7 +31,7 @@ const isWeb = (url) => {
     return true
   } catch (e) { return false }
 }
-const ctx = { web: false, summary: '' } // vale para o job em andamento (o loop é serial; batch herda)
+const ctx = { web: false, summary: '', job: {} } // vale para o job em andamento (o loop é serial; batch herda)
 const allowed = (url) => (ctx.web ? isWeb(url) : isLocal(url))
 const withScheme = (u) => { u = String(u || '').trim(); return /^[a-z][a-z0-9+.-]*:(\/\/|[^0-9])/i.test(u) ? u : 'https://' + u }
 const NOT_ALLOWED = () => (ctx.web ? 'só http(s) de sites comuns (nada de chrome://, file://, Web Store, user:senha@)' : 'só telas locais: localhost, 127.0.0.1 ou *.localhost')
@@ -60,7 +63,7 @@ const scrubUrl = (url) => { url = String(url || '').replace(/^([a-z][a-z0-9+.-]*
 // só filtra quando a aba não é local; webSeen lembra abas que já saíram do local (console/rede guardados antes)
 const webSeen = new Set()
 const needScrub = (tabId, url) => { if (!isLocal(url)) { webSeen.add(tabId); return true } return webSeen.has(tabId) }
-const shown = (t) => (needScrub(t.id, t.url || t.pendingUrl) ? { url: scrubUrl(t.url || t.pendingUrl), title: scrub(t.title || '') } : { url: t.url, title: t.title })
+const shown = (t) => (needScrub(t.id, t.url || t.pendingUrl) ? { url: scrubUrl(t.url || t.pendingUrl), title: scrub(unmark(t.title || '')) } : { url: t.url, title: unmark(t.title || '') })
 chrome.tabs.onRemoved.addListener((id) => webSeen.delete(id))
 const EVAL_FORBIDDEN = /document\s*(\.\s*cookie|\[\s*['"`]cookie)|cookieStore|localStorage|sessionStorage|indexedDB|navigator\s*(\.\s*credentials|\[\s*['"`]credentials)|(fetch|XMLHttpRequest)[\s\S]{0,400}credentials/i
 
@@ -76,6 +79,7 @@ chrome.debugger.onEvent.addListener((src, method, p) => {
     chrome.debugger.sendCommand({ tabId: src.tabId, sessionId: p.sessionId }, 'Page.enable').catch(() => {}) // para o download dele também ser barrado
   }
   else if (method === 'Target.detachedFromTarget') { for (const [k, v] of a.oopif || []) if (v.sessionId === p.sessionId) a.oopif.delete(k) }
+  else if (method === 'Page.windowOpen') { winOpens.push({ tab: src.tabId, url: p.url, at: Date.now() }); if (winOpens.length > 10) winOpens.shift() }
   ovEvent(src.tabId, a, method, p)
   if (method === 'Runtime.consoleAPICalled') {
     keep(a.console, { at: Date.now(), type: p.type, text: (p.args || []).map((x) => x.value ?? x.description ?? '').join(' ').slice(0, 500) }, 200)
@@ -133,7 +137,11 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
 async function attach(tabId, { quiet = false } = {}) { // quiet: só ler (console, rede), sem a borda do Jarbas na página
   let a = attached.get(tabId)
   if (!a) {
-    await chrome.debugger.attach({ tabId }, '1.3')
+    try { await chrome.debugger.attach({ tabId }, '1.3') } catch (e) { // o Chrome reiniciou a extensão e o depurador dela ficou preso na aba: solta e liga de novo
+      if (!/already attached/i.test(String(e && e.message))) throw e
+      await chrome.debugger.detach({ tabId }).catch(() => {})
+      await chrome.debugger.attach({ tabId }, '1.3')
+    }
     a = { at: Date.now(), console: [], network: new Map(), drag: null, ov: null }
     attached.set(tabId, a)
     const t = { tabId }
@@ -261,13 +269,27 @@ async function open(url) {
 }
 // aba aberta por clique (target=_blank, window.open) numa aba do Jarbas entra no grupo só se a url passar no guard;
 // o resto (aba nova, chrome://newtab, destino proibido) não é adotado e, se o Chrome já a pôs no grupo, sai dele
+// quem abriu cada uma fica guardado aqui: em target=_blank o Chrome diz que foi a aba da frente (que pode ser sua), então vale o
+// Page.windowOpen da aba do Jarbas; é por isso que o popup é da sessão da mãe
+const winOpens = []
+function openedBy(t) {
+  const url = t.pendingUrl || t.url || ''
+  const k = winOpens.findIndex((w) => Date.now() - w.at < 3000 && (!url || w.url === url))
+  return k < 0 ? null : winOpens.splice(k, 1)[0]
+}
+const mothers = async () => (await chrome.storage.session.get('mothers').catch(() => ({}))).mothers || {}
+let motherQ = Promise.resolve()
+const setMother = (id, by) => (motherQ = motherQ.then(async () => { const m = await mothers(); if (by == null) delete m[id]; else m[id] = by; await chrome.storage.session.set({ mothers: m }) }).catch(() => {}))
+chrome.tabs.onRemoved.addListener((id) => setMother(id, null))
 chrome.tabs.onCreated.addListener(async (t) => {
   try {
-    if (t.openerTabId == null) return
+    const w = openedBy(t)
+    if (!w && t.openerTabId == null) return
     const own = await jarbasTabs()
-    const op = own.find((x) => x.id === t.openerTabId)
+    const op = own.find((x) => x.id === (w ? w.tab : t.openerTabId))
     if (!op) return
-    const url = t.pendingUrl || t.url || ''
+    setMother(t.id, op.id)
+    const url = t.pendingUrl || t.url || (w && w.url) || ''
     if (url && isWeb(url)) { await chrome.tabs.group({ groupId: op.groupId, tabIds: [t.id] }); return }
     const now = await chrome.tabs.get(t.id)
     if (now.groupId >= 0 && now.groupId === op.groupId) await chrome.tabs.ungroup(t.id)
@@ -282,7 +304,7 @@ const OV_FADE_MS = 20000, OV_GONE_MS = 30000 // borda some em ~20 s sem ação; 
 function ovMain() { // roda no mundo isolado da aba; devolve o controlador (uma vez por documento)
   if (globalThis.__jo) return globalThis.__jo
   if (window.parent !== window) return null // só o quadro principal
-  const st = { host: null, w: null, bd: null, bp: null, cu: null, lb: null, pl: null, stop: null, x: null, y: null, active: false, faded: false, force: false, shot: false, busy: false, pulse: null, t: {} }
+  const st = { host: null, w: null, bd: null, bp: null, cu: null, lb: null, pl: null, stop: null, x: null, y: null, active: false, faded: false, force: false, shot: false, busy: false, plain: false, pulse: null, t: {} }
   const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches
   const hid = () => document.hidden && !st.force
   const mkEl = (tag, cls, ns) => { const e = ns ? document.createElementNS(ns, tag) : document.createElement(tag); if (cls) e.setAttribute('class', cls); return e }
@@ -352,7 +374,62 @@ function ovMain() { // roda no mundo isolado da aba; devolve o controlador (uma 
     if (!st.host) return
     if (!st.host.isConnected || document.documentElement.lastElementChild !== st.host) document.documentElement.appendChild(st.host)
   }).observe(document, { childList: true, subtree: false })
+  // a aba na barra do Chrome: ícone do Jarbas e "Jarbas · " antes do título, também com a aba em segundo plano. A página não é
+  // dona disso, então o que ela tinha volta igual: o texto do <title> é editado no lugar e os ícones dela só ficam desligados.
+  const ICON = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="#ff5900"/><path d="M4.6 4.2 12 7.1 8.8 8.5 7.4 11.8Z" fill="#fff" stroke="#fff" stroke-width=".8" stroke-linejoin="round"/></svg>')
+  const mk = { on: false, obs: null, link: null, made: null, n: 0 }
+  const clean = (s) => s.split(OV_T.mark).join('')
+  function titleText(create) {
+    let el = document.head.querySelector('title')
+    if (!el) { if (!create) return null; el = mk.made = mkEl('title'); document.head.appendChild(el) }
+    if (!el.firstChild) { if (!create) return null; el.appendChild(document.createTextNode('')) }
+    return el.firstChild
+  }
+  function paint() {
+    if (!mk.on || !document.head || mk.n > 60) return // página que briga pelo título ou pelo ícone: ela ganha
+    const tx = titleText(true), want = (st.plain ? '' : OV_T.mark) + clean(tx.data)
+    if (tx.data !== want) { mk.n++; tx.data = want }
+    for (const l of document.head.querySelectorAll('link[rel~="icon" i]')) {
+      if (l === mk.link) continue
+      mk.n++; l.setAttribute('data-jarbas-rel', l.getAttribute('rel')); l.setAttribute('rel', 'jarbas-off')
+    }
+    if (!mk.link) { mk.link = mkEl('link'); mk.link.setAttribute('rel', 'icon'); mk.link.setAttribute('type', 'image/svg+xml'); mk.link.setAttribute('href', ICON) }
+    if (!mk.link.isConnected) { mk.n++; document.head.appendChild(mk.link) }
+    if (mk.obs) mk.obs.takeRecords()
+  }
+  function markStart() {
+    if (!mk.on || mk.obs || !document.head) return
+    mk.obs = new MutationObserver(paint)
+    mk.obs.observe(document.head, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['rel'] })
+    paint()
+  }
+  function mark(on) {
+    if (on === mk.on) return
+    mk.on = on; mk.n = 0
+    if (on) { // antes de a página ler o próprio <title>, criar um aqui tomaria o lugar dele
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', markStart, { once: true }); else markStart()
+      return
+    }
+    if (mk.obs) mk.obs.disconnect()
+    mk.obs = null
+    if (!document.head) return
+    const tx = titleText(false)
+    if (tx && tx.data !== clean(tx.data)) tx.data = clean(tx.data)
+    if (mk.made && !mk.made.textContent) mk.made.remove()
+    // o Chrome relê os ícones quando um muda, não quando um sai: o nosso sai antes; sem nenhum da página, ele passa pelo /favicon.ico (ou vazio)
+    const old = document.querySelectorAll('link[data-jarbas-rel]')
+    if (mk.link && !old.length) {
+      const l = mk.link, im = new Image()
+      const put = (href) => { l.removeAttribute('type'); l.setAttribute('href', href); setTimeout(() => l.remove(), 1000) }
+      im.onload = () => put('/favicon.ico')
+      im.onerror = () => put('data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"/>')) // página sem ícone nenhum: vazio
+      im.src = '/favicon.ico'
+    } else if (mk.link) mk.link.remove()
+    for (const l of old) { l.setAttribute('rel', l.getAttribute('data-jarbas-rel')); l.removeAttribute('data-jarbas-rel') }
+    mk.link = mk.made = null
+  }
   function render() {
+    mark(st.active && !st.faded)
     if (!st.host) return
     const show = st.active && !st.faded && !hid()
     st.bd.style.opacity = show ? '1' : '0'
@@ -371,6 +448,7 @@ function ovMain() { // roda no mundo isolado da aba; devolve o controlador (uma 
     if (st.pulse) st.pulse.cancel()
     if (st.host) st.host.remove()
     document.removeEventListener('visibilitychange', render)
+    mark(false)
     Object.assign(st, { host: null, w: null, pulse: null, x: null, y: null, active: false, faded: false, busy: false, shot: false, t: {} })
   }
   function wake(c) { // qualquer sinal do Jarbas: mostra e rearma o heartbeat
@@ -429,7 +507,7 @@ function ovMain() { // roda no mundo isolado da aba; devolve o controlador (uma 
       border: show && !st.shot, pill: show && !st.shot, pulsing: !!st.pulse && st.pulse.playState === 'running',
       cursor: h && st.x != null ? { x: st.x, y: st.y, visible: show } : null,
       label: h && st.lb.classList.contains('on') ? st.lb.getAttribute('data-t') : '',
-      pillText: h ? st.pl.textContent : '', stopRect, hitHost, busy: st.busy, shot: st.shot, faded: st.faded, reduced: reduced()
+      pillText: h ? st.pl.textContent : '', stopRect, hitHost, busy: st.busy, shot: st.shot, faded: st.faded, reduced: reduced(), marked: mk.on && !!mk.link && mk.link.isConnected
     }
   }
   const api = {
@@ -450,6 +528,7 @@ function ovMain() { // roda no mundo isolado da aba; devolve o controlador (uma 
         case 'hide': st.active = false; render(); clearTimeout(st.t.gone); st.t.gone = setTimeout(dispose, 320); return { ok: true }
         case 'state': return state()
         case 'clicks': return jsClicks.splice(0)
+        case 'plain': st.plain = !!c.on; paint(); return { ok: true } // durante um script da página, document.title é o dela
       }
       return null
     }
@@ -457,7 +536,7 @@ function ovMain() { // roda no mundo isolado da aba; devolve o controlador (uma 
   globalThis.__jo = api
   return api
 }
-const OV_TEXT = JSON.stringify({ using: t('Jarbas is using this tab'), stop: t('Stop') }) // o overlay roda na página: os textos entram no código
+const OV_TEXT = JSON.stringify({ using: t('Jarbas is using this tab'), stop: t('Stop'), mark: MARK }) // o overlay roda na página: os textos entram no código
 const OV_SRC = `(${ovMain.toString().replace(/\bOV_T\b/g, () => OV_TEXT).replace(/OV_FADE_MS/g, OV_FADE_MS).replace(/OV_GONE_MS/g, OV_GONE_MS)})()`
 async function ovPrep(tabId, a) { // script de novo documento + mundo isolado do quadro principal
   const ov = a.ov || (a.ov = { ctx: null, ready: null, script: null, frame: null, last: 0, shown: false, x: null, y: null, force: false })
@@ -1051,7 +1130,8 @@ const OPS = {
   },
   async tabs({ create_if_empty } = {}) {
     if (create_if_empty === true && !(await jarbasTabs()).length) await open() // sem aba do grupo: uma aba em branco, só ela no grupo
-    return (await jarbasTabs()).map((t) => ({ tab: t.id, ...shown(t), active: t.active, local: isLocal(t.url || t.pendingUrl), window: t.windowId }))
+    const by = await mothers()
+    return (await jarbasTabs()).map((t) => ({ tab: t.id, ...shown(t), active: t.active, local: isLocal(t.url || t.pendingUrl), window: t.windowId, opener: by[t.id] ?? t.openerTabId }))
   },
   async open({ url }) {
     const tab = await open(url)
@@ -1071,8 +1151,10 @@ const OPS = {
     // fechar não exige url permitida: aba do grupo que saiu dos sites (ex.: file:// aberto por um arrasto) tem de poder ser fechada
     if (!(await jarbasTabs()).some((x) => x.id === Number(tab))) throw new Refused('essa aba não é do Jarbas (use browser_open)')
     const ao = attached.get(Number(tab)); if (ao) await ovRemove(Number(tab), ao)
+    const by = await mothers()
+    const popups = (await jarbasTabs()).filter((t) => by[t.id] === Number(tab)).map((t) => t.id)
     await chrome.tabs.remove(Number(tab))
-    return { closed: tab }
+    return { closed: tab, ...(popups.length ? { popups } : {}) }
   },
   async snapshot({ tab }) {
     const t = await ownTab(tab); await attach(tab)
@@ -1282,7 +1364,8 @@ const OPS = {
       return { installed: true, pressed: true }
     }
     const fr = { frames: (a.frames || []).map((f) => ({ key: f.key, outroProcesso: !!f.sessionId })), oopif: a.oopif ? a.oopif.size : 0, moves: a.ov.trace || [] }
-    return st ? { installed: true, ...st, ...fr } : { installed: false, ...fr }
+    const ct = await chrome.tabs.get(Number(tab)) // o que a barra de abas do Chrome mostra
+    return st ? { installed: true, ...st, ...fr, barra: { nome: ct.title, icone: (ct.favIconUrl || '').slice(0, 80) } } : { installed: false, ...fr }
   },
   async read_page({ tab, filter = 'interactive', depth = 15, ref, max_chars = 50000 }) {
     const t = await ownTab(tab); await attach(tab)
@@ -1389,9 +1472,14 @@ const OPS = {
     if (await ev(tab, secure ? `(${pgAutofill})()` : `[...document.querySelectorAll('input[type=password]')].some((e) => e.value)`)) throw new Refused('a página tem uma senha preenchida; o Jarbas não roda script nela')
     const a = attached.get(Number(tab))
     if (a && a.ov) await within(ovCmd(tab, a, { a: 'clicks' }), 300) // zera: só contam os cliques deste script
-    const v = expr !== undefined
-      ? JSON.stringify((await ev(tab, String(expr), true, { replMode: true })) ?? null) // como o console: await no topo, devolve a última expressão
-      : await ev(tab, `(async () => { ${String(js || '')} })().then((v) => JSON.stringify(v === undefined ? null : v))`, true)
+    const plain = (on) => (a && a.ov ? within(ovCmd(tab, a, { a: 'plain', on }, false), 300) : null)
+    let v
+    await plain(true)
+    try {
+      v = expr !== undefined
+        ? JSON.stringify((await ev(tab, String(expr), true, { replMode: true })) ?? null) // como o console: await no topo, devolve a última expressão
+        : await ev(tab, `(async () => { ${String(js || '')} })().then((v) => JSON.stringify(v === undefined ? null : v))`, true)
+    } finally { await plain(false) }
     const clicks = a && a.ov ? await within(ovCmd(tab, a, { a: 'clicks' }, false), 300) : null
     for (const [x, y] of clicks || []) await ovMove(tab, x, y, { ring: true }) // você vê onde o script clicou
     if (clicks && clicks.length) await ovIdle(tab)
@@ -1513,15 +1601,16 @@ const OPS = {
     }
     if (waits > 45) throw new Refused('a soma dos wait e wait_for passa de 45 s')
     const results = []
-    const base = ctx.summary
+    const base = ctx.summary, mine = ctx.job
     let stopped_at = null, size = 0
     for (let i = 0; i < actions.length; i++) {
+      if (mine.dead) break
       const { op, args = {} } = actions[i]
       const a = { ...args }
       ctx.summary = summaryOf(a) || base
       if (tab !== undefined && tab !== null && a.tab === undefined && !['open', 'tabs'].includes(op)) a.tab = tab
       try {
-        const data = await OPS[op](a)
+        const data = plainTitle(await OPS[op](a))
         size += JSON.stringify(data).length
         if (size > 8e6) throw new Error('resultado do batch grande demais (8 MB)')
         results.push({ op, ok: true, data })
@@ -1536,7 +1625,7 @@ const OPS = {
   login: signIn,
   // espera a página chegar num estado (texto na tela, url, elemento achável) ou sair dele (gone); devolve só quanto esperou
   async wait_for({ tab, text, url, find, gone = false, timeout = 8 }) {
-    const t0 = Date.now()
+    const t0 = Date.now(), mine = ctx.job
     await ownTab(tab); await attach(tab)
     const s = Number(timeout)
     if (!Number.isFinite(s) || s <= 0 || s > 15) throw new Refused('timeout: de 0 a 15 segundos')
@@ -1550,6 +1639,7 @@ const OPS = {
       return ev(tab, `(document.body ? document.body.innerText : '').toLowerCase().includes(${JSON.stringify(q.toLowerCase())})`)
     }
     for (;;) {
+      if (mine.dead) throw new Error('interrompido')
       let hit = null
       try { hit = !!(await check()) } catch (e) { if (e instanceof Refused) throw e } // página trocando: tenta de novo
       if (hit !== null && hit !== !!gone) return { waited: Date.now() - t0, [kind]: q, ...(gone ? { gone: true } : {}) }
@@ -1761,9 +1851,11 @@ async function waitProbe(id, probe) {
 }
 
 // ---- conversa com o Jarbas ----
+const plainTitle = (d) => (d && typeof d.title === 'string' ? { ...d, title: unmark(d.title) } : d) // quem lê a página recebe o título dela
 async function run(job) {
   const op = job.op || 'login'
   ctx.summary = summaryOf(job.args)
+  ctx.job = job
   ctx.web = op !== 'login' && job.web === true // só a rota do MCP liga; login, Age e validação ficam no local
   if (op === 'login') return signIn(job)
   if (!Object.hasOwn(OPS, op)) return { error: 'falha', detail: `operação desconhecida: ${op}` }
@@ -1779,7 +1871,7 @@ async function run(job) {
       url: webSeen.has(tab) ? scrubUrl(x.url) : x.url }))
   }
   try {
-    const data = await OPS[op](job.args || {})
+    const data = plainTitle(await OPS[op](job.args || {}))
     const d = dialogs(), dl = downloads()
     const extra = { ...(d.length ? { dialogs: d } : {}), ...(dl.length ? { downloads: dl } : {}) }
     return { result: 'ok', data: Object.keys(extra).length && data && typeof data === 'object' && !Array.isArray(data) ? { ...data, ...extra } : data }
@@ -1801,6 +1893,21 @@ async function whoami() {
   return me
 }
 
+// o pedido que passa do limite: solta o depurador das abas dele (o que estava preso falha) e a fila anda
+async function runLimited(job) {
+  let timer
+  const late = new Promise((r) => { timer = setTimeout(() => r(null), JOB_MS) })
+  const out = await Promise.race([run(job).catch((e) => ({ error: 'falha', detail: String((e && e.message) || e).slice(0, 300) })), late])
+  clearTimeout(timer)
+  if (out) return out
+  job.dead = true // o lote e a espera param na próxima volta, em vez de agir junto com o pedido seguinte
+  const args = job.args || {}
+  for (const tab of new Set([args.tab, ...(Array.isArray(args.actions) ? args.actions.map((x) => x && x.args && x.args.tab) : [])].map(Number).filter(Boolean))) {
+    attached.delete(tab)
+    await within(chrome.debugger.detach({ tabId: tab }), 1000)
+  }
+  return { error: 'falha', detail: `passou de ${JOB_MS / 1000} s e foi interrompido` }
+}
 let running = false
 async function loop() {
   await detachIdle()
@@ -1815,8 +1922,7 @@ async function loop() {
       if (!r.ok) break
       const { job } = await r.json()
       if (!job) { await detachIdle(); continue }
-      let out
-      try { out = await run(job) } catch (e) { out = { error: 'falha', detail: String((e && e.message) || e).slice(0, 300) } }
+      const out = await runLimited(job)
       await fetch(JARBAS + '/api/ext/result', { method: 'POST', headers, body: JSON.stringify({ id: job.id, ...out }) })
     }
   } catch (e) { /* Jarbas fora do ar: o alarme tenta de novo */ } finally {
@@ -1905,7 +2011,7 @@ async function shoot(tabId, desc, frameId) {
   }
   const [vw, vh, dpr] = (await chrome.scripting.executeScript({ target: { tabId }, func: () => [innerWidth, innerHeight, devicePixelRatio] }))[0].result
   const ponto = desc ? await crop(tela, desc.rect, dpr) : null
-  return { url: tab.url, title: tab.title, desc: desc ? { ...desc, viewport: { w: vw, h: vh }, dpr } : null, shots: { ponto, tela } }
+  return { url: tab.url, title: unmark(tab.title || ''), desc: desc ? { ...desc, viewport: { w: vw, h: vh }, dpr } : null, shots: { ponto, tela } }
 }
 
 // os erros da aba para o pedido, como o pedidos.page_errors do jarbasd: só existe se o Jarbas já ouvia a aba (depurador ligado)

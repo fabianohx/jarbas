@@ -18,6 +18,8 @@ Se uma ferramenta responder que o Jarbas não está no ar:
 ## Navegador
 
 - Fluxo: `browser_open` → `browser_snapshot` (elementos com `ref`) → `browser_click` / `browser_type` pelo `ref` → `browser_snapshot` de novo.
+- Subagentes em paralelo: dê a cada um um nome e peça `browser_open` com `aba: "<nome>"` (ex.: `qa-login`); o mesmo nome volta para a mesma aba. Não use `new: true`, que abre mais uma aba a cada vez.
+- A aba de outra sessão é só para ler. As abas da sua sessão fecham sozinhas pouco depois que ela termina.
 - O navegador age só nas abas do grupo "Jarbas", em segundo plano, sem mexer no mouse do usuário.
 - Ele nunca digita em campo de senha.
 - Se o usuário ainda não tiver a extensão, peça que ele rode `jarbas extensao` e carregue a pasta indicada em `chrome://extensions` (Modo do desenvolvedor → Carregar sem compactação).

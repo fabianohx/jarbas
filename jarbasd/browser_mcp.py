@@ -29,15 +29,18 @@ INSTRUCTIONS = ("Navegador do Jarbas: controla abas do Chrome do usuário em qua
                 "(vem em closedPopup); alert/confirm do navegador fecham sozinhos (confirm é cancelado) e vêm em dialogs. Não digita em campo de senha; "
                 "login com senha salva só em telas locais. Iframes visíveis entram na leitura com refs fNeM (use como qualquer ref). "
                 "Download é bloqueado e vem em downloads; baixar só com browser_click download:true, depois de pedir ao usuário. "
-                "Com mais de um Chrome conectado: browser_list_browsers / browser_select_browser.")
+                "Subagentes em paralelo: dê a cada um um nome e peça browser_open com aba=<nome>, nunca new=true; a aba de outra sessão é só para ler, "
+                "e as abas da sessão fecham sozinhas quando ela termina. Com mais de um Chrome conectado: browser_list_browsers / browser_select_browser.")
 FIND = {"find": {"type": "string", "maxLength": 100, "description": "no lugar do ref: descrição curta ('botão Salvar', 'campo de busca') resolvida na hora pela busca local; empate recusa com os candidatos"}}
 TOOLS = [
-    ("browser_tabs", "tabs", "Lista as abas do Jarbas (id, url, título). create_if_empty=true abre uma aba em branco do grupo quando não há nenhuma.",
-     {"create_if_empty": {"type": "boolean", "description": "sem nenhuma aba do grupo, abre uma aba about:blank no grupo Jarbas; com abas não muda nada"}}, []),
-    ("browser_open", "open", "Abre a url numa aba do grupo Jarbas, em segundo plano, e devolve o id da aba. Se este projeto já tem aba no "
-     "mesmo site (host:porta), reusa ela (reused=true) em vez de abrir outra; new=true força uma aba nova. Sem url abre uma aba em branco.",
+    ("browser_tabs", "tabs", "Lista as abas do Jarbas (id, url, título e dono: esta sessão, livre, outra sessão ou tela ao vivo). create_if_empty=true abre uma aba em branco do grupo quando não há nenhuma.",
+     {"create_if_empty": {"type": "boolean", "description": "sem nenhuma aba do grupo, que esta sessão possa usar, abre uma aba about:blank no grupo Jarbas; com abas não muda nada"}}, []),
+    ("browser_open", "open", "Abre a url numa aba do grupo Jarbas, em segundo plano, e devolve o id da aba. Se esta sessão já tem aba no "
+     "mesmo site (host:porta), reusa ela (reused=true). Vários agentes ao mesmo tempo: cada um passa sempre o mesmo nome em aba (ex.: \"qa-login\") e volta "
+     "para a aba dele, sem mexer na dos outros. Evite new=true: abre mais uma aba a cada vez. Sem url abre uma aba em branco.",
      {"url": {"type": "string", "description": "http(s) de qualquer site; sem url abre aba em branco (about:blank). Sem esquema vira https"},
-      "new": {"type": "boolean", "description": "abre uma aba nova mesmo que o projeto já tenha uma no mesmo site"}}, []),
+      "aba": {"type": "string", "maxLength": 40, "description": "nome da aba deste agente (letras, números, hífen); o mesmo nome volta para a mesma aba, em qualquer site"},
+      "new": {"type": "boolean", "description": "abre uma aba nova mesmo que a sessão já tenha uma no mesmo site; prefira aba. Com aba, é ignorado"}}, []),
     ("browser_navigate", "navigate", "Leva a aba para outra url (qualquer site http(s)) e espera carregar. url \"back\" ou \"forward\" volta/avança no histórico (devolve moved).",
      {**TAB, "url": {"type": "string", "description": "http(s); ou \"back\" / \"forward\" para o histórico"}}, ["tab", "url"]),
     ("browser_history", "history", "Volta, avança ou recarrega a aba. moved=false quando não há entrada para ir.",

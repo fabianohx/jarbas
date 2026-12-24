@@ -184,6 +184,21 @@ def _review():
     _refresh_now.set()
 
 
+_faxina_lock = threading.Lock()
+
+
+def _faxina_abas():
+    """Fecha as abas do navegador das sessões que acabaram; uma por vez."""
+    if not _faxina_lock.acquire(blocking=False):
+        return
+    try:
+        browser.faxina()
+    except browser.Failed as exc:
+        print(f"faxina das abas: {exc}", file=sys.stderr)
+    finally:
+        _faxina_lock.release()
+
+
 def _refresh_forever():
     global _snapshot, _version, _built_from
     missao.on_change = _refresh_now.set
@@ -234,6 +249,7 @@ def _refresh_forever():
                 summary.mark()
                 threading.Thread(target=push.send_all, args=({"title": i18n.t("Daily summary"), "body": summary.text(snap), "tag": "resumo", "url": "/"},),
                                  daemon=True).start()
+            threading.Thread(target=_faxina_abas, daemon=True).start()
             uso.refresh(on_done=_refresh_now.set)  # quanto da semana é de cada bot
             quota_now = snap.get("quota") or {}
             if decide.quota_crossed(quota_now):
@@ -669,12 +685,8 @@ class Handler(BaseHTTPRequestHandler):
             m = missao.do_dono(body.get("owner"))
             if m:  # sessão do modo Autônomo: clica e digita só na tela dela
                 missao.pode_navegar(m, op, args)
-            if op == "open" and args.get("url") and not args.get("new"):  # a sessão reusa a aba dela no mesmo site
-                owner = str(body["owner"])[:500] if body.get("owner") else None
-                data = browser.open_for(args["url"], owner, timeout=wait, browser=body.get("browser"))
-            else:
-                args.pop("new", None)
-                data = browser.call(op, args, timeout=wait, web=True, browser=body.get("browser"))
+            owner = str(body["owner"])[:500] if body.get("owner") else None
+            data = browser.pela_sessao(op, args, owner, timeout=wait, browser=body.get("browser"))  # cada sessão só mexe nas abas dela
             if m:
                 missao.navegou(m, op, args, data)
             return self._json(200, {"data": data})

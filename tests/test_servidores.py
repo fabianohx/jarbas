@@ -2,6 +2,7 @@ import base64
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -458,10 +459,15 @@ class AbaReusadaTest(unittest.TestCase):
     def setUp(self):
         from jarbasd import browser
         self.browser = browser
+        browser.OWNERS_FILE.parent.mkdir(parents=True, exist_ok=True)
         if browser.OWNERS_FILE.exists():
             browser.OWNERS_FILE.unlink()
         self.tabs = []
         self.calls = []
+        browser._mortos.clear()
+        chromes = mock.patch.dict(browser._ext, browsers={})
+        chromes.start()
+        self.addCleanup(chromes.stop)
 
         def call(op, args=None, **kw):
             self.calls.append((op, args))
@@ -504,6 +510,10 @@ class AbaReusadaTest(unittest.TestCase):
         self.tabs.append({"tab": 7, "url": "http://x.localhost/#/velha", "active": False})
         self.assertEqual(self.browser.open_for("http://x.localhost/#/nova", "/proj")["tab"], 7)
 
+    def test_aba_sem_dono_em_site_da_internet_nao_e_adotada(self):
+        self.tabs.append({"tab": 7, "url": "https://claude.ai/artifact/a", "active": False})
+        self.assertNotEqual(self.browser.open_for("https://claude.ai/artifact/b", "/proj")["tab"], 7)
+
     def test_aba_da_tela_ao_vivo_fica_de_fora(self):
         tela = self.browser.open_for("http://x.localhost/", "tela:x")
         self.assertNotEqual(self.browser.open_for("http://x.localhost/", "/proj")["tab"], tela["tab"])
@@ -531,6 +541,7 @@ class AbaReusadaTest(unittest.TestCase):
         morto = subprocess.Popen(["true"])
         morto.wait()
         a = self.browser.open_for("http://x.localhost/", f"/outro#{morto.pid}")
+        self.browser._mortos[f"/outro#{morto.pid}"] = time.monotonic() - self.browser.SEM_DONO_S  # já passou o prazo de quem retoma
         self.assertEqual(self.browser.open_for("http://x.localhost/", f"/proj#{os.getpid()}")["tab"], a["tab"])
         self.assertEqual(self.browser.owned(f"/proj#{os.getpid()}"), a["tab"])
 
@@ -538,6 +549,161 @@ class AbaReusadaTest(unittest.TestCase):
         a = self.browser.open_for("http://x.localhost/", "/proj")
         self.assertNotEqual(self.browser.open_for("http://x.localhost/", f"/outro#{os.getpid()}")["tab"], a["tab"])
         self.assertEqual(self.browser.open_for("http://x.localhost/", f"/proj#{os.getpid()}")["tab"], a["tab"])
+
+    def test_nome_volta_para_a_mesma_aba_e_nao_divide(self):
+        eu, b = f"/proj#{os.getpid()}", self.browser
+        ida = b.pela_sessao("open", {"url": "http://x.localhost/", "aba": "qa login"}, eu)
+        outro = b.pela_sessao("open", {"url": "http://x.localhost/", "aba": "qa-lista"}, eu)
+        geral = b.pela_sessao("open", {"url": "http://x.localhost/"}, eu)
+        self.assertEqual(len({ida["tab"], outro["tab"], geral["tab"]}), 3)
+        volta = b.pela_sessao("open", {"url": "http://y.localhost/", "aba": "qa-login", "new": True}, eu)
+        self.assertEqual((volta["tab"], volta["reused"]), (ida["tab"], True))  # em outro site e mesmo com new
+        self.assertEqual(b.pela_sessao("open", {"url": "http://x.localhost/2"}, eu)["tab"], geral["tab"])
+
+    def test_nova_tem_dono_e_nao_e_pega_por_ninguem(self):
+        eu, outra, b = f"/proj#{os.getpid()}", f"/proj#{os.getppid()}", self.browser
+        nova = b.pela_sessao("open", {"url": "http://x.localhost/", "new": True}, eu)["tab"]
+        self.assertNotIn(nova, {b.pela_sessao("open", {"url": "http://x.localhost/"}, o)["tab"] for o in (eu, outra)})
+
+    def test_aba_de_outra_sessao_so_para_ler(self):
+        eu, outra, b = f"/proj#{os.getpid()}", f"/proj#{os.getppid()}", self.browser
+        tab = b.pela_sessao("open", {"url": "http://x.localhost/"}, outra)["tab"]
+        self.tabs.append({"tab": 7, "url": "http://x.localhost/popup", "active": False, "opener": tab})
+        tela = b.open_for("http://x.localhost/", "tela:x")["tab"]
+        lote = {"actions": [{"op": "page_text", "args": {"tab": tab}}, {"op": "click", "args": {"tab": tab}}]}
+        for op, args in [("click", {"tab": tab}), ("navigate", {"tab": tab, "url": "http://z"}), ("close", {"tab": str(tab)}), ("eval", {"tab": tab}),
+                         ("click", {"tab": 7}), ("click", {"tab": tela}), ("batch", lote)]:
+            self.calls.clear()
+            with self.assertRaisesRegex(b.Failed, "outra sessão"):
+                b.pela_sessao(op, args, eu)
+            self.assertEqual(self.ops(), [])
+        b.pela_sessao("screenshot", {"tab": tab}, eu)
+        b.pela_sessao("click", {"tab": tab}, outra)
+        self.assertEqual(self.ops(), ["screenshot", "click"])
+        self.assertEqual({t["tab"]: t["dono"] for t in b.pela_sessao("tabs", {}, eu)}, {tab: "outra sessão", 7: "outra sessão", tela: "tela ao vivo"})
+
+    def test_mexer_numa_aba_livre_vira_dono(self):
+        eu, outra, b = f"/proj#{os.getpid()}", f"/proj#{os.getppid()}", self.browser
+        self.tabs.append({"tab": 7, "url": "http://x.localhost/", "active": False})
+        b.pela_sessao("screenshot", {"tab": 7}, eu)  # só ler não toma
+        self.assertEqual(b._owners(), {})
+        b.pela_sessao("click", {"tab": 7}, eu)
+        with self.assertRaisesRegex(b.Failed, "outra sessão"):
+            b.pela_sessao("click", {"tab": 7}, outra)
+        b.pela_sessao("click", {"tab": 7}, eu)
+
+    def test_lista_vazia_para_esta_sessao_abre_uma_em_branco(self):
+        eu, outra, b = f"/proj#{os.getpid()}", f"/proj#{os.getppid()}", self.browser
+        b.pela_sessao("open", {"url": "http://x.localhost/"}, outra)
+        got = b.pela_sessao("tabs", {"create_if_empty": True}, eu)
+        self.assertEqual([t["dono"] for t in got], ["outra sessão", "esta sessão"])
+
+    def test_faxina_fecha_so_as_da_sessao_que_acabou(self):
+        morto = subprocess.Popen(["true"])
+        morto.wait()
+        b = self.browser
+        velha = b.pela_sessao("open", {"url": "http://a.localhost/"}, f"/proj#{morto.pid}")["tab"]
+        frente = b.pela_sessao("open", {"url": "http://b.localhost/"}, f"/proj#{morto.pid}")["tab"]
+        viva = b.pela_sessao("open", {"url": "http://c.localhost/"}, f"/proj#{os.getpid()}")["tab"]
+        tela = b.open_for("http://d.localhost/", "tela:d")["tab"]
+        self.tabs[1]["active"] = True
+        self.tabs += [{"tab": 7, "url": "http://e.localhost/", "active": False}, {"tab": 8, "url": "http://a.localhost/p", "active": False, "opener": velha}]
+        b._mortos.clear()
+        with mock.patch.object(b, "connected", return_value=True), mock.patch.object(b, "browsers", return_value=[{"browser": "um", "name": "Chrome"}]):
+            self.assertEqual(b.faxina(now=1000), [])  # espera: quem retoma a sessão pega de volta
+            self.assertEqual(b.faxina(now=1000 + b.SEM_DONO_S), [velha, 8])
+        fechou = [a["tab"] for op, a in self.calls if op == "close"]
+        self.assertFalse({frente, viva, tela, 7} & set(fechou))
+
+    def test_lista_velha_nao_apaga_o_dono_de_quem_abriu_no_meio(self):
+        b, call = self.browser, self.browser.call.side_effect
+
+        def no_meio(op, args=None, **kw):
+            out = call(op, args, **kw)
+            if op == "tabs":  # outro agente abriu depois que esta lista foi tirada
+                b._set_owner(900, "/outro#1")
+            return out
+        with mock.patch.object(b, "call", side_effect=no_meio):
+            b.open_for("http://x.localhost/", "/proj")
+        self.assertIn("900", b._owners())
+
+    def test_popup_segue_com_o_dono_quando_a_mae_fecha(self):
+        b, eu = self.browser, f"/proj#{os.getpid()}"
+        mae = b.pela_sessao("open", {"url": "http://x.localhost/"}, eu)["tab"]
+        with mock.patch.object(b, "call", return_value={"closed": mae, "popups": [7]}):
+            b.pela_sessao("close", {"tab": mae}, eu)
+        self.assertEqual(b._owners(), {"7": [eu, "popup"]})
+
+    def morta(self, pasta="/proj"):
+        p = subprocess.Popen(["true"])
+        p.wait()
+        return f"{pasta}#{p.pid}"
+
+    def test_retomada_acha_cada_aba_pelo_nome(self):
+        b, eu, velha = self.browser, f"/proj#{os.getpid()}", self.morta()
+        login, lista = (b.pela_sessao("open", {"url": "http://x.localhost/", "aba": n}, velha)["tab"] for n in ("login", "lista"))
+        self.assertEqual(b.pela_sessao("open", {"url": "http://y.localhost/", "aba": "lista"}, eu)["tab"], lista)
+        self.assertNotEqual(b.pela_sessao("open", {"url": "http://x.localhost/"}, eu)["tab"], login)
+        b.pela_sessao("click", {"tab": login}, eu)  # mexer antes de abrir não perde o nome
+        self.assertEqual(b.pela_sessao("open", {"url": "http://x.localhost/", "aba": "login"}, eu)["tab"], login)
+
+    def test_recem_fechada_so_a_mesma_pasta_mexe(self):
+        b, velha = self.browser, self.morta()
+        eu, outra = f"/proj#{os.getpid()}", f"/outro#{os.getpid()}"
+        tab = b.pela_sessao("open", {"url": "http://x.localhost/", "aba": "qa"}, velha)["tab"]
+        for op, args in (("click", {"tab": tab}), ("close", {"tab": tab}), ("batch", {"actions": [{"op": "click", "args": {"tab": tab}}]})):
+            with self.assertRaisesRegex(b.Failed, "outra sessão"):
+                b.pela_sessao(op, args, outra)
+        self.assertNotEqual(b.pela_sessao("open", {"url": "http://x.localhost/", "aba": "qa"}, outra)["tab"], tab)
+        self.assertEqual([t["dono"] for t in b.pela_sessao("tabs", {}, outra)], ["outra sessão", "esta sessão"])
+        self.assertEqual(b.pela_sessao("open", {"aba": "qa"}, eu)["tab"], tab)  # quem retoma pega na hora
+        b._set_owner(tab, velha)
+        b._mortos[velha] = time.monotonic() - b.SEM_DONO_S
+        b.pela_sessao("click", {"tab": tab}, outra)  # passou o prazo: livre para todos
+        self.assertEqual(b._owners()[str(tab)], outra)
+
+    def test_mexer_e_depois_abrir_o_mesmo_site_volta_a_mesma_aba(self):
+        self.tabs.append({"tab": 7, "url": "http://x.localhost/", "active": False})
+        eu, b = f"/proj#{os.getpid()}", self.browser
+        b.pela_sessao("click", {"tab": 7}, eu)
+        self.assertEqual(b.pela_sessao("open", {"url": "http://x.localhost/b"}, eu)["tab"], 7)
+
+    def test_so_o_nome_nao_perde_a_pagina(self):
+        eu, b = f"/proj#{os.getpid()}", self.browser
+        a = b.pela_sessao("open", {"url": "http://x.localhost/form", "aba": "qa"}, eu)
+        self.assertEqual(b.pela_sessao("open", {"aba": "qa"}, eu)["url"], a["url"])
+        self.assertEqual(self.ops(), ["open"])
+
+    def test_aba_escrita_de_outro_jeito_nao_fura_o_bloqueio(self):
+        eu, outra, b = f"/proj#{os.getpid()}", f"/proj#{os.getppid()}", self.browser
+        tab = b.pela_sessao("open", {"url": "http://x.localhost/"}, outra)["tab"]
+        self.calls.clear()
+        for t in (f"{tab}.0", f"{tab}e0", hex(tab), float(tab), f" {tab} ", True, tab + .5, [tab]):
+            for op, args in (("click", {"tab": t}), ("close", {"tab": t}), ("batch", {"tab": t, "actions": [{"op": "click", "args": {}}]}),
+                             ("batch", {"actions": [{"op": "click", "args": {"tab": t}}]})):
+                with self.assertRaises(b.Failed):
+                    b.pela_sessao(op, args, eu)
+        for acts in (5, [5], [{"op": ["click"]}], [{"op": "click", "args": "x"}]):
+            try:
+                b.pela_sessao("batch", {"actions": acts}, eu)
+            except b.Failed:
+                pass
+        self.assertFalse({"click", "close"} & set(self.ops()))
+
+    def test_fechar_a_mae_no_lote_deixa_o_popup_com_o_dono(self):
+        b, eu = self.browser, f"/proj#{os.getpid()}"
+        mae = b.pela_sessao("open", {"url": "http://x.localhost/"}, eu)["tab"]
+        out = {"results": [{"op": "close", "ok": True, "data": {"closed": mae, "popups": [7]}}], "stopped_at": None}
+        with mock.patch.object(b, "call", return_value=out):
+            b.pela_sessao("batch", {"actions": [{"op": "close", "args": {"tab": mae}}]}, eu)
+        self.assertEqual(b._owners(), {"7": [eu, "popup"]})
+
+    def test_dois_chromes_um_nao_apaga_os_donos_do_outro(self):
+        b = self.browser
+        b._set_owner(900, "/outro#1")
+        with mock.patch.dict(b._ext, browsers={"um": {}, "dois": {}}):  # vale mesmo com um deles fora do ar
+            b.open_for("http://x.localhost/", "/proj")
+        self.assertIn("900", b._owners())
 
     def test_aba_fechada_some_do_mapa(self):
         a = self.browser.open_for("http://x.localhost/", "/proj")
