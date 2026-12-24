@@ -1,7 +1,7 @@
 <script setup>
 // A tela de um servidor do srv, ao vivo, pela aba do grupo Jarbas (/api/tela). Usada na prévia da missão.
 // Com testando, é a aba em que o Jarbas está conferindo a missão: só olhar, com o cursor dele e o que ele acabou de fazer.
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { post } from './api.js'
 import { t } from './i18n.js'
 
@@ -11,6 +11,8 @@ const shot = ref(null)
 const err = ref('')
 const box = ref(null)
 const img = ref(null)
+const mirando = ref(false) // a mira pode levar segundos: o aviso fica do clique até a resposta ou o erro
+const olhando = computed(() => mirando.value && props.picking && !!shot.value)
 let loop = 0
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const tela = (op, extra = {}) => post('/api/tela', { op, ...(props.testando ? { missao: props.missao } : { server: props.server }), ...extra })
@@ -45,11 +47,12 @@ let busy = false // a extensão faz uma coisa por vez: o clique e a mira vão na
 async function act(op, extra) {
   if (busy) return
   busy = true
+  mirando.value = op === 'pick'
   try {
     const got = await tela(op, extra)
     if (op === 'pick') emit('pick', got.element)
     else await grab()
-  } catch (e) { err.value = e.message } finally { busy = false }
+  } catch (e) { err.value = e.message } finally { busy = mirando.value = false }
 }
 function click(e) {
   if (props.testando || !props.canAnswer || !shot.value) return
@@ -74,9 +77,10 @@ onBeforeUnmount(() => { loop++; clearTimeout(timer) })
   <div ref="box" class="tv" :class="{ cel: cel && !testando, picking }">
     <img v-if="shot" ref="img" :src="shot.src" :alt="t('Preview of {name}', { name: server })" draggable="false" @click="click" @wheel="wheel" />
     <svg v-if="shot && testando?.at" class="tv-cur" :style="{ left: (testando.at[0] / shot.w) * 100 + '%', top: (testando.at[1] / shot.w) * 100 + 'cqw' }" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8-6 1.6L10 19z" fill="#ff5900" stroke="#0b0a0b" stroke-width="1.4" /></svg>
-    <p v-if="err" class="tv-msg" role="status">{{ err }}</p>
+    <p v-if="err && !olhando" class="tv-msg" role="status">{{ err }}</p>
     <p v-else-if="!shot" class="tv-msg"><span class="ms-ring" aria-hidden="true"></span>{{ t('Opening the preview') }}</p>
   </div>
+  <p v-if="olhando" class="tv-msg tv-look" role="status"><span class="ms-ring" aria-hidden="true"></span>{{ t('Looking at the point…') }}</p>
   <div v-if="shot && testando" class="tv-did" role="status">{{ testando.txt }}</div>
   </div>
 </template>
@@ -91,4 +95,5 @@ onBeforeUnmount(() => { loop++; clearTimeout(timer) })
 .tv.cel img { max-width: 390px; }
 .tv.picking img { cursor: crosshair; }
 .tv-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; gap: 12px; align-items: center; margin: 0; padding: 12px 18px; border-radius: 12px; background: var(--card); color: var(--body); font-size: 15px; max-width: 80%; }
+.tv-look { position: sticky; left: auto; z-index: 1; grid-area: 1 / 1; place-self: start center; transform: translateY(-50%); pointer-events: none; }
 </style>
