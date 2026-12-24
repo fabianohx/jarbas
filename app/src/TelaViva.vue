@@ -34,7 +34,7 @@ async function run(id) {
     try {
       if (!props.testando) { await tela('open'); await setSize() }
       while (id === loop) {
-        if (!document.hidden && !busy) { await grab(); err.value = '' }
+        if (!document.hidden && !busy) { await grab(); if (Date.now() > erroAte) err.value = '' }
         await wait(500)
       }
     } catch (e) {
@@ -43,16 +43,18 @@ async function run(id) {
     }
   }
 }
+let erroAte = 0 // o erro de um clique fica 5 s ou até o próximo: a captura seguinte o apagava em menos de 1 s
 let busy = false // a extensão faz uma coisa por vez: o clique e a mira vão na frente
 async function act(op, extra) {
   if (busy) return
   busy = true
   mirando.value = op === 'pick'
+  err.value = ''
   try {
     const got = await tela(op, extra)
     if (op === 'pick') emit('pick', got.element)
     else await grab()
-  } catch (e) { err.value = e.message } finally { busy = mirando.value = false }
+  } catch (e) { err.value = e.message; erroAte = Date.now() + 5000 } finally { busy = mirando.value = false }
 }
 function click(e) {
   if (props.testando || !props.canAnswer || !shot.value) return
