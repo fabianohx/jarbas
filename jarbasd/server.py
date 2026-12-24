@@ -660,7 +660,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._servers_post("/api/servers/bind" if path == "/api/ext/bind" else "/api/pedido", body)
         if path == "/api/ext/next":
             from urllib.parse import unquote
-            return self._json(200, {"job": browser.next_job(bid=bid, name=unquote(self.headers.get("X-Jarbas-Browser-Name") or ""))})
+            return self._json(200, {"job": browser.next_job(bid=bid, name=unquote(self.headers.get("X-Jarbas-Browser-Name") or ""),
+                                                              boot=(self.headers.get("X-Jarbas-Boot") or "")[:40] or None)})
         try:
             browser.result(json.loads(raw or b"{}"), bid=bid)
         except ValueError:

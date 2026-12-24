@@ -117,14 +117,46 @@ def _target(browser, args):
     return on[0] if on else None
 
 
-def next_job(timeout=20, bid=None, name=""):
-    """Chamado pela extensão (espera longa): a próxima operação deste navegador, ou None."""
+RELER = {"tabs", "screenshot", "page_text", "read_page", "snapshot", "find", "performance"}  # só leem: repetir não muda nada. Console e
+# rede ficam de fora: a extensão que reiniciou perdeu o que tinha guardado, e a repetição diria "nenhum erro"
+PERDIDO = "A extensão reiniciou no meio deste pedido: ele pode ter sido feito ou não. Confira a tela antes de repetir."
+
+
+def _perdidos(bid, boot):
+    """A extensão voltou com outro boot: o que ela tinha pegado antes se perdeu. Leitura volta para a fila (uma vez); o resto avisa na hora."""
+    for jid, t in list(_ext["taken"].items()):
+        if boot is None or t["bid"] != bid or t["boot"] == boot or _ext["done"].get(jid, "") is not None:
+            continue
+        del _ext["taken"][jid]
+        if t["job"]["op"] in RELER and not t["again"]:
+            _ext["jobs"].insert(0, {**t["job"], "again": True})
+        else:
+            _ext["done"][jid] = {"result": "", "error": "falha", "detail": PERDIDO, "data": None}
+        _cond.notify_all()
+
+
+def _livre(bid):
+    """O próximo pedido deste navegador: abas diferentes andam juntas, e na mesma aba um por vez, na ordem em que chegaram."""
+    presas = {t for v in _ext["taken"].values() if v["bid"] == bid for t in _tabs(v["job"].get("args"))}
+    for j in _ext["jobs"]:
+        if j.get("browser") not in (None, bid):
+            continue
+        abas = set(_tabs(j.get("args")))
+        if not abas & presas:
+            return j
+        presas |= abas
+    return None
+
+
+def next_job(timeout=20, bid=None, name="", boot=None):
+    """Chamado pela extensão (espera longa): a próxima operação deste navegador, ou None. boot muda quando a extensão reinicia."""
     bid = bid_of(bid)
     with _cond:
         _seen(bid, name)
+        _perdidos(bid, boot)
         end = time.monotonic() + timeout
         while True:
-            job = next((j for j in _ext["jobs"] if j.get("browser") in (None, bid)), None)
+            job = _livre(bid)
             if job or time.monotonic() >= end:
                 break
             _cond.wait(end - time.monotonic())
@@ -132,21 +164,23 @@ def next_job(timeout=20, bid=None, name=""):
         if not job:
             return None
         _ext["jobs"].remove(job)
-        _ext["taken"][job["id"]] = bid
-        return {k: v for k, v in job.items() if k != "browser"}
+        _ext["taken"][job["id"]] = {"bid": bid, "boot": boot, "job": job, "again": job.get("again", False)}
+        return {k: v for k, v in job.items() if k not in ("browser", "again")}
 
 
 def result(body, bid=None):
     with _cond:
         jid = str(body.get("id") or "")
-        if _ext["taken"].get(jid) != bid_of(bid):
+        if (_ext["taken"].get(jid) or {}).get("bid") != bid_of(bid):
             return  # só quem pegou o job responde por ele
+        _seen(bid_of(bid), "")
+        del _ext["taken"][jid]  # a aba já pode receber o próximo
         if jid in _ext["done"]:
             out = {k: str(body.get(k) or "")[:300] for k in ("result", "error", "detail")}
             out["data"] = body.get("data")
             _ext["done"][jid] = out
-            _own(out["data"], _ext["taken"][jid])
-            _cond.notify_all()
+            _own(out["data"], bid_of(bid))
+        _cond.notify_all()
 
 
 def _own(data, bid):
@@ -486,6 +520,7 @@ def call(op, args=None, timeout=60, flat=False, web=False, browser=None):
         out = _ext["done"].pop(jid)
         _ext["taken"].pop(jid, None)
         _ext["jobs"] = [j for j in _ext["jobs"] if j["id"] != jid]
+        _cond.notify_all()  # a aba deste pedido ficou livre
     if out is None:
         raise Failed("A extensão do Jarbas não respondeu a tempo.")
     if flat:

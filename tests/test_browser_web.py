@@ -136,5 +136,84 @@ class UploadCopyTest(unittest.TestCase):
         self.assertEqual(Path(sent).read_bytes(), b"conteudo")
 
 
+class FilaParalelaTest(unittest.TestCase):
+    """Abas diferentes andam juntas; na mesma aba, um por vez e em ordem; extensão que reinicia repete só leitura."""
+
+    def setUp(self):
+        browser._ext.update(browsers={}, owner={}, taken={}, jobs=[], done={}, seen=0.0)
+        self.addCleanup(lambda: browser._ext.update(browsers={}, owner={}, taken={}, jobs=[], done={}, seen=0.0))
+        self.assertIsNone(self.pega())  # a extensão se apresenta
+        self.fim = {}
+
+    def pega(self, boot="b1"):
+        return browser.next_job(timeout=0.05, bid="um", boot=boot)
+
+    def pede(self, nome, op, **args):
+        def vai():
+            try:
+                self.fim[nome] = browser.call(op, args, timeout=5)
+            except browser.Failed as exc:
+                self.fim[nome] = str(exc)
+        t = threading.Thread(target=vai, daemon=True)
+        n = len(browser._ext["jobs"])
+        t.start()
+        for _ in range(200):
+            if len(browser._ext["jobs"]) > n:
+                break
+            time.sleep(0.005)
+        return t
+
+    def responde(self, job, data=None):
+        browser.result({"id": job["id"], "result": "ok", "data": data or {}}, bid="um")
+
+    def test_abas_diferentes_juntas_e_a_mesma_em_ordem(self):
+        a1, a2 = self.pede("a1", "click", tab=1), self.pede("a2", "eval", tab=1)
+        lt = self.pede("lote", "batch", actions=[{"op": "click", "args": {"tab": 2}}, {"op": "click", "args": {"tab": 1}}])
+        b = self.pede("b", "click", tab=2)
+        c = self.pede("c", "click", tab=3)
+        j1, j3 = self.pega(), self.pega()
+        self.assertEqual([(j["op"], j["args"]["tab"]) for j in (j1, j3)], [("click", 1), ("click", 3)])
+        self.assertIsNone(self.pega())  # a aba 2 espera o lote, que chegou antes e espera a 1
+        self.responde(j1)
+        a1.join(2)
+        j2 = self.pega()
+        self.assertEqual(j2["op"], "eval")
+        self.assertIsNone(self.pega())
+        self.responde(j2)
+        self.responde(j3)
+        lote = self.pega()
+        self.assertEqual(lote["op"], "batch")
+        self.assertIsNone(self.pega())
+        self.responde(lote)
+        ultimo = self.pega()
+        self.assertEqual(ultimo["args"], {"tab": 2})
+        self.responde(ultimo)
+        for t in (a2, c, lt, b):
+            t.join(2)
+        self.assertEqual(self.fim, dict.fromkeys(("a1", "a2", "lote", "b", "c"), {}))
+
+    def test_reinicio_repete_a_leitura_uma_vez_e_avisa_no_resto(self):
+        ts = {n: self.pede(n, n, tab=i) for i, n in enumerate(("screenshot", "click", "console"), 1)}
+        antes = [self.pega() for _ in range(3)]
+        t0 = time.monotonic()
+        de_novo = self.pega("b2")
+        self.assertEqual((de_novo["id"], de_novo["op"]), (antes[0]["id"], "screenshot"))
+        self.assertIsNone(self.pega("b2"))  # clique e console não voltam
+        for n in ("click", "console"):
+            ts[n].join(2)
+            self.assertEqual(self.fim[n], browser.PERDIDO)
+        self.assertLess(time.monotonic() - t0, 2)  # sem esperar o prazo
+        self.assertIsNone(self.pega("b3"))  # reiniciou outra vez: não repete para sempre
+        ts["screenshot"].join(2)
+        self.assertEqual(self.fim["screenshot"], browser.PERDIDO)
+
+    def test_quem_desistiu_solta_a_aba(self):
+        with self.assertRaises(browser.Failed):
+            t = threading.Thread(target=self.pega)
+            t.start()
+            browser.call("click", {"tab": 1}, timeout=0.2)
+        self.assertEqual((browser._ext["taken"], browser._ext["jobs"]), ({}, []))
+
+
 if __name__ == "__main__":
     unittest.main()

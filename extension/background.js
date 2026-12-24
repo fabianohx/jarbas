@@ -31,10 +31,14 @@ const isWeb = (url) => {
     return true
   } catch (e) { return false }
 }
-const ctx = { web: false, summary: '', job: {} } // vale para o job em andamento (o loop é serial; batch herda)
-const allowed = (url) => (ctx.web ? isWeb(url) : isLocal(url))
+// contexto de cada pedido: { web, summary, job }. Vários andam juntos, mas só um por aba, então a aba diz de qual é.
+// Aba sem pedido não tem licença para sair dos sites locais.
+const NO_CTX = Object.freeze({ web: false, summary: '', job: {} })
+const tabCtx = new Map()
+const ctxOf = (tab) => tabCtx.get(Number(tab)) || NO_CTX
+const allowed = (url, c) => (c.web ? isWeb(url) : isLocal(url))
 const withScheme = (u) => { u = String(u || '').trim(); return /^[a-z][a-z0-9+.-]*:(\/\/|[^0-9])/i.test(u) ? u : 'https://' + u }
-const NOT_ALLOWED = () => (ctx.web ? 'só http(s) de sites comuns (nada de chrome://, file://, Web Store, user:senha@)' : 'só telas locais: localhost, 127.0.0.1 ou *.localhost')
+const NOT_ALLOWED = (c) => (c.web ? 'só http(s) de sites comuns (nada de chrome://, file://, Web Store, user:senha@)' : 'só telas locais: localhost, 127.0.0.1 ou *.localhost')
 class Refused extends Error {}
 
 // ---- filtro de segredo: tudo que sai de uma aba fora do local passa por aqui ----
@@ -230,7 +234,8 @@ async function jarbasTabs() {
 async function ownTab(tabId) {
   const t = await chrome.tabs.get(Number(tabId)).catch(() => null)
   if (!t || !(await jarbasTabs()).some((x) => x.id === t.id)) throw new Refused('essa aba não é do Jarbas (use browser_open)')
-  if (!allowed(t.url || t.pendingUrl)) throw new Refused(ctx.web ? 'a aba saiu dos sites permitidos (chrome://, file://, Web Store)' : 'a aba saiu das telas locais')
+  const c = ctxOf(t.id)
+  if (!allowed(t.url || t.pendingUrl, c)) throw new Refused(c.web ? 'a aba saiu dos sites permitidos (chrome://, file://, Web Store)' : 'a aba saiu das telas locais')
   needScrub(t.id, t.url || t.pendingUrl)
   return t
 }
@@ -239,7 +244,7 @@ async function settle(tab) {
   await sleep(300); await loaded(tab)
   const t = await chrome.tabs.get(tab)
   const url = t.url || t.pendingUrl || ''
-  if (!allowed(url)) {
+  if (!allowed(url, ctxOf(tab))) {
     await chrome.tabs.update(tab, { url: 'about:blank' }).catch(() => {})
     let proto = ''; try { proto = new URL(url).protocol } catch (e) { /* url inválida */ }
     throw new Refused(`o destino final não é permitido (${proto || 'url inválida'}); a aba voltou para about:blank`)
@@ -252,15 +257,19 @@ async function go(tab, url) {
   if (r.errorText) throw new Error(`não carregou: ${r.errorText}`)
   return settle(tab)
 }
-async function open(url) {
+let groupQ = Promise.resolve() // um por vez: duas abas abertas juntas não criam dois grupos
+async function open(url, c) {
   const target = url ? withScheme(url) : 'about:blank'
-  if (!allowed(target)) throw new Refused(NOT_ALLOWED())
+  if (!allowed(target, c)) throw new Refused(NOT_ALLOWED(c))
   const win = (await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null)) || (await chrome.windows.create({ focused: false }))
   const tab = await chrome.tabs.create({ url: 'about:blank', active: false, windowId: win.id })
-  const gid = await groupId(win.id)
-  const g = await chrome.tabs.group(gid ? { groupId: gid, tabIds: [tab.id] } : { tabIds: [tab.id], createProperties: { windowId: win.id } })
-  if (!gid) await chrome.tabGroups.update(g, { title: GROUP, color: 'orange', collapsed: true })
+  tabCtx.set(tab.id, c)
   try {
+    await (groupQ = groupQ.catch(() => {}).then(async () => {
+      const gid = await groupId(win.id)
+      const g = await chrome.tabs.group(gid ? { groupId: gid, tabIds: [tab.id] } : { tabIds: [tab.id], createProperties: { windowId: win.id } })
+      if (!gid) await chrome.tabGroups.update(g, { title: GROUP, color: 'orange', collapsed: true })
+    }))
     await loaded(tab.id)
     await attach(tab.id) // antes do navigate: console e rede pegam desde o início
     if (target !== 'about:blank') await go(tab.id, target)
@@ -581,7 +590,7 @@ async function ovMove(tab, x, y, { ring = false, wait = true } = {}) { // cursor
   let ms = 0
   if (a.ov) {
     a.ov.x = x; a.ov.y = y; a.ov.last = Date.now()
-    const r = await within(ovCmd(tab, a, { a: 'move', x, y, from, ring, busy: true, label: ctx.summary || undefined }), 400)
+    const r = await within(ovCmd(tab, a, { a: 'move', x, y, from, ring, busy: true, label: ctxOf(tab).summary || undefined }), 400)
     ms = r && r.ms ? Math.min(r.ms, 1000) : 0
     ;(a.ov.trace || (a.ov.trace = [])).push({ at: Date.now(), x: Math.round(x), y: Math.round(y), ms, waitMs: Date.now() - t0, hidden: r ? !!r.hidden : null, semResposta: !r })
     if (a.ov.trace.length > 10) a.ov.trace.shift() // os últimos movimentos, para overlay_state (testes)
@@ -959,7 +968,7 @@ function parseCombo(tok) {
 // erro que sai de aba fora do local passa pelo filtro (exceção da página, opções de select, mensagem de eval)
 async function errText(e, tab) {
   const msg = String((e && e.message) || e)
-  let web = tab === undefined || tab === null ? ctx.web : webSeen.has(Number(tab))
+  let web = tab === undefined || tab === null ? true : webSeen.has(Number(tab))
   if (!web && tab !== undefined && tab !== null) { const t = await chrome.tabs.get(Number(tab)).catch(() => null); web = !t || !isLocal(t.url || t.pendingUrl) }
   return (web ? scrub(msg) : msg).slice(0, 300)
 }
@@ -1114,7 +1123,7 @@ async function histMove(tab, direction) { // history e navigate url:"back"/"forw
     const to = h.entries[h.currentIndex + (direction === 'back' ? -1 : 1)]
     if (!to) moved = false
     else {
-      if (!allowed(to.url)) throw new Refused('a entrada do histórico não é permitida')
+      if (!allowed(to.url, ctxOf(tab))) throw new Refused('a entrada do histórico não é permitida')
       await cmd(tab, 'Page.navigateToHistoryEntry', { entryId: to.id })
     }
   }
@@ -1124,17 +1133,20 @@ async function histMove(tab, direction) { // history e navigate url:"back"/"forw
 const summaryOf = (args) => String((args && args.action_summary) || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 80) // só rótulo: nunca executa nada
 const OPS = {
   async reload() { // pega o código novo da pasta extension/ sem você abrir chrome://extensions
+    draining = true // não pega mais nada e espera (até 15 s) o que as outras sessões têm em andamento
+    for (let i = 0; i < 150 && active > 1; i++) await sleep(100)
     await Promise.all([...attached].map(([id, a]) => ovRemove(id, a)))
     setTimeout(() => chrome.runtime.reload(), 300)
     return { ok: true }
   },
-  async tabs({ create_if_empty } = {}) {
-    if (create_if_empty === true && !(await jarbasTabs()).length) await open() // sem aba do grupo: uma aba em branco, só ela no grupo
+  async tabs({ create_if_empty } = {}, c = NO_CTX) {
+    if (create_if_empty === true && !(await jarbasTabs()).length) await open('', c) // sem aba do grupo: uma aba em branco, só ela no grupo
+    await motherQ // popup que outra aba acabou de abrir já sai com a mãe
     const by = await mothers()
     return (await jarbasTabs()).map((t) => ({ tab: t.id, ...shown(t), active: t.active, local: isLocal(t.url || t.pendingUrl), window: t.windowId, opener: by[t.id] ?? t.openerTabId }))
   },
-  async open({ url }) {
-    const tab = await open(url)
+  async open({ url }, c = NO_CTX) {
+    const tab = await open(url, c)
     return { tab, ...shown(await chrome.tabs.get(tab)) }
   },
   async navigate({ tab, url }) {
@@ -1142,7 +1154,8 @@ const OPS = {
     if (dir === 'back' || dir === 'forward') return histMove(tab, dir)
     await ownTab(tab)
     const target = withScheme(url)
-    if (!allowed(target)) throw new Refused(NOT_ALLOWED())
+    const c = ctxOf(tab)
+    if (!allowed(target, c)) throw new Refused(NOT_ALLOWED(c))
     await attach(tab)
     return { tab, ...shown(await go(tab, target)) }
   },
@@ -1588,7 +1601,7 @@ const OPS = {
     }
     throw new Refused('action: start, stop, export ou clear')
   },
-  async batch({ actions, tab }) {
+  async batch({ actions, tab }, c = NO_CTX) {
     if (!Array.isArray(actions) || !actions.length) throw new Refused('actions: lista com 1 a 20 ações')
     if (actions.length > 20) throw new Refused('máximo 20 ações')
     let waits = 0
@@ -1601,16 +1614,16 @@ const OPS = {
     }
     if (waits > 45) throw new Refused('a soma dos wait e wait_for passa de 45 s')
     const results = []
-    const base = ctx.summary, mine = ctx.job
+    const base = c.summary, mine = c.job
     let stopped_at = null, size = 0
     for (let i = 0; i < actions.length; i++) {
       if (mine.dead) break
       const { op, args = {} } = actions[i]
       const a = { ...args }
-      ctx.summary = summaryOf(a) || base
+      c.summary = summaryOf(a) || base
       if (tab !== undefined && tab !== null && a.tab === undefined && !['open', 'tabs'].includes(op)) a.tab = tab
       try {
-        const data = plainTitle(await OPS[op](a))
+        const data = plainTitle(await OPS[op](a, c))
         size += JSON.stringify(data).length
         if (size > 8e6) throw new Error('resultado do batch grande demais (8 MB)')
         results.push({ op, ok: true, data })
@@ -1625,7 +1638,7 @@ const OPS = {
   login: signIn,
   // espera a página chegar num estado (texto na tela, url, elemento achável) ou sair dele (gone); devolve só quanto esperou
   async wait_for({ tab, text, url, find, gone = false, timeout = 8 }) {
-    const t0 = Date.now(), mine = ctx.job
+    const t0 = Date.now(), mine = ctxOf(tab).job
     await ownTab(tab); await attach(tab)
     const s = Number(timeout)
     if (!Number.isFinite(s) || s <= 0 || s > 15) throw new Refused('timeout: de 0 a 15 segundos')
@@ -1748,12 +1761,12 @@ async function typeInto(tabId, at, text) {
   await sleep(100)
 }
 
-async function signIn(job) {
+async function signIn(job, c) {
   if (!isLocal(job.url)) return { error: 'naolocal' }
   const own = new Set((await jarbasTabs()).map((x) => x.id)) // nunca numa aba sua (regra 1)
   let tab = (await chrome.tabs.query({ url: job.origin + '/*' })).find((x) => own.has(x.id))
-  if (tab) { await chrome.tabs.update(tab.id, { url: job.url }); await sleep(300) } // aba velha pode mostrar a tela de antes do servidor reiniciar
-  else tab = await chrome.tabs.get(await open(job.url))
+  if (tab) { await hold([tab.id], c); await chrome.tabs.update(tab.id, { url: job.url }); await sleep(300) } // aba velha pode mostrar a tela de antes do servidor reiniciar
+  else tab = await chrome.tabs.get(await open(job.url, c))
   const id = tab.id
   await loaded(id)
   await attach(id)
@@ -1854,10 +1867,24 @@ async function waitProbe(id, probe) {
 const plainTitle = (d) => (d && typeof d.title === 'string' ? { ...d, title: unmark(d.title) } : d) // quem lê a página recebe o título dela
 async function run(job) {
   const op = job.op || 'login'
-  ctx.summary = summaryOf(job.args)
-  ctx.job = job
-  ctx.web = op !== 'login' && job.web === true // só a rota do MCP liga; login, Age e validação ficam no local
-  if (op === 'login') return signIn(job)
+  const c = { web: op !== 'login' && job.web === true, summary: summaryOf(job.args), job } // web: só a rota do MCP liga; login, Age e validação ficam no local
+  try {
+    await hold(tabsOf(job.args), c)
+    return await runOp(op, job, c)
+  } finally { for (const [t, x] of tabCtx) if (x === c) tabCtx.delete(t) }
+}
+const tabsOf = (args) => { const a = args || {}; return [...new Set([a.tab, ...(Array.isArray(a.actions) ? a.actions.map((x) => x && x.args && x.args.tab) : [])].map(Number).filter(Boolean))] }
+// um pedido por aba: o Jarbas já manda assim; aqui vale para o login, que só descobre a aba dele no caminho
+async function hold(tabs, c) {
+  while (tabs.some((t) => tabCtx.has(t) && tabCtx.get(t) !== c)) {
+    if (c.job.dead) throw new Error('interrompido')
+    await sleep(50)
+  }
+  if (c.job.dead) throw new Error('interrompido')
+  for (const t of tabs) tabCtx.set(t, c)
+}
+async function runOp(op, job, c) {
+  if (op === 'login') return signIn(job, c)
   if (!Object.hasOwn(OPS, op)) return { error: 'falha', detail: `operação desconhecida: ${op}` }
   const tab = Number((job.args || {}).tab)
   const dialogs = () => { // alert/confirm que apareceram nesta ação (fechados no evento)
@@ -1871,7 +1898,7 @@ async function run(job) {
       url: webSeen.has(tab) ? scrubUrl(x.url) : x.url }))
   }
   try {
-    const data = plainTitle(await OPS[op](job.args || {}))
+    const data = plainTitle(await OPS[op](job.args || {}, c))
     const d = dialogs(), dl = downloads()
     const extra = { ...(d.length ? { dialogs: d } : {}), ...(dl.length ? { downloads: dl } : {}) }
     return { result: 'ok', data: Object.keys(extra).length && data && typeof data === 'object' && !Array.isArray(data) ? { ...data, ...extra } : data }
@@ -1901,29 +1928,40 @@ async function runLimited(job) {
   clearTimeout(timer)
   if (out) return out
   job.dead = true // o lote e a espera param na próxima volta, em vez de agir junto com o pedido seguinte
-  const args = job.args || {}
-  for (const tab of new Set([args.tab, ...(Array.isArray(args.actions) ? args.actions.map((x) => x && x.args && x.args.tab) : [])].map(Number).filter(Boolean))) {
+  const mine = [...tabCtx].filter(([, c]) => c.job === job).map(([t]) => t)
+  for (const tab of mine) {
+    tabCtx.delete(tab)
     attached.delete(tab)
     await within(chrome.debugger.detach({ tabId: tab }), 1000)
   }
   return { error: 'falha', detail: `passou de ${JOB_MS / 1000} s e foi interrompido` }
 }
-let running = false
+const BOOT = crypto.randomUUID() // muda quando o Chrome reinicia a extensão: o Jarbas sabe que o que estava em andamento se perdeu
+const LANES = 12 // pedidos ao mesmo tempo, cada um numa aba; quase todos só esperam a página
+let running = false, active = 0, draining = false
+async function serve(job, headers) {
+  try {
+    const out = await runLimited(job)
+    const send = () => fetch(JARBAS + '/api/ext/result', { method: 'POST', headers, body: JSON.stringify({ id: job.id, ...out }) })
+    await send().catch(() => sleep(500).then(send))
+  } catch (e) { /* Jarbas fora do ar: quem pediu desiste pelo prazo */ } finally { active-- }
+}
 async function loop() {
   await detachIdle()
   if (running) return
   running = true
   try {
     await findJarbas()
-    for (const end = Date.now() + 10 * 60 * 1000; Date.now() < end;) { // ~10 min (por tempo: a tela ao vivo gasta vários pedidos por segundo); o alarme recomeça
+    for (const end = Date.now() + 10 * 60 * 1000; Date.now() < end && !draining;) { // ~10 min (por tempo: a tela ao vivo gasta vários pedidos por segundo); o alarme recomeça
+      if (active >= LANES) { await sleep(50); continue }
       const w = await whoami()
-      const headers = { ...HEADERS, 'X-Jarbas-Browser': w.id, 'X-Jarbas-Browser-Name': encodeURIComponent(w.name) }
+      const headers = { ...HEADERS, 'X-Jarbas-Browser': w.id, 'X-Jarbas-Browser-Name': encodeURIComponent(w.name), 'X-Jarbas-Boot': BOOT }
       const r = await fetch(JARBAS + '/api/ext/next', { method: 'POST', headers, body: '{}' })
       if (!r.ok) break
       const { job } = await r.json()
       if (!job) { await detachIdle(); continue }
-      const out = await runLimited(job)
-      await fetch(JARBAS + '/api/ext/result', { method: 'POST', headers, body: JSON.stringify({ id: job.id, ...out }) })
+      active++
+      serve(job, headers)
     }
   } catch (e) { /* Jarbas fora do ar: o alarme tenta de novo */ } finally {
     running = false
