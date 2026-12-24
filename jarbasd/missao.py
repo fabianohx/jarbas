@@ -180,6 +180,18 @@ def _call(m, txt, opcoes=()):
         on_call(dict(m), txt)
 
 
+def _fim(text, n=3500):
+    """A última mensagem da sessão para você ler. Grande demais: só o fim, a partir de um parágrafo inteiro."""
+    text = text.strip()
+    if len(text) <= n:
+        return text
+    rest = text[-n:]
+    for sep in ("\n\n", "\n", " "):
+        if sep in rest:
+            return "…\n\n" + rest.split(sep, 1)[1].strip()
+    return rest
+
+
 def _ignorar(mid):
     """O arquivo de ignorados da missão: os seus, de sempre, e os logs que não são dela."""
     path = DIR / mid / "ignorar"
@@ -719,13 +731,13 @@ def _parada(mid, agent, turn, since, send, ask):
         if got["acao"] == "esperar" and falta:  # o pedido já está na tela: a sua resposta acorda a missão
             _change(mid, lambda x: x.update(visto=since, estado="voce", esperaLicenca=True) if any(not p["resposta"] for p in x["licencas"]) else None, {"trabalhando"})
         elif got["acao"] in {"chamar", "esperar"}:
-            _change(mid, lambda x: (x.update(visto=since), _call(x, got["mensagem"] or turn["text"][-600:], got.get("opcoes") or [])), {"trabalhando"})
+            _change(mid, lambda x: (x.update(visto=since), _call(x, got["mensagem"] or _fim(turn["text"]), got.get("opcoes") or [])), {"trabalhando"})
         elif got["acao"] == "conferir":
             _conferir(mid, agent, since, send, ask, turn["text"])
         elif parado >= SEM_AVANCO_MAX:
             _change(mid, lambda x: (x.update(visto=since), _call(x, i18n.t("I answered {n} times and the mission did not move forward. How do you want to go on?", n=parado))), {"trabalhando"})
         elif _autoriza(got["mensagem"]):
-            _change(mid, lambda x: (x.update(visto=since), _call(x, i18n.t("The session wants something that is yours: {what}", what=turn["text"][-600:]))), {"trabalhando"})
+            _change(mid, lambda x: (x.update(visto=since), _call(x, i18n.t("The session wants something that is yours: {what}", what="\n\n" + _fim(turn["text"])))), {"trabalhando"})
         else:
             _entrega(mid, agent, since, got["mensagem"], send)
     except answer.Refused as exc:

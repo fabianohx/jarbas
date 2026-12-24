@@ -410,6 +410,18 @@ class MissaoTest(unittest.TestCase):
             missao.pensar(mid, ask=lambda *a, **k: {"duvidas": [], "plano": plano, "_peso": 0.5})
         self.assertEqual((missao.get(mid)["plano"]["skills"], missao.get(mid)["peso"]), (["a", "b"], 0.5))
 
+    def test_mensagem_que_chega_em_voce_nao_corta_no_meio(self):
+        curta = "**Pronto.**\n\n1. A\n2. B"
+        self.assertEqual(missao._fim(curta), curta)
+        longa = "começo " * 700 + "\n\nParágrafo inteiro.\n\n" + "fim " * 100
+        self.assertTrue(missao._fim(longa, 450).startswith("…\n\nParágrafo inteiro."))
+
+    def test_plugin_nao_carrega_a_copia_da_pasta_atual(self):
+        """Missão no próprio Jarbas: o navegador da sessão tem de usar o Jarbas de verdade, não o da pasta dela."""
+        root = Path(missao.__file__).resolve().parent.parent
+        for srv in json.loads((root / ".claude-plugin" / "plugin.json").read_text())["mcpServers"].values():
+            self.assertEqual(srv["env"].get("PYTHONSAFEPATH"), "1")
+
     def test_o_resto_do_jarbas_nao_responde_a_sessao(self):
         sid = missao.get(self.rodando())["sessionId"]
         read = mock.Mock(side_effect=AssertionError("não era para ler"))

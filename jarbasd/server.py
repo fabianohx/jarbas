@@ -187,7 +187,7 @@ def _review():
 def _refresh_forever():
     global _snapshot, _version, _built_from
     missao.on_change = _refresh_now.set
-    missao.on_call = lambda m, text: threading.Thread(target=push.send_all, args=({"title": m["nome"], "tag": "missao-" + m["id"], "url": "/", "body": text[:300]},), daemon=True).start()
+    missao.on_call = lambda m, text: threading.Thread(target=push.send_all, args=({"title": m["nome"], "tag": "missao-" + m["id"], "url": "/", "body": text.replace("**", "").replace("`", "")[:300]},), daemon=True).start()
     bots.on_done = _refresh_now.set  # o bot terminou: a resposta dele entra na próxima volta
     while True:
         begin = time.monotonic()

@@ -870,3 +870,15 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) { .ms-ring { animation-duration: 3s; } }
 .aj-chip-x { border: 0; background: none; color: inherit; padding: 0 0 0 8px; font-size: 15px; line-height: 1; cursor: pointer; }
 .aj-add { height: 32px; max-width: 150px; padding: 0 10px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); color: var(--body); font: inherit; font-size: 13px; }
+
+/* texto do Claude formatado (Texto.js) */
+.txt { display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.txt p, .txt ul, .txt ol, .txt pre { margin: 0; }
+.txt ul, .txt ol { padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
+.txt ul { list-style: disc; }
+.txt ol { list-style: decimal; }
+.txt li::marker { color: var(--body); }
+.txt strong { font-weight: 600; }
+.txt a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.txt code { font: 0.88em/1.4 var(--mono); background: var(--line); border-radius: 5px; padding: 1px 5px; }
+.txt pre { font: 13px/19px var(--mono); background: var(--line); border-radius: 10px; padding: 10px 12px; white-space: pre; overflow-x: auto; }

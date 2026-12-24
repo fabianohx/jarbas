@@ -2,6 +2,7 @@
 // Modo Autônomo: entregar uma tarefa e acompanhar a missão. Mockup aprovado: docs/mockups/autonomo/lov/index.html.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import TelaViva from './TelaViva.vue'
+import Texto from './Texto.js'
 import { post } from './api.js'
 import { t } from './i18n.js'
 
@@ -38,7 +39,12 @@ async function call(body) {
   if (busy.value) return null
   busy.value = true
   msg.value = ''
-  try { return (await post('/api/missao', body)).missao } catch (e) { msg.value = e.message; return null } finally { busy.value = false }
+  const antes = JSON.stringify(doEstado.value)
+  try {
+    const { missao } = await post('/api/missao', body)
+    if (body.id && body.id === props.selected && antes === JSON.stringify(doEstado.value)) fresca.value = { id: body.id, missao, antes }
+    return missao
+  } catch (e) { msg.value = e.message; return null } finally { busy.value = false }
 }
 async function start() {
   if (!pedido.value.trim() || !props.canAnswer) return
@@ -61,7 +67,11 @@ function status(m) {
 const tail = (m) => m.conversa.filter((c) => c.quem === 'jarbas').slice(-3).map((c) => c.txt).join('\n') || m.conversa[0]?.txt || ''
 
 // ---- a missão aberta ----
-const m = computed(() => props.missoes.find((x) => x.id === props.selected) ?? null)
+// o que o servidor respondeu vale na hora; o estado geral demora alguns segundos e só assume quando a missão mudar nele
+const doEstado = computed(() => props.missoes.find((x) => x.id === props.selected) ?? null)
+const fresca = ref(null)
+const m = computed(() => (fresca.value?.id === props.selected ? fresca.value.missao : doEstado.value))
+watch(() => JSON.stringify(doEstado.value), (v) => { if (fresca.value && v !== fresca.value.antes) fresca.value = null })
 const tab = ref('')
 const cel = ref(false)
 const picking = ref(false)
@@ -230,14 +240,15 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
             <div class="ms-op"><button v-for="[k, l] in LICENCA" :key="k" type="button" :class="{ rc: k === 'missao' }" :disabled="!canAnswer || busy" @click="libera(x.licenca, k)">{{ t(l, { name: base(m.projeto) }) }}</button></div>
           </div>
           <div v-else-if="i === lastAsk" class="ms-ask">
-            <p>{{ x.txt }}</p>
+            <Texto :txt="x.txt" />
             <div v-if="x.opcoes" class="ms-op"><button v-for="(o, k) in x.opcoes" :key="k" type="button" :class="{ rc: k === 0 }" :disabled="!canAnswer || busy" @click="say(o)">{{ o }}</button></div>
           </div>
-          <div v-else :class="x.quem === 'voce' ? 'ms-me' : 'ms-ja'">{{ x.txt }}</div>
+          <div v-else-if="x.quem === 'voce'" class="ms-me">{{ x.txt }}</div>
+          <Texto v-else class="ms-ja" :txt="x.txt" />
         </template>
         <div v-if="m.estado === 'pensando'" class="ms-think"><span class="ms-ring" aria-hidden="true"></span>{{ m.duvidas.length || m.plano ? t('Putting the plan together') : t('Reading the project') }}</div>
         <div v-if="doubt" class="ms-ask">
-          <p>{{ doubt.pergunta }}</p>
+          <Texto :txt="doubt.pergunta" />
           <div class="ms-op"><button v-for="(o, k) in doubt.opcoes" :key="k" type="button" :class="{ rc: k === doubt.recomendada }" :disabled="!canAnswer || busy" @click="say(o)">{{ o }}</button></div>
         </div>
         <div v-if="m.estado === 'aprovar'" class="ms-pc">
@@ -340,7 +351,7 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
 .ms-lg { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 16px; padding: 12px 6px 18px; }
 .ms-lg > * { animation: ms-in .3s; flex: none; }
 .ms-me { align-self: flex-end; max-width: 88%; box-sizing: border-box; background: var(--line); border-radius: 18px 18px 4px 18px; padding: 12px 16px; }
-.ms-me, .ms-ja, .ms-ask p { font-size: 15px; line-height: 23px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ms-me, .ms-ja, .ms-ask .txt, .ms-ask p { font-size: 15px; line-height: 23px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ms-ask { border: 1px solid var(--orange); border-radius: 16px; padding: 16px 18px; background: var(--tint); }
 .ms-ask p { margin: 0; }
 .ms-op { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
