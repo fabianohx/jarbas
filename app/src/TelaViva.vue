@@ -75,12 +75,14 @@ onBeforeUnmount(() => { loop++; clearTimeout(timer) })
 <template>
   <div class="tv-w">
   <div ref="box" class="tv" :class="{ cel: cel && !testando, picking }">
-    <img v-if="shot" ref="img" :src="shot.src" :alt="t('Preview of {name}', { name: server })" draggable="false" @click="click" @wheel="wheel" />
+    <div v-if="shot" class="tv-i">
+      <img ref="img" :src="shot.src" :alt="t('Preview of {name}', { name: server })" draggable="false" @click="click" @wheel="wheel" />
+      <p v-if="olhando" class="tv-msg tv-look" role="status"><span class="ms-ring" aria-hidden="true"></span>{{ t('Looking at the point…') }}</p>
+    </div>
     <svg v-if="shot && testando?.at" class="tv-cur" :style="{ left: (testando.at[0] / shot.w) * 100 + '%', top: (testando.at[1] / shot.w) * 100 + 'cqw' }" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8-6 1.6L10 19z" fill="#ff5900" stroke="#0b0a0b" stroke-width="1.4" /></svg>
     <p v-if="err && !olhando" class="tv-msg" role="status">{{ err }}</p>
     <p v-else-if="!shot" class="tv-msg"><span class="ms-ring" aria-hidden="true"></span>{{ t('Opening the preview') }}</p>
   </div>
-  <p v-if="olhando" class="tv-msg tv-look" role="status"><span class="ms-ring" aria-hidden="true"></span>{{ t('Looking at the point…') }}</p>
   <div v-if="shot && testando" class="tv-did" role="status">{{ testando.txt }}</div>
   </div>
 </template>
@@ -95,5 +97,8 @@ onBeforeUnmount(() => { loop++; clearTimeout(timer) })
 .tv.cel img { max-width: 390px; }
 .tv.picking img { cursor: crosshair; }
 .tv-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; gap: 12px; align-items: center; margin: 0; padding: 12px 18px; border-radius: 12px; background: var(--card); color: var(--body); font-size: 15px; max-width: 80%; }
-.tv-look { position: sticky; left: auto; z-index: 1; grid-area: 1 / 1; place-self: start center; transform: translateY(-50%); pointer-events: none; }
+/* a caixa tem a altura da imagem (a .tv só tem a da área visível): é o que deixa o aviso acompanhar a rolagem até o fim */
+.tv-i { display: grid; align-items: start; min-height: 100%; }
+.tv-i > * { grid-area: 1 / 1; }
+.tv-look { position: sticky; left: auto; z-index: 1; justify-self: center; transform: translateY(-50%); pointer-events: none; }
 </style>
