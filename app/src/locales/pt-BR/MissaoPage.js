@@ -84,6 +84,7 @@ export default {
   'The screen shows up here as soon as it exists': 'A tela aparece aqui assim que existir',
   'Preview of {name}': 'Prévia de {name}',
   'Opening the preview': 'Abrindo a prévia',
+  'Looking at the point…': 'Olhando o ponto…',
   'The terminal opens when you approve': 'O terminal abre quando você aprovar',
   'Reading the terminal…': 'Lendo o terminal…',
   'No file changed': 'Nenhum arquivo mudou',
