@@ -1,28 +1,40 @@
+<script>
+import { ref as guarda, watch as vigia } from 'vue'
+// por missão e fora da tela: sair para Sessões no meio do envio não perde o texto, o erro nem a espera
+const rascunhos = guarda({})
+const erros = guarda({})
+const enviando = guarda({})
+const teto = guarda(10)
+const pedido = guarda(localStorage.getItem('jarbas.pedido') || '')
+vigia(pedido, (v) => localStorage.setItem('jarbas.pedido', v))
+</script>
+
 <script setup>
 // Modo Autônomo: entregar uma tarefa e acompanhar a missão. Mockup aprovado: docs/mockups/autonomo/lov/index.html.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import TelaViva from './TelaViva.vue'
 import Texto from './Texto.js'
 import { post } from './api.js'
-import { t } from './i18n.js'
+import { locale, t } from './i18n.js'
 
 const props = defineProps({
+  lendo: Boolean, // o estado ainda não chegou: não dá para saber se a missão da URL existe
   missoes: { type: Array, default: () => [] },
   selected: { type: String, default: null },
   projeto: { type: String, default: '' }, // veio da tela de uma sessão: a pasta dela
   canAnswer: Boolean,
 })
-const emit = defineEmits(['open', 'leave', 'settings'])
+const emit = defineEmits(['open', 'leave', 'settings', 'projeto'])
 
 // ---- início ----
-const pedido = ref(localStorage.getItem('jarbas.pedido') || '')
-watch(pedido, (v) => localStorage.setItem('jarbas.pedido', v))
 const projetos = ref([])
 const proj = ref('')
-const teto = ref(10)
-const msg = ref('')
-const busy = ref(false)
+// o erro e a espera são de cada missão ('' é o início): trocar de missão no meio do envio não leva um nem outro
+const aqui = computed(() => props.selected || '')
+const msg = computed({ get: () => erros.value[aqui.value] || '', set: (v) => { erros.value[aqui.value] = v } })
+const busy = computed(() => !!enviando.value[aqui.value])
 const base = (p) => (p || '').split('/').filter(Boolean).pop() || ''
+const nomeProj = (p) => (projetos.value.some((x) => x !== p && base(x) === base(p)) ? `${base(p)} (${base(p.slice(0, p.lastIndexOf('/')))})` : base(p)) // nome repetido: mostra a pasta de cima
 function pickProject() {
   const want = props.projeto || localStorage.getItem('jarbas.projeto') || ''
   const hit = projetos.value.filter((p) => want === p || want.startsWith(p + '/')).sort((a, b) => b.length - a.length)[0]
@@ -34,24 +46,31 @@ onMounted(async () => {
   pickProject()
 })
 watch(() => props.projeto, pickProject)
+function escolheu() { // a escolha feita aqui vale mais que a pasta da sessão de onde você veio
+  localStorage.setItem('jarbas.projeto', proj.value)
+  emit('projeto', proj.value)
+}
 
 async function call(body) {
-  if (busy.value) return null
-  busy.value = true
-  msg.value = ''
+  const id = body.id || ''
+  if (enviando.value[id]) return null
+  enviando.value[id] = true
+  erros.value[id] = ''
   const antes = JSON.stringify(doEstado.value)
   try {
     const { missao } = await post('/api/missao', body)
     if (body.id && body.id === props.selected && antes === JSON.stringify(doEstado.value)) fresca.value = { id: body.id, missao, antes }
+    if (!body.id) fresca.value = { id: missao.id, missao, antes: 'null' } // recém-criada: aparece antes de o estado geral trazer
     return missao
-  } catch (e) { msg.value = e.message; return null } finally { busy.value = false }
+  } catch (e) { erros.value[id] = e.message; return null } finally { enviando.value[id] = false }
 }
 async function start() {
-  if (!pedido.value.trim() || !props.canAnswer) return
-  const m = await call({ acao: 'criar', pedido: pedido.value, projeto: proj.value, teto: teto.value })
+  if (!pedido.value.trim() || !proj.value || !props.canAnswer) return
+  const v = pedido.value
+  const m = await call({ acao: 'criar', pedido: v, projeto: proj.value, teto: teto.value })
   if (!m) return
   localStorage.setItem('jarbas.projeto', proj.value)
-  pedido.value = ''
+  if (pedido.value === v) pedido.value = '' // o que você digitou depois de enviar fica
   emit('open', m.id)
 }
 const RUN = ['pensando', 'iniciando', 'trabalhando']
@@ -61,7 +80,7 @@ function status(m) {
   return {
     pensando: t('Thinking'), duvidas: t('Has questions for you'), aprovar: t('Waiting for your approval'), iniciando: t('Starting'),
     trabalhando: t('Step {n} of {total}', { n: Math.min(m.etapa || 1, n), total: n }), voce: t('Needs you'), pausada: t('Paused'), erro: t('Stopped by an error'),
-    pronta: m.push ? t('Delivered') : t('Ready, waiting for the push'), cancelada: t('Cancelled'),
+    pronta: m.push || m.semCommit ? t('Delivered') : t('Ready, waiting for the push'), cancelada: t('Cancelled'),
   }[m.estado]
 }
 const tail = (m) => m.conversa.filter((c) => c.quem === 'jarbas').slice(-3).map((c) => c.txt).join('\n') || m.conversa[0]?.txt || ''
@@ -75,7 +94,7 @@ watch(() => JSON.stringify(doEstado.value), (v) => { if (fresca.value && v !== f
 const tab = ref('')
 const cel = ref(false)
 const picking = ref(false)
-const texto = ref('')
+const texto = computed({ get: () => rascunhos.value[props.selected] || '', set: (v) => { rascunhos.value[props.selected] = v } })
 const input = ref(null)
 const log = ref(null)
 const cancelAsk = ref(false)
@@ -88,20 +107,28 @@ const term = ref(null)
 const narrow = window.matchMedia('(max-width: 820px)')
 const temTela = computed(() => m.value?.plano?.tem_tela !== false)
 const TABS = computed(() => [['conversa', t('Conversation'), true], ...(temTela.value ? [['previa', t('Preview')]] : []), ['terminal', t('Terminal')], ['mudancas', t('Changes')]])
-const reset = () => {
+const visto = (id) => { if (!enviando.value[id || '']) erros.value[id || ''] = '' } // se o envio ainda corre, o erro espera você voltar
+onBeforeUnmount(() => visto(props.selected))
+const reset = (_, saiu) => {
+  if (saiu !== undefined) visto(saiu)
   tab.value = narrow.matches ? 'conversa' : temTela.value ? 'previa' : 'terminal'
   got.value = VAZIO
   screen.value = []
-  termErr.value = msg.value = ''
+  termErr.value = ''
   cel.value = picking.value = cancelAsk.value = mock.value = false
 }
 watch(() => props.selected, reset, { immediate: true })
+// abriu estreito, na Conversa, e alargou: a conversa já fica ao lado, então o painel mostra a prévia
+const alargou = () => { if (!narrow.matches && tab.value === 'conversa') tab.value = temTela.value ? 'previa' : 'terminal' }
+narrow.addEventListener('change', alargou)
+onBeforeUnmount(() => narrow.removeEventListener('change', alargou))
 watch(temTela, (v) => { if (!v && tab.value === 'previa') tab.value = 'terminal' })
 
-const worked = computed(() => ['trabalhando', 'voce', 'pausada', 'pronta', 'erro'].includes(m.value?.estado) && !!m.value.branch)
-let timer = null
+const worked = computed(() => ['trabalhando', 'voce', 'pausada', 'pronta', 'erro', 'cancelada'].includes(m.value?.estado) && !!m.value.branch)
+let timer = null, volta = 0
 async function poll() {
   clearTimeout(timer)
+  const minha = ++volta // trocou de aba ou saiu no meio de uma leitura: a de antes não agenda outra
   const id = props.selected
   if (id && worked.value && !document.hidden) {
     if (tab.value === 'terminal') {
@@ -116,11 +143,14 @@ async function poll() {
       } catch { /* a próxima volta tenta de novo */ }
     }
   }
-  timer = setTimeout(poll, 3000)
+  if (minha === volta) timer = setTimeout(poll, 3000)
 }
 watch([() => props.selected, tab, worked], poll, { immediate: true })
-onBeforeUnmount(() => { clearTimeout(timer); document.body.style.overflow = '' })
-watch(() => screen.value.length, () => nextTick(() => { if (term.value) term.value.scrollTop = term.value.scrollHeight }))
+onBeforeUnmount(() => { volta++; clearTimeout(timer); document.body.style.overflow = '' })
+// o terminal abre no fim e segue nele; quem rolou para cima para ler fica onde está
+watch([term, screen], ([el], [antes]) => {
+  if (el && (el !== antes || el.scrollHeight - el.scrollTop - el.clientHeight < 80)) nextTick(() => { el.scrollTop = el.scrollHeight })
+})
 watch(() => !!m.value, (on) => { document.body.style.overflow = on ? 'hidden' : '' }, { immediate: true })
 
 // a prévia: iframe no Mac; pela aba do Jarbas no iPhone (*.localhost não abre lá), para apontar e quando a página não deixa
@@ -141,36 +171,45 @@ const items = computed(() => {
   const done = m.value.duvidas.filter((d) => d.resposta)
   const whole = c.length < 100
   return c.flatMap((x, i) => {
-    const q = whole && i > 0 && i <= done.length ? [{ quem: 'jarbas', txt: done[i - 1].pergunta }] : []
-    return [...q, x, ...(x.aprovou ? [{ card: true }] : [])]
+    const q = whole && i > 0 && i <= done.length ? [{ key: `d${i}`, quem: 'jarbas', txt: done[i - 1].pergunta }] : []
+    return [...q, { ...x, key: x.quem + x.at }, ...(x.aprovou ? [{ key: 'card', card: true }] : [])]
   })
 })
 const lastAsk = computed(() => (m.value?.estado === 'voce' ? items.value.findLastIndex((x) => x.pede) : -1))
 const doubt = computed(() => (m.value?.estado === 'duvidas' ? m.value.duvidas.find((d) => !d.resposta) : null))
 const stepClass = (i) => { const n = m.value.etapa - 1; return i < n ? 'ok' : i === n ? 'now' : '' }
 const down = () => nextTick(() => { if (log.value) log.value.scrollTop = log.value.scrollHeight })
-watch(() => [props.selected, m.value?.conversa.length, m.value?.estado, doubt.value?.pergunta], down, { immediate: true })
+// segue a conversa até o fim só quando chega algo novo, e sem puxar quem rolou para cima para ler
+watch([() => props.selected, () => m.value?.conversa.at(-1)?.at, () => m.value?.estado, () => doubt.value?.pergunta], ([id, at], [antesId, antesAt] = []) => {
+  const el = log.value
+  const noFim = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 80
+  if (id !== antesId || noFim || (at !== antesAt && m.value?.conversa.at(-1)?.quem === 'voce')) down()
+}, { immediate: true })
 watch(tab, (k) => { if (k === 'conversa') down() })
 
 const act = (acao) => call({ acao, id: m.value.id })
 async function say(txt) {
-  if (await call({ acao: 'dizer', id: m.value.id, texto: txt })) return true
+  const duvida = doubt.value ? m.value.duvidas.indexOf(doubt.value) : undefined
+  if (await call({ acao: 'dizer', id: m.value.id, texto: txt, duvida })) return true
 }
 async function send() {
   const v = texto.value.trim()
-  if (v && (await say(v))) texto.value = ''
+  const id = props.selected
+  if (v && (await say(v)) && (rascunhos.value[id] || '').trim() === v) rascunhos.value[id] = ''
 }
 const canSay = computed(() => props.canAnswer && ['duvidas', 'aprovar', 'iniciando', 'trabalhando', 'voce', 'pausada', 'pronta'].includes(m.value.estado) && !m.value.push)
 async function cancel() {
   if (!cancelAsk.value) return (cancelAsk.value = true)
   cancelAsk.value = false
-  if (await act('cancelar')) emit('leave')
+  const id = props.selected
+  if ((await act('cancelar')) && id === props.selected) emit('leave')
 }
 function point() {
   picking.value = !picking.value
   if (picking.value) { tab.value = 'previa'; mock.value = false }
 }
 function picked(el) {
+  if (!picking.value) return // desligou o Apontar antes da resposta
   picking.value = false
   const where = [el.selector?.split(' > ').slice(-2).join(' > '), el.vue || el.component].filter(Boolean).join(', ')
   texto.value = t('At this point ({where}): ', { where }) + texto.value
@@ -183,13 +222,14 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
 </script>
 
 <template>
-  <main v-if="!m" class="main solo ms-home">
+  <main v-if="!m && selected && lendo" class="main solo"><p class="fq-empty-t">{{ t('Reading the sessions…') }}</p></main>
+  <main v-else-if="!m" class="main solo ms-home">
     <section class="ms-hero">
       <h1>{{ t('What do you want done?') }}</h1>
       <form class="ms-box" @submit.prevent="start">
         <textarea v-model="pedido" :aria-label="t('Task')" :placeholder="t('Describe the result. Jarbas clears up its questions before starting.')" maxlength="8000" @keydown="enter($event, start)"></textarea>
         <div class="ms-bar">
-          <label class="ms-pk"><span>{{ t('Project: {name}', { name: base(proj) || '…' }) }}</span><select v-model="proj" :aria-label="t('Project')"><option v-for="p in projetos" :key="p" :value="p">{{ base(p) }}</option></select></label>
+          <label class="ms-pk"><span>{{ t('Project: {name}', { name: nomeProj(proj) || '…' }) }}</span><select v-model="proj" :aria-label="t('Project')" @change="escolheu"><option v-for="p in projetos" :key="p" :value="p">{{ nomeProj(p) }}</option></select></label>
           <label class="ms-pk"><span>{{ t('Up to {n}% of the week', { n: teto }) }}</span><select v-model.number="teto" :aria-label="t('Weekly quota limit')"><option v-for="n in [3, 5, 10, 20, 30]" :key="n" :value="n">{{ n }}%</option></select></label>
           <button type="button" class="ms-pk" @click="emit('settings')">{{ t('Skills by task type') }}</button>
           <button class="ms-snd" :aria-label="t('Start')" :disabled="!canAnswer || busy || !pedido.trim() || !proj"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>
@@ -219,16 +259,16 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
         <button v-for="[k, lb, mv] in TABS" :key="k" type="button" role="tab" :aria-selected="tab === k" :class="{ on: tab === k, mv }" @click="tab = k">{{ lb }}</button>
       </div>
       <div class="ms-r">
-        <span v-if="worked && m.teto">{{ t('used {n}% of {limit}%', { n: m.gasto || 0, limit: m.teto }) }}</span>
+        <span v-if="worked && m.teto">{{ t('used {n}% of {limit}%', { n: (m.gasto || 0).toLocaleString(locale()), limit: m.teto }) }}</span>
         <button v-if="!['pronta', 'cancelada'].includes(m.estado)" type="button" class="btn text sm" :disabled="!canAnswer || busy" @click="cancel" @blur="cancelAsk = false">{{ cancelAsk ? t('Cancel it?') : t('Cancel') }}</button>
         <button v-if="['trabalhando', 'pausada'].includes(m.estado)" type="button" class="btn text sm" :disabled="!canAnswer || busy" @click="act('pausar')">{{ m.estado === 'pausada' ? t('Continue') : t('Pause') }}</button>
-        <button v-if="m.estado === 'pronta' && !m.push" type="button" class="btn rec sm" :disabled="!canAnswer || busy" @click="act('push')">{{ t('Push') }}</button>
+        <button v-if="m.estado === 'pronta' && !m.push && !m.semCommit" type="button" class="btn rec sm" :disabled="!canAnswer || busy" @click="act('push')">{{ t('Push') }}</button>
       </div>
     </header>
 
     <section class="ms-lc" :aria-label="t('Conversation')">
       <div ref="log" class="ms-lg" aria-live="polite">
-        <template v-for="(x, i) in items" :key="i">
+        <template v-for="(x, i) in items" :key="x.key">
           <div v-if="x.card" class="ms-pc">
             <h3>{{ m.estado === 'iniciando' ? t('Starting') : m.estado === 'pronta' ? t('All done') : ['trabalhando', 'voce'].includes(m.estado) ? t('Working') : status(m) }}</h3>
             <ul class="ms-tk" :class="{ still: !RUN.includes(m.estado) }"><li v-for="(e, k) in m.plano.etapas" :key="k" :class="stepClass(k)">{{ e }}</li></ul>
@@ -237,7 +277,7 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
             <p>{{ x.txt }}</p>
             <p v-if="licenca(x.licenca).motivo" class="ms-why">{{ licenca(x.licenca).motivo }}</p>
             <code class="ms-cmd">{{ licenca(x.licenca).o_que }}</code>
-            <div class="ms-op"><button v-for="[k, l] in LICENCA" :key="k" type="button" :class="{ rc: k === 'missao' }" :disabled="!canAnswer || busy" @click="libera(x.licenca, k)">{{ t(l, { name: base(m.projeto) }) }}</button></div>
+            <div v-if="['trabalhando', 'voce', 'pausada'].includes(m.estado)" class="ms-op"><button v-for="[k, l] in LICENCA" :key="k" type="button" :class="{ rc: k === 'missao' }" :disabled="!canAnswer || busy" @click="libera(x.licenca, k)">{{ t(l, { name: base(m.projeto) }) }}</button></div>
           </div>
           <div v-else-if="i === lastAsk" class="ms-ask">
             <Texto :txt="x.txt" />
@@ -266,7 +306,7 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
         </div>
         <div v-if="m.estado === 'erro'" class="ms-ask"><p>{{ m.erro }}</p><div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy" @click="act('tentar')">{{ t('Try again') }}</button></div></div>
         <p v-if="m.estado === 'trabalhando' && m.espera" class="ms-wait">{{ t('Waiting: {why}', { why: m.espera }) }}</p>
-        <p v-if="m.fila && m.estado !== 'voce'" class="ms-wait">{{ t('Your message goes in when the current step ends.') }}</p>
+        <p v-if="m.fila && !['voce', 'cancelada'].includes(m.estado)" class="ms-wait">{{ m.estado === 'pausada' ? t('Your message goes in when you continue.') : m.estado === 'erro' ? t('Your message goes in when you try again.') : t('Your message goes in when the current step ends.') }}</p>
       </div>
       <p v-if="msg" class="ms-err" role="status">{{ msg }}</p>
       <form class="ms-box" @submit.prevent="send">
@@ -279,6 +319,7 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
     </section>
 
     <section class="ms-pv" :aria-label="TABS.find(([k]) => k === tab)?.[1]">
+      <p v-if="msg" class="ms-err ms-ec" role="status">{{ msg }}</p>
       <div class="ms-ur">
         <template v-if="tab === 'previa'">
           <span v-if="verMock" class="ms-ad">{{ got.artefato.aprovado ? t('approved mockup') : t('mockup for you to choose') }}</span>
@@ -287,7 +328,7 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
             <button type="button" :class="{ on: !verMock }" :aria-pressed="!verMock" @click="mock = false"><i v-if="got.testando" class="ms-dot" :title="t('Jarbas is testing')"></i><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M3 9h18M6.5 6.6h.01M9.5 6.6h.01" /></svg>{{ t('Browser') }}</button>
             <button type="button" :class="{ on: verMock }" :aria-pressed="verMock" @click="mock = true; picking = false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l4.5 7.5h-9z" /><rect x="3.5" y="14" width="7" height="7" rx="1" /><circle cx="17" cy="17.5" r="3.5" /></svg>{{ t('Artifact') }}</button>
           </span>
-          <span v-if="got.servidor || verMock" class="ms-sz"><button type="button" :class="{ on: !cel }" :aria-pressed="!cel" @click="cel = false">Mac</button><button type="button" :class="{ on: cel }" :aria-pressed="cel" @click="cel = true">iPhone</button></span>
+          <span v-if="verMock || (got.servidor && !testando)" class="ms-sz"><button type="button" :class="{ on: !cel }" :aria-pressed="!cel" @click="cel = false">Mac</button><button type="button" :class="{ on: cel }" :aria-pressed="cel" @click="cel = true">iPhone</button></span>
         </template>
         <span v-else>{{ head }}</span>
       </div>
@@ -296,14 +337,16 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
           <iframe v-if="verMock" :key="got.artefato.v" class="ms-fr" :class="{ cel }" :src="`/api/missao/${m.id}/artefato?v=${got.artefato.v}`" sandbox="allow-scripts allow-forms" :title="t('Artifact')"></iframe>
           <iframe v-else-if="emFrame" class="ms-fr" :class="{ cel }" :src="got.servidor.url" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals" :title="t('Preview of {name}', { name: got.servidor.name })"></iframe>
           <TelaViva v-else-if="got.servidor" :server="got.servidor.name" :missao="m.id" :testando="testando" :cel="cel" :picking="picking" :can-answer="canAnswer" @pick="picked" />
-          <div v-else class="ms-em"><template v-if="m.estado === 'iniciando'"><span class="ms-ring big" aria-hidden="true"></span>{{ t('Starting') }}</template><template v-else-if="m.estado === 'trabalhando'"><span class="ms-ring big" aria-hidden="true"></span>{{ t('Building the first preview') }}</template><template v-else>{{ t('The screen shows up here as soon as it exists') }}</template></div>
+          <div v-else class="ms-em"><template v-if="m.estado === 'iniciando'"><span class="ms-ring big" aria-hidden="true"></span>{{ t('Starting') }}</template><template v-else-if="m.estado === 'trabalhando'"><span class="ms-ring big" aria-hidden="true"></span>{{ t('Building the first preview') }}</template><template v-else>{{ m.estado === 'cancelada' ? t('Cancelled') : t('The screen shows up here as soon as it exists') }}</template></div>
         </template>
         <template v-else-if="tab === 'terminal'">
           <div v-if="worked && screen.length" ref="term" class="ms-trm"><div v-for="(l, i) in screen" :key="i" :class="{ dim: l.dim }">{{ l.t || ' ' }}</div></div>
-          <div v-else class="ms-em">{{ !worked ? t('The terminal opens when you approve') : termErr || t('Reading the terminal…') }}</div>
+          <div v-else-if="m.estado === 'iniciando'" class="ms-em"><span class="ms-ring big" aria-hidden="true"></span>{{ t('Starting') }}</div>
+          <div v-else class="ms-em">{{ !worked ? (m.estado === 'erro' ? t('Stopped by an error') : m.estado === 'cancelada' ? t('Cancelled') : t('The terminal opens when you approve')) : termErr || t('Reading the terminal…') }}</div>
         </template>
         <template v-else-if="tab === 'mudancas'">
           <div v-if="got.arquivos.length" class="ms-df"><div v-for="a in got.arquivos" :key="a.nome"><b>{{ a.nome }}</b><span>{{ a.novo ? t('new') : a.mais === null ? t('binary') : [a.mais && '+' + a.mais, a.menos && '-' + a.menos].filter(Boolean).join(' ') }}</span></div></div>
+          <div v-else-if="m.estado === 'iniciando'" class="ms-em"><span class="ms-ring big" aria-hidden="true"></span>{{ t('Starting') }}</div>
           <div v-else class="ms-em">{{ t('No file changed') }}</div>
         </template>
       </div>
@@ -321,12 +364,15 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
 .ms-box textarea::placeholder { color: var(--muted); }
 .ms-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .ms-pk { position: relative; display: inline-flex; align-items: center; height: 36px; padding: 0 13px; border: 1px solid var(--line); border-radius: 18px; background: none; color: var(--body); font-size: 14px; cursor: pointer; }
+label.ms-pk { max-width: 100%; box-sizing: border-box; }
+label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ms-pk.on { border-color: var(--orange); color: var(--ink); }
 .ms-pk select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
 .ms-pk:focus-within, .ms-pk:focus-visible, .ms-snd:focus-visible, .ms-tb button:focus-visible, .ms-gr button:focus-visible, .ms-sz button:focus-visible, .ms-op button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .ms-snd { margin-left: auto; width: 42px; height: 42px; border: 0; border-radius: 50%; background: var(--orange); color: #0b0a0b; display: grid; place-items: center; cursor: pointer; }
 .ms-snd:disabled { opacity: .45; cursor: default; }
-.ms-err { margin: 12px 6px; color: var(--err); font-size: 14px; }
+.ms-err { margin: 12px 6px; color: var(--err); font-size: 14px; overflow-wrap: anywhere; }
+.ms-ec { display: none; } /* estreito, fora da Conversa: o erro do cabeçalho (Dar push, Pausar) aparece no painel aberto */
 .ms-list { max-width: 1060px; margin: 72px auto 0; }
 .ms-list h2 { font-size: 17px; font-weight: 500; margin: 0 0 14px; }
 .ms-gr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 20px; }
@@ -337,7 +383,7 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
 .ms-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--orange); }
 
 .ms-ws { position: fixed; inset: 0; z-index: 50; background: var(--paper); display: grid; grid-template: 56px minmax(0, 1fr) / 400px minmax(0, 1fr); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
-.ms-wt { grid-column: 1 / -1; display: grid; grid-template-columns: 400px 1fr auto; align-items: center; padding-right: 14px; }
+.ms-wt { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 400px) minmax(max-content, 1fr) max-content; align-items: center; padding-right: 14px; }
 .ms-l { display: flex; align-items: center; gap: 10px; padding-left: 12px; min-width: 0; }
 .ms-l h1 { margin: 0; font-size: 16px; line-height: 22px; letter-spacing: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ms-l .close { width: 36px; height: 36px; margin: 0; flex: none; }
@@ -346,7 +392,7 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
 .ms-tb .on { background: var(--line); color: var(--ink); }
 .ms-tb .mv { display: none; }
 .ms-r { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
-.ms-r .btn { white-space: nowrap; }
+.ms-r { white-space: nowrap; }
 .ms-lc { display: flex; flex-direction: column; min-height: 0; padding: 0 14px 14px; }
 .ms-lg { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 16px; padding: 12px 6px 18px; }
 .ms-lg > * { animation: ms-in .3s; flex: none; }
@@ -355,19 +401,19 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
 .ms-ask { border: 1px solid var(--orange); border-radius: 16px; padding: 16px 18px; background: var(--tint); }
 .ms-ask p { margin: 0; }
 .ms-op { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
-.ms-op button { text-align: left; padding: 11px 14px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--ink); font-size: 15px; cursor: pointer; }
+.ms-op button { text-align: left; padding: 11px 14px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--ink); font-size: 15px; cursor: pointer; overflow-wrap: anywhere; }
 .ms-op button:hover, .ms-op .rc { border-color: var(--orange); }
 .ms-op .rc { background: var(--tint-2); }
 .ms-think { display: flex; gap: 11px; align-items: center; font-size: 15px; color: var(--body); }
-.ms-wait { margin: 0; font-size: 13px; line-height: 19px; color: var(--muted); }
+.ms-wait { margin: 0; font-size: 13px; line-height: 19px; color: var(--muted); overflow-wrap: anywhere; }
 .ms-pc { border: 1px solid var(--line); border-radius: 16px; padding: 16px; background: var(--card); font-size: 14px; line-height: 20px; }
 .ms-pc h3 { margin: 0 0 10px; font-size: 16px; font-weight: 500; }
 .ms-pc ol, .ms-pc ul { margin: 0; padding: 0; list-style: none; }
-.ms-pc li { padding: 5px 0; color: var(--body); }
+.ms-pc li { padding: 5px 0; color: var(--body); overflow-wrap: anywhere; }
 .ms-pc dl { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 6px 10px; margin: 0 0 12px; }
 .ms-pc dt { color: var(--muted); } .ms-pc dd { margin: 0; overflow-wrap: anywhere; }
 .ms-f { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-.ms-tk li { display: grid; grid-template-columns: 18px 1fr; gap: 10px; align-items: center; }
+.ms-tk li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: center; overflow-wrap: anywhere; }
 .ms-tk li::before { content: ''; width: 9px; height: 9px; margin: auto; border-radius: 50%; border: 1.5px solid var(--quiet); box-sizing: border-box; }
 .ms-tk .ok::before { background: var(--ink); border-color: var(--ink); }
 .ms-tk .now { color: var(--ink); font-weight: 500; }
@@ -408,7 +454,7 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
   .ms-tb { grid-row: 2; grid-column: 1 / -1; padding-left: 10px; }
   .ms-tb button { flex: 1; padding: 0 6px; height: 40px; } .ms-tb .mv { display: block; }
   .ms-lc, .ms-pv { grid-row: 2; grid-column: 1; }
-  .ms-pv { margin: 0 10px 10px; }
+  .ms-pv { margin: 0 10px 10px; } .ms-ec { display: block; margin: 12px 14px; }
   .ms-ws.c .ms-pv, .ms-ws:not(.c) .ms-lc, .ms-sz:not(.ms-vw) { display: none; }
   .ms-ur { padding: 4px 6px 4px 14px; } .ms-vw button { height: 40px; }
 }

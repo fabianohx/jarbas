@@ -79,13 +79,13 @@ onBeforeUnmount(() => { loop++; clearTimeout(timer) })
   <div ref="box" class="tv" :class="{ cel: cel && !testando, picking }">
     <div v-if="shot" class="tv-i">
       <img ref="img" :src="shot.src" :alt="t('Preview of {name}', { name: server })" draggable="false" @click="click" @wheel="wheel" />
-      <p v-if="olhando" class="tv-msg tv-look" role="status"><span class="ms-ring" aria-hidden="true"></span>{{ t('Looking at the point…') }}</p>
+      <p v-if="olhando || err" class="tv-msg tv-look" role="status"><span v-if="olhando" class="ms-ring" aria-hidden="true"></span>{{ olhando ? t('Looking at the point…') : err }}</p>
+      <div v-if="testando" class="tv-did" role="status">{{ testando.txt }}</div>
     </div>
+    <p v-else-if="err" class="tv-msg" role="status">{{ err }}</p>
+    <p v-else class="tv-msg"><span class="ms-ring" aria-hidden="true"></span>{{ t('Opening the preview') }}</p>
     <svg v-if="shot && testando?.at" class="tv-cur" :style="{ left: (testando.at[0] / shot.w) * 100 + '%', top: (testando.at[1] / shot.w) * 100 + 'cqw' }" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8-6 1.6L10 19z" fill="#ff5900" stroke="#0b0a0b" stroke-width="1.4" /></svg>
-    <p v-if="err && !olhando" class="tv-msg" role="status">{{ err }}</p>
-    <p v-else-if="!shot" class="tv-msg"><span class="ms-ring" aria-hidden="true"></span>{{ t('Opening the preview') }}</p>
   </div>
-  <div v-if="shot && testando" class="tv-did" role="status">{{ testando.txt }}</div>
   </div>
 </template>
 

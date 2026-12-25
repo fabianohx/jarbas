@@ -127,7 +127,7 @@ export default {
   'New sessions join at': 'Sessão nova entra em',
   'Level for new sessions': 'Nível de sessão nova',
   'Resume after a connection error': 'Retomar depois de erro de conexão',
-  'Applies to Notify and Act. When Claude’s reply drops midway, types “continua” in the session. Up to 3 times in 30 min; then it notifies you. Usage limit and login stay with you.': 'Vale em Avisa e Age. Quando a resposta do Claude cai no meio, digita “continua” na sessão. Até 3 vezes em 30 min; depois avisa você. Limite de uso e login ficam com você.',
+  'Applies to Watch and Act. When Claude’s reply drops midway, types “continua” in the session. Up to 3 times in 30 min; then it notifies you. Usage limit and login stay with you.': 'Vale em Observa e Age. Quando a resposta do Claude cai no meio, digita “continua” na sessão. Até 3 vezes em 30 min; depois avisa você. Limite de uso e login ficam com você.',
   'Ignored folders': 'Pastas ignoradas',
   'override any level': 'vencem qualquer nível',
   'Stop ignoring {label}': 'Parar de ignorar {label}',

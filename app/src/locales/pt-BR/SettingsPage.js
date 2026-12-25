@@ -53,7 +53,7 @@ export default {
   'Nudges in a row with no progress toward the goal.': 'Empurrões seguidos sem o objetivo andar.',
   'Nudges with no progress': 'Empurrões sem avanço',
   'Send “continue” on its own': 'Mandar “continua” sozinho',
-  'When Claude’s reply drops midway, in Notify and Act. Usage limits and login stay with you.': 'Quando a resposta do Claude cai no meio, em Avisa e Age. Limite de uso e login ficam com você.',
+  'When Claude’s reply drops midway, in Watch and Act. Usage limits and login stay with you.': 'Quando a resposta do Claude cai no meio, em Observa e Age. Limite de uso e login ficam com você.',
   'Wait before each attempt': 'Espera antes de cada tentativa',
   '1st, 2nd and 3rd, in seconds. After that, it is up to you.': '1ª, 2ª e 3ª, em segundos. Depois disso, fica com você.',
   'Wait before attempt {n}, in seconds': 'Espera antes da tentativa {n}, em segundos',

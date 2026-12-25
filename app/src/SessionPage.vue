@@ -1,6 +1,10 @@
+<script>
+const rascunhos = new Map() // sessão → texto que você mexeu e ainda não mandou: sobrevive a sair desta tela
+</script>
+
 <script setup>
 // Tela da sessão: o terminal agora, as últimas ações, o objetivo e botões para a sessão andar.
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GoalPanel from './GoalPanel.vue'
 import RulesPanel from './RulesPanel.vue'
 import DePertoDialog from './DePertoDialog.vue'
@@ -25,7 +29,25 @@ const loadErr = ref('')
 const pane = ref('agora') // no celular: agora | acoes | objetivo
 const allActions = ref(false)
 const note = ref('')
-const draft = ref(null) // texto que vai para a sessão, visto antes de mandar
+const draft = ref(rascunhos.get(props.session.sessionId) ?? null) // texto que vai para a sessão, visto antes de mandar
+const draftEl = ref(null)
+let pronto = '' // o texto como ele chegou: sem mudança sua, não há o que guardar
+watch(draft, (v) => {
+  if (v?.trim() && v !== pronto) rascunhos.set(props.session.sessionId, v)
+  else rascunhos.delete(props.session.sessionId)
+}, { flush: 'sync' })
+function escrever(text) {
+  const seu = rascunhos.has(props.session.sessionId) // juntou com o que você já tinha escrito
+  pronto = seu ? '' : text
+  draft.value = text
+  return mostrar()
+}
+async function mostrar() {
+  pane.value = 'agora' // no celular a caixa mora nesta parte, abaixo do terminal
+  await nextTick()
+  draftEl.value?.focus({ preventScroll: true })
+  draftEl.value?.scrollIntoView({ block: 'center' })
+}
 const sending = ref(false)
 const sentOk = ref('')
 const termEl = ref(null)
@@ -46,7 +68,7 @@ function poll() {
 }
 onMounted(poll)
 onBeforeUnmount(() => { clearTimeout(timer); stopTyping() })
-watch(() => props.session.sessionId, () => { stopTyping(); view.value = null; draft.value = null; note.value = ''; sentOk.value = ''; poll() })
+watch(() => props.session.sessionId, () => { stopTyping(); view.value = null; pronto = ''; draft.value = rascunhos.get(props.session.sessionId) ?? null; note.value = ''; sentOk.value = ''; poll() })
 
 // Modo teclado: só existe nesta tela e só enquanto ligado. Cada tecla vai para o terminal da sessão; nada é guardado.
 const typing = ref(false)
@@ -62,6 +84,7 @@ function startTyping() {
   placeBar()
   fastPoll()
 }
+const aoFim = () => requestAnimationFrame(() => { if (termEl.value) termEl.value.scrollTop = termEl.value.scrollHeight })
 function placeBar() { // no iPhone a barra de teclas fica logo acima do teclado
   const vv = window.visualViewport
   if (vv) document.documentElement.style.setProperty('--kb', `${Math.max(0, window.innerHeight - vv.height - vv.offsetTop)}px`)
@@ -84,6 +107,7 @@ async function fastPoll() { // tela a cada 0,3 s só com o modo ligado e a aba v
   fast = setTimeout(fastPoll, 300)
 }
 function queue(op) {
+  aoFim() // digitou: volta para a linha em que está escrevendo
   const last = outbox[outbox.length - 1]
   if (op.text && last?.text !== undefined && (last.text + op.text).length <= 500) last.text += op.text
   else outbox.push(op)
@@ -116,21 +140,24 @@ function onInput(e) {
   e.target.value = ''
   for (let i = 0; i < t.length; i += 500) queue({ text: t.slice(i, i + 500) })
 }
-watch(typing, () => requestAnimationFrame(() => { if (termEl.value) termEl.value.scrollTop = termEl.value.scrollHeight }))
+watch(typing, aoFim)
 const KEYBAR = [['esc', 'Esc'], ['tab', 'Tab'], ['btab', '⇧Tab'], ['up', '↑'], ['down', '↓'], ['ctrl-c', '⌃C'], ['enter', 'Enter ⏎']]
 const caretAt = computed(() => { // a linha da caixa de digitação do Claude, para o cursor laranja
   const s = view.value?.screen || []
   for (let i = s.length - 1; i >= 0; i--) if (/^\s*❯/.test(s[i].t)) return i
   return -1
 })
-watch(() => view.value?.screen?.length, () => requestAnimationFrame(() => { if (termEl.value) termEl.value.scrollTop = termEl.value.scrollHeight }))
+// abre no fim e segue nele; quem rolou para cima para ler fica onde está
+watch([termEl, () => view.value?.screen], ([el], [antes]) => {
+  if (el && (el !== antes || el.scrollHeight - el.scrollTop - el.clientHeight < 80)) requestAnimationFrame(() => { el.scrollTop = el.scrollHeight })
+})
 
 const actions = computed(() => (view.value?.actions || []).slice(0, allActions.value ? 40 : 10))
 const busy = computed(() => props.session.state === 'trabalhando')
 const askOpen = computed(() => props.pending?.source === 'ask')
 const why = computed(() => {
   if (!props.canAnswer) return t('Only the owner of this machine can send from the app.')
-  if (props.session.scope !== 'atua') return t('Jarbas ignores this session. Pick Watch or Act below to bring it back.')
+  if (props.session.scope !== 'atua') return t('Jarbas ignores this session. Pick Watch or Act at the top to bring it back.')
   if (busy.value) return t('The shortcuts come back when the session stops.')
   if (askOpen.value) return t('An options dialog is open. Answer it first.')
   return ''
@@ -157,17 +184,20 @@ const nudges = computed(() => {
 
 async function send(text) {
   if (!text?.trim() || sending.value) return
+  const id = props.session.sessionId
   sending.value = true
   note.value = ''
   try {
     if (['texto', 'proximo', 'circulo', 'contexto', 'fechamento'].includes(props.pending?.source)) await post('/api/answer', { sessionId: props.session.sessionId, since: props.pending.since, text })
     else await post('/api/nudge', { sessionId: props.session.sessionId, text })
+    rascunhos.delete(id)
+    if (props.session.sessionId !== id) return // você já abriu outra: o que está na tela é dela
     draft.value = null
     sentOk.value = t('Sent to the session.')
     setTimeout(() => (sentOk.value = ''), 8000)
     load()
   } catch (e) {
-    note.value = e.message
+    if (props.session.sessionId === id) note.value = e.message
   } finally {
     sending.value = false
   }
@@ -229,7 +259,7 @@ function pickPerto() { modeOpen.value = false; pertoOpen.value = true }
 const modeWrap = ref(null)
 const menuTop = ref(0) // no celular o menu é fixo na largura da tela, logo abaixo do botão (o topo quebra em linhas)
 const closeMode = (e) => { if (!modeWrap.value?.contains(e.target)) modeOpen.value = false }
-const escMode = (e) => { if (e.key === 'Escape') modeOpen.value = false }
+const escMode = (e) => { if (e.key === 'Escape') { modeOpen.value = false; e.preventDefault() } } // preventDefault: o Esc não fecha também a sessão
 function toggleMode() {
   menuTop.value = modeWrap.value.getBoundingClientRect().bottom + 8
   modeOpen.value = !modeOpen.value
@@ -273,7 +303,7 @@ const full = ref(false)
 function tapTerm() {
   if (narrow.matches && !full.value) {
     full.value = true
-    requestAnimationFrame(() => { if (termEl.value) termEl.value.scrollTop = termEl.value.scrollHeight })
+    aoFim()
     return
   }
   typing.value ? keyIn.value?.focus() : startTyping()
@@ -308,7 +338,7 @@ onMounted(() => {
   termRo.observe(termEl.value)
 })
 onBeforeUnmount(() => termRo?.disconnect())
-watch(autoSize, () => requestAnimationFrame(() => { if (termEl.value) termEl.value.scrollTop = termEl.value.scrollHeight }))
+watch(() => termLook.value.tam || autoSize.value, aoFim)
 // Com outro tamanho cabem mais ou menos colunas do que o terminal tem: o traço e o vão das linhas alinhadas à direita
 // esticam ou encolhem até a borda, e o texto que não cabe quebra embaixo do próprio texto, não na margem.
 const lines = computed(() => {
@@ -334,8 +364,13 @@ const termVars = computed(() => {
 // tabela ou caixa desenhada: quebrar a linha desmonta o desenho; essas linhas rolam para o lado
 const BOX = /^\s*[│┃┌┐└┘├┤┬┴┼]/ // só quem começa com a borda: a barra de status usa │ como separador
 const closeLook = (e) => { if (!e.target.closest('.term-look, .term-aa')) lookOpen.value = false }
-watch(lookOpen, (o) => (o ? document.addEventListener('pointerdown', closeLook) : document.removeEventListener('pointerdown', closeLook)))
-onBeforeUnmount(() => document.removeEventListener('pointerdown', closeLook))
+const escLook = (e) => { if (e.key === 'Escape') { lookOpen.value = false; e.preventDefault() } }
+watch(lookOpen, (o) => {
+  const f = o ? 'addEventListener' : 'removeEventListener'
+  document[f]('pointerdown', closeLook)
+  document[f]('keydown', escLook)
+})
+onBeforeUnmount(() => { document.removeEventListener('pointerdown', closeLook); document.removeEventListener('keydown', escLook) })
 const bump = (d) => { const cur = termLook.value.tam || Math.round(autoSize.value); termLook.value.tam = Math.min(20, Math.max(8, cur + d)) }
 const PROPOSAL = ['texto', 'proximo', 'circulo', 'contexto', 'fechamento']
 // Acompanhar de perto: o diálogo liga/ajusta; a faixa mostra o que falta e para na hora
@@ -416,8 +451,8 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
           <p class="you-q">{{ pending.question }}<small v-if="PROPOSAL.includes(pending.source) && pending.proposal" class="mono">{{ t('Jarbas proposes: “{text}”', { text: pending.proposal }) }}</small><small v-else-if="pending.context" class="mono">{{ pending.context }}</small></p>
           <span class="you-acts">
             <template v-if="pending.proposal && PROPOSAL.includes(pending.source)">
-              <button type="button" class="btn rec" :disabled="!!why || sending" :title="why" @click="send(pending.proposal)">{{ t('Send') }}</button>
-              <button type="button" class="btn ghost" :disabled="!!why || sending" @click="draft = pending.proposal">{{ t('Edit') }}</button>
+              <button v-if="draft === null" type="button" class="btn rec" :disabled="!!why || sending" :title="why" @click="send(pending.proposal)">{{ t('Send') }}</button>
+              <button type="button" class="btn ghost" :disabled="!!why || sending" @click="draft === null ? escrever(pending.proposal) : mostrar()">{{ t('Edit') }}</button>
             </template>
             <button v-else type="button" class="btn rec" @click="emit('explain', pending)">{{ t('Answer') }}</button>
           </span>
@@ -443,7 +478,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
             <button type="button" class="term-btn term-aa" :aria-expanded="lookOpen" :aria-label="t('Terminal appearance')" :title="t('Terminal appearance')" @click="lookOpen = !lookOpen">
               <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.4" fill="none" stroke="currentColor" stroke-width="1.3" /><path d="M8 1.6a6.4 6.4 0 0 1 0 12.8z" fill="currentColor" /></svg>
             </button>
-            <div v-if="lookOpen" class="term-look" role="dialog" :aria-label="t('Terminal appearance')" @keydown.esc="lookOpen = false">
+            <div v-if="lookOpen" class="term-look" role="dialog" :aria-label="t('Terminal appearance')">
               <span class="tl-lab">{{ t('Theme') }}</span>
               <div class="tl-themes">
                 <button v-for="[k, lb, bg, fg, ac] in TERM_THEMES" :key="k" type="button" :aria-pressed="termLook.tema === k" :style="{ background: bg, color: fg }" @click="termLook.tema = k">
@@ -517,7 +552,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
           <section class="block nudges" aria-labelledby="sp-move">
             <h3 id="sp-move" class="eyebrow">{{ t('Get it moving') }}</h3>
             <form v-if="draft !== null" class="goal-edit" @submit.prevent="send(draft)">
-              <textarea v-model="draft" rows="4" maxlength="2000" :aria-label="t('Text for the session')"></textarea>
+              <textarea ref="draftEl" v-model="draft" rows="4" maxlength="2000" :aria-label="t('Text for the session')"></textarea>
               <div class="goal-edit-actions">
                 <button type="submit" class="btn rec" :disabled="!draft.trim() || !!why || sending">{{ sending ? t('Sending…') : t('Send') }}</button>
                 <button type="button" class="btn text" @click="draft = null">{{ t('Cancel') }}</button>
@@ -525,7 +560,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
             </form>
             <template v-else>
               <div class="chips">
-                <button v-for="n in nudges" :key="n.key" type="button" class="chip-btn" :disabled="!!why" :title="n.hint" @click="draft = n.text">{{ n.title }}</button>
+                <button v-for="n in nudges" :key="n.key" type="button" class="chip-btn" :disabled="!!why" :title="n.hint" @click="escrever(n.text)">{{ n.title }}</button>
                 <button type="button" class="chip-btn" :disabled="!canAnswer || validation?.status === 'rodando'" :title="view?.browserOn === false ? t('Turn on the Jarbas extension in Chrome to use this') : t('Opens the session’s app in Chrome, checks the goal and brings back a screenshot')" @click="validateNow">{{ t('Validate in the browser') }}</button>
               </div>
             </template>
@@ -544,7 +579,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
             </ul>
             <p v-if="validation.error" class="mono note err">{{ validation.error }}</p>
             <img v-if="shotImg && validation.shot" :src="'data:image/jpeg;base64,' + shotImg" :alt="t('Screenshot of the validated screen')" class="valid-shot" />
-            <button v-if="validation.problemas?.length" type="button" class="btn text" :disabled="!!why" :title="why" @click="draft = problemsText(validation)">{{ t('Send the problems to the session') }}</button>
+            <button v-if="validation.problemas?.length" type="button" class="btn text" :disabled="!!why" :title="why" @click="escrever(draft?.trim() ? `${draft}\n\n${problemsText(validation)}` : problemsText(validation))">{{ t('Send the problems to the session') }}</button>
           </section>
         </div>
 

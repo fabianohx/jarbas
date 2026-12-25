@@ -83,7 +83,7 @@ async function run() {
 function onAreaKey(e) {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); plan() }
 }
-const onKey = (e) => { if (e.key === 'Escape') emit('close') }
+const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); emit('close') } } // preventDefault: não fecha também a sessão de trás
 onMounted(() => { document.addEventListener('keydown', onKey); nextTick(() => area.value?.focus()) })
 onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 </script>

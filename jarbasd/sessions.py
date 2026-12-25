@@ -5,10 +5,13 @@ import re
 import subprocess
 from pathlib import Path
 
+from . import i18n
+
 PROJECTS_DIR = Path(os.environ.get("JARBAS_PROJECTS", Path.home() / ".claude" / "projects"))
 STATUS_DIR = Path.home() / ".claude" / "sessions"
 TAIL_BYTES = 1_500_000  # o fim do transcript basta: só interessa o último turno
 TAIL_MAX = 24_000_000  # sem mensagem nenhuma na janela (compactação e registros internos enchem o fim): amplia até aqui
+PROMPTS_MAX = 96_000_000  # um turno só, com muitos prints, já passou de 70 MB; esta leitura é uma por parada da missão
 SELF_NAMES = {n for n in os.environ.get("JARBAS_SELF", "jarbas").split(",") if n}
 HIDDEN_PIDS = set()  # os `claude -p` dos bots: aparecem em `claude agents` como sessão, mas são do Jarbas
 
@@ -64,18 +67,22 @@ def _tail_entries(path, tail=None):
             continue
 
 
+# avisos e comandos do Claude Code vêm entre etiquetas com hífen (<task-notification>, <command-name>); "<button> sumiu" é você, e a colagem também
+NAO_DIGITADO = re.compile(r"\s*<(?!pasted_content\b)[a-z]+[-_]")
+
+
 def _is_real_prompt(entry):
     """Mensagem digitada pelo usuário (não meta, não resultado de ferramenta, não comando)."""
     if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain") or entry.get("isCompactSummary"):
         return False  # o resumo da compactação não é pedido seu: o turno de antes continua valendo
     content = entry.get("message", {}).get("content")
     if isinstance(content, str):
-        return bool(content.strip()) and not content.lstrip().startswith("<")
+        return bool(content.strip()) and not NAO_DIGITADO.match(content)
     if isinstance(content, list):
         if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
             return False
         texts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
-        return any(t.strip() and not t.lstrip().startswith("<") for t in texts)
+        return any(t.strip() and not NAO_DIGITADO.match(t) for t in texts)
     return False
 
 
@@ -112,11 +119,15 @@ def agent_messages(text):
     return out
 
 
+COLADO = re.compile(r"<pasted_content[^>]*>\s*(.*?)\s*</pasted_content[^>]*>", re.S)
+
+
 def _prompt_text(entry):
+    """O que foi digitado. A colagem fica marcada, do começo ao fim: quem lê precisa saber que aquilo você colou, não escreveu."""
     content = entry.get("message", {}).get("content")
-    if isinstance(content, str):
-        return content.strip()
-    return "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text").strip()
+    if not isinstance(content, str):
+        content = "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return COLADO.sub(lambda c: f"{i18n.t('(pasted)')} «{c[1]}»", content).strip()
 
 
 ARTIFACT_URL = re.compile(r"Published (\S+) at (https://claude\.ai/(?:code/)?artifact/[\w-]+)")
@@ -187,6 +198,34 @@ def _read_turn(path, tail):
     return {"text": last_text, "at": last_at, "ask": open_asks[-1] if open_asks else None,
             "prompt": prompt, "work": work[:-1] if work and work[-1] == last_text else work, "apiError": api_error,
             "artifact": artifact, "startedAt": started, "tool": tool}
+
+
+def prompts_since(session_id, since):
+    """Tudo o que foi digitado na sessão depois de `since`, em ordem: [(quando, texto)]. Inclui o que ela recebeu no meio de um turno,
+    que o Claude Code grava como anexo e não como mensagem."""
+    path = transcript_path(session_id)
+    if not path:
+        return []
+    tail = TAIL_BYTES
+    while True:
+        entries = [e for e in _tail_entries(path, tail) if e.get("timestamp")]
+        if (entries and entries[0]["timestamp"] <= since) or tail >= PROMPTS_MAX or tail >= os.path.getsize(path):
+            break
+        tail *= 4
+    out = []
+    for e in entries:
+        a = e.get("attachment") or {}
+        if e["timestamp"] <= since:
+            continue
+        if _is_real_prompt(e):
+            text = _prompt_text(e)
+        elif a.get("type") == "queued_command" and (a.get("origin") or {}).get("kind") == "human" and not e.get("isSidechain"):
+            text = _prompt_text({"message": {"content": a.get("prompt") or ""}})
+        else:
+            continue
+        if text and not NAO_DIGITADO.match(text) and not text.startswith("[Request interrupted") and not from_agent(text):
+            out.append((e["timestamp"], text))
+    return out
 
 
 def turn_since(turn):

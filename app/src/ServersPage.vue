@@ -40,8 +40,11 @@ const groups = computed(() => {
 })
 const cur = computed(() => data.value?.servers.find((s) => s.name === props.selected) ?? null)
 
-async function bind(server, sessionId) {
-  try { data.value = await post('/api/servers/bind', { server, sessionId }) } catch (e) { msg.value = { err: true, text: e.message } }
+async function bind(server, sessionId, el) {
+  try { data.value = await post('/api/servers/bind', { server, sessionId }) } catch (e) {
+    msg.value = { err: true, text: e.message }
+    if (el) el.value = '' // não vinculou: o seletor não pode ficar na sessão escolhida
+  }
 }
 
 // ---- tela ao vivo ----
@@ -113,7 +116,7 @@ function start() {
   size.value = null
   if (props.selected) run(loopId)
 }
-watch(() => props.selected, start)
+watch(() => props.selected, () => { msg.value = null; start() }) // o recado era do servidor de antes
 
 const pointAt = (cx, cy) => {
   const r = img.value.getBoundingClientRect()
@@ -200,6 +203,7 @@ const arts = ref([])
 const sid = ref('')
 const sending = ref(false)
 const showWhat = ref(false)
+const aoWhat = ({ el }) => { el.parentElement.scrollTop = el.offsetTop - el.parentElement.offsetTop } // abre à vista, na parte que rola
 // os erros da aba vão no pedido: lidos ao ligar o Selecionar, enquanto você mira (a 1ª leitura liga o depurador e demora)
 const pageErrors = ref(null)
 watch(picking, (on) => {
@@ -254,13 +258,14 @@ function onPaste(e) {
 async function send() {
   if (!canSend.value) return
   sending.value = true
+  const onde = props.selected
   try {
     const pts = await Promise.all(points.value.map(async (p) => ({ text: p.text.trim(), element: p.pick.element, ponto: await flatten(shotOf(p), p.strokes) })))
     const last = points.value[points.value.length - 1].pick
     const refBody = refAtt.value?.artifact ? { artifact: refAtt.value.artifact } : refAtt.value?.image ? { image: refAtt.value.image } : undefined
-    const r = await post('/api/pedido', { server: props.selected, url: points.value[0].pick.url, sessionId: sid.value || undefined,
+    const r = await post('/api/pedido', { server: onde, url: points.value[0].pick.url, sessionId: sid.value || undefined,
       points: pts, tela: last.shots.tela, errors: errors.value, ref: refBody })
-    msg.value = { text: r.queued ? t('{session} is working: I will send it when it stops.', { session: r.session }) : t('Sent to {session}. I will let you know when it is ready to check.', { session: r.session }) }
+    if (props.selected === onde) msg.value = { text: r.queued ? t('{session} is working: I will send it when it stops.', { session: r.session }) : t('Sent to {session}. I will let you know when it is ready to check.', { session: r.session }) }
     picking.value = false
     cancel()
     load()
@@ -289,7 +294,12 @@ const judging = ref(false)
 const printUrl = (n) => (n ? `/api/pedidos/print/${encodeURIComponent(n)}` : null)
 const tabName = (t) => { const w = (t || '').trim(); return w.length > 24 ? w.slice(0, 23).trimEnd() + '…' : w }
 const minutes = (e) => (e.doneAt && e.sentAt ? Math.max(1, Math.round((e.doneAt - e.sentAt) / 60)) : null)
-watch(() => props.pedido, () => { cmpPt.value = 0; slide.value = 50; again.value = '' })
+watch(() => props.pedido, () => { msg.value = null; cmpPt.value = 0; slide.value = 50; again.value = '' })
+watch(() => [ped.value?.id, ped.value?.status], ([id, st], [antesId, antes]) => {
+  if (id !== antesId || antes !== 'fila' || st === antes) return
+  msg.value = null // "mando quando ela parar" já não vale
+})
+watch(() => ped.value?.naoFoi && ped.value.falta, (f) => { if (f && !again.value) again.value = f }, { immediate: true }) // o que não entrou volta para o campo
 async function verdict(ok) {
   if (!ped.value || judging.value || (!ok && !again.value.trim())) return
   judging.value = true
@@ -356,7 +366,7 @@ onBeforeUnmount(() => {
               {{ s.suggest[0] ? t('Looks like it belongs to session {name}.', { name: s.suggest[0].name }) : t('Choose the session that receives its requests.') }}
               <div class="row">
                 <button v-if="s.suggest[0]" type="button" class="sb p" @click="bind(s.name, s.suggest[0].sessionId)">{{ t('Link') }}</button>
-                <select :aria-label="t('Choose the session')" @change="(e) => e.target.value && bind(s.name, e.target.value)">
+                <select :aria-label="t('Choose the session')" @change="(e) => e.target.value && bind(s.name, e.target.value, e.target)">
                   <option value="">{{ s.suggest[0] ? t('Choose another') : t('Choose a session…') }}</option>
                   <option v-for="x in data.sessions" :key="x.sessionId" :value="x.sessionId">{{ x.name }}</option>
                 </select>
@@ -442,11 +452,11 @@ onBeforeUnmount(() => {
                 </div>
               </template>
             </div>
-          </div>
-          <div v-if="showWhat" class="what mono">
-            <div>{{ t('Screen: {url}', { url: points[0].pick.url }) }}</div>
-            <div v-for="(p, i) in points" :key="i">{{ i + 1 }}) {{ p.pick.element.selector }}<template v-if="p.pick.element.text"> “{{ p.pick.element.text }}”</template></div>
-            <div>{{ t('+ a screenshot of each point (with the markings) and of the screen, saved on the Mac') }}</div>
+            <div v-if="showWhat" class="what mono" @vue:mounted="aoWhat">
+              <div>{{ t('Screen: {url}', { url: points[0].pick.url }) }}</div>
+              <div v-for="(p, i) in points" :key="i">{{ i + 1 }}) {{ p.pick.element.selector }}<template v-if="p.pick.element.text"> “{{ p.pick.element.text }}”</template></div>
+              <div>{{ t('+ a screenshot of each point (with the markings) and of the screen, saved on the Mac') }}</div>
+            </div>
           </div>
           <div class="sh-f">
             <div class="to">{{ t('Goes to') }}
@@ -465,7 +475,10 @@ onBeforeUnmount(() => {
         </div>
       </template>
       <div v-else-if="pedido" class="cmp">
-        <p v-if="!ped" class="mono sv-empty">{{ data ? t('This request is no longer in the list.') : t('Loading…') }}</p>
+        <template v-if="!ped">
+          <button type="button" class="sb icon only-m" :aria-label="t('Back to the list')" @click="emit('pedido', null)">‹</button>
+          <p class="mono sv-empty">{{ data ? t('This request is no longer in the list.') : t('Loading…') }}</p>
+        </template>
         <template v-else>
           <div class="cmp-h">
             <button type="button" class="sb icon only-m" :aria-label="t('Back to the list')" @click="emit('pedido', null)">‹</button>
@@ -477,6 +490,7 @@ onBeforeUnmount(() => {
             </span>
           </div>
           <p v-if="msg" class="sv-msg" :class="{ err: msg.err }" role="status">{{ msg.text }}</p>
+          <p v-if="ped.naoFoi && !msg" class="sv-msg err" role="status">{{ t('Your request did not go in: {error}', { error: ped.naoFoi }) }}</p>
           <div v-if="ped.points.length > 1" class="ptabs" role="tablist">
             <button v-for="(p, i) in ped.points" :key="i" type="button" role="tab" :aria-selected="i === cmpPt" :class="{ on: i === cmpPt }" @click="cmpPt = i"><i class="pin">{{ i + 1 }}</i>{{ tabName(p.text) }}</button>
           </div>
@@ -608,11 +622,12 @@ select { font: inherit; font-size: 12.5px; padding: 6px 8px; border: 1px solid v
 textarea { display: block; width: calc(100% - 28px); margin: 10px 14px 0; border: 1.5px solid var(--ink); border-radius: 10px; padding: 9px 10px; min-height: 76px; resize: vertical; font: inherit; font-size: 14px; background: var(--paper); color: var(--ink); box-sizing: border-box; }
 textarea:focus { outline: 2px solid var(--orange); outline-offset: 1px; }
 .to { display: flex; align-items: center; gap: 8px; padding: 10px 14px; font-size: 13px; color: var(--body); flex-wrap: wrap; }
-.what { margin: 0 14px 10px; padding: 9px 10px; border-radius: 8px; background: var(--card); font-size: 11px; color: var(--body); display: flex; flex-direction: column; gap: 3px; word-break: break-all; }
+.what { margin: 8px 14px 4px; padding: 9px 10px; border-radius: 8px; background: var(--card); font-size: 11px; color: var(--body); display: flex; flex-direction: column; gap: 3px; word-break: break-all; }
 .bal-f { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 0 14px; }
 .lnk { border: 0; background: none; color: var(--orange-ink); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; padding: 0; }
 
 .sv-pickone { padding: 28px 32px; overflow: auto; }
+.sv:has(~ .ms-pill) .sv-pickone { padding-bottom: 98px; }
 .sv-pickone h3 { margin: 24px 0 8px; font-size: 15px; }
 .req { padding: 10px 0; border-bottom: 1px solid var(--rule); }
 .req p { margin: 0; font-size: 14px; color: var(--body); }
@@ -649,7 +664,7 @@ textarea:focus { outline: 2px solid var(--orange); outline-offset: 1px; }
 .win { height: 240px; display: grid; place-items: center; background: #f4f5f8; overflow: hidden; }
 .win img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .win .sv-empty { color: #6b6f80; text-align: center; padding: 16px; }
-.slider { display: none; position: relative; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #f4f5f8; }
+.slider { flex: none; display: none; position: relative; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #f4f5f8; }
 .slider img { display: block; width: 100%; height: 220px; object-fit: contain; }
 .slider img.after { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--x, 50%)); background: #f4f5f8; }
 .slider .handle { position: absolute; top: 0; bottom: 0; left: var(--x, 50%); width: 2px; background: #fff; box-shadow: 0 0 0 1px #080808; z-index: 3; }
@@ -671,9 +686,14 @@ textarea:focus { outline: 2px solid var(--orange); outline-offset: 1px; }
 .redo input { flex: 1; min-width: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 13.5px; outline: none; }
 .only-m { display: none; }
 
+@media (max-width: 1023px) {
+  .sv-bar { flex-wrap: wrap; }
+  .sizes { order: 9; }
+}
 @media (max-width: 720px) {
   .sv { height: auto; min-height: calc(100dvh - 140px); }
-  .sv-list { width: 100%; border: 0; }
+  .sv-list { width: 100%; border: 0; padding-bottom: calc(100px + env(safe-area-inset-bottom)); } /* passa da barra de baixo */
+  .sv:has(~ .ms-pill) .sv-list { padding-bottom: calc(154px + env(safe-area-inset-bottom)); }
   .sv-live { display: none; }
   .sv.open .sv-list { display: none; }
   .sv.open .sv-live { display: flex; position: fixed; inset: 0; z-index: 60; padding-top: env(safe-area-inset-top); }
@@ -687,15 +707,15 @@ textarea:focus { outline: 2px solid var(--orange); outline-offset: 1px; }
   .sv-pickone { display: none; }
   .sv.open .cmp { padding: 12px 14px calc(env(safe-area-inset-bottom) + 14px); }
   .cmp-h h3 { font-size: 15px; white-space: normal; }
-  .timeline { display: none; }
-  .pair { display: none; }
+  .cmp-h { flex-wrap: wrap; }
+  .timeline { flex-basis: 100%; }
+  .pair { grid-template-columns: 1fr; }
+  .pair:has(+ .slider) { display: none; }
   .slider { display: block; }
   .said { grid-template-columns: 1fr; }
   .verdict { flex-direction: column; align-items: stretch; }
   .big { justify-content: center; }
   .sv-sheet { top: auto; max-height: 62%; }
-  .sv-bar { flex-wrap: wrap; }
-  .sizes { order: 9; }
   .hint.beside { left: 50%; top: 12px; bottom: auto; }
 }
 </style>

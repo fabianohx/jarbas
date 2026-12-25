@@ -9,6 +9,7 @@ const props = defineProps({
   ajustes: { type: Object, default: null },
   quota: { type: Object, default: null },
   canAnswer: Boolean,
+  inicio: { type: String, default: '' }, // a seção em que abre
   ignored: { type: Array, default: () => [] },
   paused: Boolean,
   setPaused: { type: Function, required: true },
@@ -74,6 +75,12 @@ function pickLang(k) {
 }
 const clamp = (k, x) => Math.min(NUM[k][1], Math.max(NUM[k][0], Math.round(x)))
 const step = (k, dir) => save({ [k]: clamp(k, (v.value[k] ?? 0) + dir * NUM[k][2]) })
+// o retrato novo chega a cada poucos segundos: não pode trocar o número que você está digitando
+const poe = (el) => { if (document.activeElement !== el && el.value !== String(el._num ?? '')) el.value = el._num ?? '' }
+const vNum = {
+  mounted(el, b) { el._num = b.value; poe(el); el.addEventListener('blur', () => nextTick(() => poe(el))) },
+  updated(el, b) { el._num = b.value; poe(el) },
+}
 function typed(k, e) {
   const n = Number(e.target.value)
   if (e.target.value === '' || Number.isNaN(n)) return (e.target.value = v.value[k])
@@ -121,12 +128,16 @@ async function reset() {
     msg.value = e.message
   }
 }
+let alvo = null // a seção clicada no menu: vale até você rolar (as últimas nem sempre chegam ao topo)
 function jump(id) {
-  active.value = id
+  active.value = alvo = id
   document.getElementById(`aj-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 function onScroll() {
-  const top = scroller.value?.getBoundingClientRect().top ?? 0
+  if (alvo) return
+  const s = scroller.value
+  if (s && s.scrollTop + s.clientHeight >= s.scrollHeight - 2) { active.value = SECTIONS.at(-1)[0]; return }
+  const top = s?.getBoundingClientRect().top ?? 0
   let cur = SECTIONS[0][0]
   for (const [id] of SECTIONS) {
     const el = document.getElementById(`aj-${id}`)
@@ -138,6 +149,7 @@ const back = ref(null)
 onMounted(async () => {
   await nextTick()
   back.value?.focus()
+  if (props.inicio) jump(props.inicio)
 })
 const PUSH_NOTE = {
   on: 'Active on this device.', off: 'Off on this device.', denied: 'Blocked in this browser: allow them in the site settings.',
@@ -146,7 +158,7 @@ const PUSH_NOTE = {
 </script>
 
 <template>
-  <div ref="scroller" class="spage aj" role="dialog" aria-modal="true" aria-labelledby="aj-title" @scroll.passive="onScroll" @keydown.esc="emit('close')">
+  <div ref="scroller" class="spage aj" role="dialog" aria-modal="true" aria-labelledby="aj-title" @scroll.passive="onScroll" @wheel.passive="alvo = null" @touchmove.passive="alvo = null" @pointerdown="alvo = null" @keydown="alvo = null">
     <header class="sp-head">
       <button ref="back" type="button" class="close back" :aria-label="t('Back')" @click="emit('close')">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style="stroke: var(--ink)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
@@ -225,11 +237,11 @@ const PUSH_NOTE = {
               </div>
               <div class="aj-row">
                 <span class="aj-lab"><b>{{ t('Warn before typing') }}</b><span>{{ t('Shows “I will answer X” and waits. You can cancel in the app.') }}</span></span>
-                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('avisoAntes', -1)">−</button><input :value="v.avisoAntes" inputmode="numeric" :aria-label="t('Warn before typing, in seconds')" :disabled="!canAnswer" @change="typed('avisoAntes', $event)" /><em>s</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('avisoAntes', 1)">+</button></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('avisoAntes', -1)">−</button><input v-num="v.avisoAntes" inputmode="numeric" :aria-label="t('Warn before typing, in seconds')" :disabled="!canAnswer" @change="typed('avisoAntes', $event)" /><em>s</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('avisoAntes', 1)">+</button></span>
               </div>
               <div class="aj-row">
                 <span class="aj-lab"><b>{{ t('Wait after your last keystroke') }}</b><span>{{ t('If you typed in the session through the app, it does not jump in.') }}</span></span>
-                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('esperaTecla', -1)">−</button><input :value="v.esperaTecla" inputmode="numeric" :aria-label="t('Wait after your last keystroke, in seconds')" :disabled="!canAnswer" @change="typed('esperaTecla', $event)" /><em>s</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('esperaTecla', 1)">+</button></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('esperaTecla', -1)">−</button><input v-num="v.esperaTecla" inputmode="numeric" :aria-label="t('Wait after your last keystroke, in seconds')" :disabled="!canAnswer" @change="typed('esperaTecla', $event)" /><em>s</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('esperaTecla', 1)">+</button></span>
               </div>
             </div>
           </section>
@@ -244,11 +256,11 @@ const PUSH_NOTE = {
               </label>
               <div class="aj-row" :class="{ dim: !v.empurra }">
                 <span class="aj-lab"><b>{{ t('Maximum per session, per hour') }}</b></span>
-                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('empurroHora', -1)">−</button><input :value="v.empurroHora" inputmode="numeric" :aria-label="t('Nudges per hour')" :disabled="!canAnswer" @change="typed('empurroHora', $event)" /><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('empurroHora', 1)">+</button></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('empurroHora', -1)">−</button><input v-num="v.empurroHora" inputmode="numeric" :aria-label="t('Nudges per hour')" :disabled="!canAnswer" @change="typed('empurroHora', $event)" /><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('empurroHora', 1)">+</button></span>
               </div>
               <div class="aj-row" :class="{ dim: !v.empurra }">
                 <span class="aj-lab"><b>{{ t('Calls you after') }}</b><span>{{ t('Nudges in a row with no progress toward the goal.') }}</span></span>
-                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('empurroParada', -1)">−</button><input :value="v.empurroParada" inputmode="numeric" :aria-label="t('Nudges with no progress')" :disabled="!canAnswer" @change="typed('empurroParada', $event)" /><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('empurroParada', 1)">+</button></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('empurroParada', -1)">−</button><input v-num="v.empurroParada" inputmode="numeric" :aria-label="t('Nudges with no progress')" :disabled="!canAnswer" @change="typed('empurroParada', $event)" /><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('empurroParada', 1)">+</button></span>
               </div>
             </div>
           </section>
@@ -281,14 +293,14 @@ const PUSH_NOTE = {
             <h2 id="aj-h-conexao" class="aj-h">{{ t('Connection error') }}</h2>
             <div class="aj-card">
               <label class="aj-row pick-row">
-                <span class="aj-lab"><b>{{ t('Send “continue” on its own') }}</b><span>{{ t('When Claude’s reply drops midway, in Notify and Act. Usage limits and login stay with you.') }}</span></span>
+                <span class="aj-lab"><b>{{ t('Send “continue” on its own') }}</b><span>{{ t('When Claude’s reply drops midway, in Watch and Act. Usage limits and login stay with you.') }}</span></span>
                 <input type="checkbox" role="switch" :checked="retryOn" :disabled="!canAnswer" @change="setRetry" />
                 <span class="tgl" aria-hidden="true"></span>
               </label>
               <div class="aj-row" :class="{ dim: !retryOn }">
                 <span class="aj-lab"><b>{{ t('Wait before each attempt') }}</b><span>{{ t('1st, 2nd and 3rd, in seconds. After that, it is up to you.') }}</span></span>
                 <span class="aj-chips">
-                  <input v-for="(w, i) in v.retryEsperas" :key="i" class="aj-wait" :value="w" inputmode="numeric" :aria-label="t('Wait before attempt {n}, in seconds', { n: i + 1 })" :disabled="!canAnswer" @change="typedWait(i, $event)" />
+                  <input v-for="(w, i) in v.retryEsperas" :key="i" class="aj-wait" v-num="w" inputmode="numeric" :aria-label="t('Wait before attempt {n}, in seconds', { n: i + 1 })" :disabled="!canAnswer" @change="typedWait(i, $event)" />
                 </span>
               </div>
             </div>
@@ -304,11 +316,11 @@ const PUSH_NOTE = {
               </label>
               <div class="aj-row" :class="{ dim: !v.login }">
                 <span class="aj-lab"><b>{{ t('Attempts on failure') }}</b></span>
-                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('loginTentativas', -1)">−</button><input :value="v.loginTentativas" inputmode="numeric" :aria-label="t('Attempts')" :disabled="!canAnswer" @change="typed('loginTentativas', $event)" /><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('loginTentativas', 1)">+</button></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('loginTentativas', -1)">−</button><input v-num="v.loginTentativas" inputmode="numeric" :aria-label="t('Attempts')" :disabled="!canAnswer" @change="typed('loginTentativas', $event)" /><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('loginTentativas', 1)">+</button></span>
               </div>
               <div class="aj-row" :class="{ dim: !v.login }">
                 <span class="aj-lab"><b>{{ t('Interval between attempts') }}</b></span>
-                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('loginIntervalo', -1)">−</button><input :value="v.loginIntervalo" inputmode="numeric" :aria-label="t('Minutes')" :disabled="!canAnswer" @change="typed('loginIntervalo', $event)" /><em>min</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('loginIntervalo', 1)">+</button></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('loginIntervalo', -1)">−</button><input v-num="v.loginIntervalo" inputmode="numeric" :aria-label="t('Minutes')" :disabled="!canAnswer" @change="typed('loginIntervalo', $event)" /><em>min</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('loginIntervalo', 1)">+</button></span>
               </div>
               <div class="aj-row">
                 <span class="aj-lab"><b>{{ t('Login used') }}</b><span>{{ t('The password never shows here. To change it, edit the file.') }}</span></span>
@@ -337,15 +349,15 @@ const PUSH_NOTE = {
             <div class="aj-card">
               <div class="aj-row">
                 <span class="aj-lab"><b>{{ t('Suggest /compact when context reaches') }}</b></span>
-                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('compact', -1)">−</button><input :value="v.compact" inputmode="numeric" :aria-label="t('Percent of context')" :disabled="!canAnswer" @change="typed('compact', $event)" /><em>%</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('compact', 1)">+</button></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('compact', -1)">−</button><input v-num="v.compact" inputmode="numeric" :aria-label="t('Percent of context')" :disabled="!canAnswer" @change="typed('compact', $event)" /><em>%</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('compact', 1)">+</button></span>
               </div>
               <div class="aj-row">
                 <span class="aj-lab"><b>{{ t('“Going in circles” with the same error') }}</b><span>{{ t('Times in a row in the same turn.') }}</span></span>
-                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('circulo', -1)">−</button><input :value="v.circulo" inputmode="numeric" :aria-label="t('Times')" :disabled="!canAnswer" @change="typed('circulo', $event)" /><em>×</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('circulo', 1)">+</button></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('circulo', -1)">−</button><input v-num="v.circulo" inputmode="numeric" :aria-label="t('Times')" :disabled="!canAnswer" @change="typed('circulo', $event)" /><em>×</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('circulo', 1)">+</button></span>
               </div>
               <div class="aj-row">
                 <span class="aj-lab"><b>{{ t('Daily summary at') }}</b><span>{{ t('On your phone, once a day.') }}</span></span>
-                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('resumoHora', -1)">−</button><input :value="v.resumoHora" inputmode="numeric" :aria-label="t('Hour')" :disabled="!canAnswer" @change="typed('resumoHora', $event)" /><em>h</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('resumoHora', 1)">+</button></span>
+                <span class="aj-num"><button type="button" :aria-label="t('Less')" :disabled="!canAnswer" @click="step('resumoHora', -1)">−</button><input v-num="v.resumoHora" inputmode="numeric" :aria-label="t('Hour')" :disabled="!canAnswer" @change="typed('resumoHora', $event)" /><em>h</em><button type="button" :aria-label="t('More')" :disabled="!canAnswer" @click="step('resumoHora', 1)">+</button></span>
               </div>
               <div class="aj-row">
                 <span class="aj-lab"><b>{{ t('Phone alerts') }}</b><span>{{ t(PUSH_NOTE[pushState]) }} <button v-if="pushState === 'on'" type="button" class="linkish" @click="testPush">{{ t('Test') }}</button></span></span>

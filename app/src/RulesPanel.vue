@@ -1,7 +1,7 @@
 <script setup>
 // Instruções suas (~/.jarbas/regras.json): em Ajustes, todas, agrupadas por onde valem; na tela da sessão, só as que
 // valem ali, e a nova começa em "esta sessão". Toda nova começa em sombra até ficar igual a você 3 vezes.
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { clock, post } from './api.js'
 import { t, tn } from './i18n.js'
 
@@ -93,6 +93,7 @@ function editSug(x) {
 }
 const dropSug = (x) => handleSug(x, { sugestao: x.id, descartar: true }, t("Discarded. It won't come back in later reads."))
 
+const formEl = ref(null)
 function open(r = null) {
   msg.value = ''
   menu.value = ''
@@ -102,6 +103,7 @@ function open(r = null) {
         sessionId: r.onde?.sessionId ?? s?.sessionId ?? named.value[0]?.sessionId ?? '', understood: true }
     : { texto: '', quando: '', faca: '', tipo: s ? 'sessao' : 'todas', raiz: s?.project?.root ?? projects.value[0]?.root ?? '',
         sessionId: s?.sessionId ?? named.value[0]?.sessionId ?? '', understood: false }
+  nextTick(() => formEl.value?.scrollIntoView({ block: 'center' })) // abre no topo da lista: quem edita a última instrução não o veria
 }
 async function understand() {
   const f = form.value
@@ -164,7 +166,7 @@ const canSave = computed(() => form.value && form.value.quando.trim() && form.va
   <div class="rl" :class="{ 'rl-session': session }">
     <p v-if="!session" class="rl-intro">{{ t('Tell Jarbas how to act, the way you would say it. Applies to all sessions, one project or one session. It starts in shadow: Jarbas only notes what it would do until it gets it right {n} times, the same as you.', { n: PROMOTE }) }}</p>
 
-    <form v-if="form" class="rl-form" @submit.prevent="save(false)">
+    <form v-if="form" ref="formEl" class="rl-form" @submit.prevent="save(false)">
       <textarea v-model="form.texto" rows="3" maxlength="600" :aria-label="form.id ? t('Rule') : t('New rule')"
                 :placeholder="t('E.g.: Whenever the session brings “Findings”, check whether they are errors that can be fixed; if so, fix and test.')"
                 @keydown.meta.enter.prevent="understand"></textarea>
@@ -198,7 +200,7 @@ const canSave = computed(() => form.value && form.value.quando.trim() && form.va
             <option v-for="s in named" :key="s.sessionId" :value="s.sessionId">{{ s.name }}</option>
           </select>
         </div>
-        <p class="rl-lim">{{ t('Same limits as Act: it only sends on its own in sessions set to Act (in Notify it becomes a suggestion on the card) and counts toward the nudges-per-hour limit. Push, deploy and delete stay with you.') }}</p>
+        <p class="rl-lim">{{ t('Same limits as Act: it only sends on its own in sessions set to Act (in Watch it becomes a suggestion on the card) and counts toward the nudges-per-hour limit. Push, deploy and delete stay with you.') }}</p>
         <div class="rl-actions">
           <button type="submit" class="btn rec" :disabled="!canSave || !canAnswer">{{ saving ? t('Saving…') : t('Save · starts in shadow') }}</button>
           <button type="button" class="btn text" :disabled="!canSave || !canAnswer" @click="save(true)">{{ t('Turn on right away') }}</button>
@@ -256,7 +258,7 @@ const canSave = computed(() => form.value && form.value.quando.trim() && form.va
           </label>
           <span class="rl-menu-w">
             <button type="button" class="rl-more" :aria-expanded="menu === r.id" :aria-label="t('Edit or delete')" @click="menu = menu === r.id ? '' : r.id; delAsk = ''">⋯</button>
-            <span v-if="menu === r.id" class="rl-menu" role="menu">
+            <span v-if="menu === r.id" class="rl-menu" role="menu" @vue:mounted="({ el }) => el.scrollIntoView({ block: 'nearest' })">
               <button type="button" role="menuitem" :disabled="!canAnswer" @click="open(r)">{{ t('Edit') }}</button>
               <button v-if="r.sombra && r.ligada" type="button" role="menuitem" :disabled="!canAnswer" @click="unshadow(r)">{{ t('Turn on without shadow') }}</button>
               <button type="button" role="menuitem" class="danger" :disabled="!canAnswer" @click="remove(r)">{{ delAsk === r.id ? t('Really delete?') : t('Delete') }}</button>

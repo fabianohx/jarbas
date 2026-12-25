@@ -59,6 +59,12 @@ class ReadTurnTest(unittest.TestCase):
         p = write_transcript("s2", [assistant("Posso commitar?"), user("roda os testes")])
         self.assertEqual(sessions.read_turn(p)["text"], "")
 
+    def test_so_a_etiqueta_do_claude_code_nao_e_pedido_seu(self):
+        for texto, pedido in (("<button> do topo sumiu", "<button> do topo sumiu"), ('<pasted_content id="1">\nlog\n</pasted_content id="1"> corrige', "(colado) «log» corrige"),
+                              ("<task-notification>x</task-notification>", "antes"), ("<command-name>/compact</command-name>", "antes")):
+            p = write_transcript("etq", [user("antes"), user(texto)])
+            self.assertEqual(sessions.read_turn(p)["prompt"], pedido)
+
     def test_ask_sem_resposta_fica_aberta(self):
         p = write_transcript("s3", [user("x"), assistant("vou perguntar", tool=ASK)])
         self.assertEqual(sessions.read_turn(p)["ask"]["questions"][0]["question"], "Qual cor?")
@@ -283,6 +289,18 @@ class SendTest(unittest.TestCase):
         if source == "ask":
             opts = [{"label": "Azul", "index": 2, "raw": "Azul (Recomendado)"}, {"label": "Verde", "index": 1, "raw": "Verde"}]
         return {"sessionId": sid, "name": "teste", "since": since, "source": source, "answerable": True, "options": opts}
+
+    def test_palavra_maior_que_a_linha_da_caixa_nao_segura_o_enter(self):
+        p = write_transcript("a1l", [user("faz"), assistant("Posso?", ts="T1")])
+        fake = FakeTerminal(VT_EMPTY)
+
+        def on_type(text):  # 80 colunas: o endereço quebra no meio
+            fake.vt = VT_DRAFT.replace("meu rascunho", text[:70] + "\r\n  " + text[70:])
+            p.write_text(p.read_text() + json.dumps(user(text, ts="T2")) + "\n")
+        fake.on_type = on_type
+        fake.install(self.terminal)
+        self.answer.send(self.item("a1l", "T1"), self.agent, text="Use https://www.figma.com/design/" + "a1b2c3d4" * 9 + " como base")
+        self.assertEqual(fake.keys, ["enter"])
 
     def test_texto_digita_e_confirma(self):
         p = write_transcript("a1", [user("faz"), assistant("Posso?", ts="T1")])
@@ -819,6 +837,12 @@ class RetryTest(unittest.TestCase):
         self.assertEqual(self.due(self.ses(secs_ago=10)), ([], []))  # ainda na espera de 30 s
         self.assertEqual([s["sessionId"] for s in self.due(self.ses())[0]], ["r1"])
 
+    def test_proximo_passo_nao_conta_como_queda(self):
+        self.decide.LOG.write_text("".join(json.dumps({"mode": "auto", "what": "nudge", "ok": True, "sessionId": "r1", "since": f"n{i}",
+                                                       "rule": "próximo passo", "at": self.now.isoformat()}) + "\n" for i in range(3)))
+        due, desiste = self.due(self.ses())
+        self.assertEqual(([s["sessionId"] for s in due], desiste), (["r1"], []))
+
     def test_desligado_nao_digita(self):
         s = self.ses("r7")
         self.write_error_turn("r7", s)
@@ -1069,6 +1093,15 @@ class AutoAnswerTest(unittest.TestCase):
         p2 = pending_item("c1", "Sigo com os testes locais?", "Sim")
         self.assertEqual(self.d.schedule(self.state(p2), now=self.later(120)), [])  # voltou: a pergunta ainda é sua
         self.assertNotIn("autoAt", p2)
+
+    def test_assumir_a_resposta_nao_devolve_o_bot_para_a_sombra(self):
+        rule = {"id": "r1", "bot": "b1", "agente": {"modelo": "haiku"}}
+        for assumiu, vezes in ((True, 0), (False, 1)):
+            self.d._scheduled[("c1", "T1")] = {"answer": "x", "cancelled": False, "ruleId": "r1"}
+            with mock.patch.object(self.d.regras, "get", return_value=rule), mock.patch.object(self.d.regras, "demote") as demote:
+                self.assertTrue(self.d.cancel("c1", "T1", assumiu=assumiu))
+            self.assertEqual(demote.call_count, vezes)
+        self.d._scheduled.clear()
 
     def test_cancelar_deixa_com_voce(self):
         p = pending_item("c1", "Sigo com os testes locais?", "Sim")
@@ -1740,6 +1773,42 @@ class FleetTest(unittest.TestCase):
         self.assertEqual(read({9600: "│ Week 30% ↺ 6…", 6000: "│ Week 98% ↺ 17h0m"}), {"weekly": 30})  # outra conta
         self.assertEqual(read({9600: "│ Week 98% ↺ 16…"}), {"weekly": 98})
 
+    def test_toque_no_arquivo_nao_adia_a_renovacao(self):
+        from jarbasd import quota
+        quota._vista.clear()
+        self.addCleanup(quota._vista.clear)
+        def read(bar, tocado, clock):
+            quota._last.update(at=0.0, value=None)
+            v = quota.read([{"pid": 1}], find=lambda pid: ("rex", pid), screen=lambda t: bar, now=100.0, active=lambda a: tocado, clock=clock)
+            quota._last.update(at=0.0, value=None)
+            return v
+        h = 3600.0
+        self.assertEqual(read("│ Week 82% ↺ 10h0m", 1000, 1000)["weekly"], 82)
+        self.assertEqual(read("│ Week 82% ↺ 10h0m", 1000 + 7 * h, 1000 + 8 * h)["weekly"], 82)
+        self.assertIsNone(read("│ Week 82% ↺ 10h0m", 1000 + 7 * h, 1000 + 11 * h))  # renovou; o toque das 7 h não conta
+        self.assertEqual(read("│ Week 3% ↺ 6d20h", 1000 + 12 * h, 1000 + 12 * h)["weekly"], 3)  # redesenhou: conta de novo
+        self.assertEqual(read("│ Week 4% ↺ 5h0m", 1000 + 12 * h, 1000 + 20 * h)["weekly"], 4)  # redesenhou sem toque: o toque antigo não vence a barra nova
+
+    def test_metadado_em_sessao_parada_nao_passa_na_frente_de_quem_respondeu(self):
+        from jarbasd import quota
+        write_transcript("qv", [user("faz", ts="2026-12-01T10:00:00Z"), assistant("ok", ts="2026-12-01T10:01:00Z")])
+        p = write_transcript("qn", [user("faz", ts="2026-12-02T10:00:00Z"), assistant("ok", ts="2026-12-02T10:01:00Z")])
+        os.utime(p, (1, 1))  # o arquivo da que respondeu agora é o mais velho
+        self.assertGreater(quota._active({"sessionId": "qn"}), quota._active({"sessionId": "qv"}))
+        self.assertEqual(quota._active({"sessionId": "nenhuma"}), 0)
+
+    def test_barra_de_semana_que_ja_renovou_nao_conta(self):
+        from jarbasd import quota
+        def read(bars, clock):  # {quando respondeu (s): barra}
+            quota._last.update(at=0.0, value=None)
+            v = quota.read([{"pid": i} for i in bars], find=lambda pid: ("rex", pid), screen=lambda t: bars[t[1]], now=100.0,
+                           active=lambda a: float(a["pid"]), clock=clock)
+            quota._last.update(at=0.0, value=None)
+            return v
+        self.assertEqual(read({1000: "│ Week 82% ↺ 10h0m"}, 1000 + 9 * 3600)["weekly"], 82)
+        self.assertIsNone(read({1000: "│ Week 82% ↺ 10h0m"}, 1000 + 11 * 3600))
+        self.assertEqual(read({1000: "│ Week 82% ↺ 10h0m", 900: "│ Week 3% ↺ 6d0h"}, 1000 + 11 * 3600)["weekly"], 3)
+
     def test_cards_novos_nunca_vao_sozinhos(self):
         from jarbasd import decide
         decide._scheduled.clear()
@@ -1923,6 +1992,10 @@ class ValidateTest(unittest.TestCase):
         self.assertEqual((v["status"], v["shot"], v["url"]), ("problemas", True, "http://agenda.localhost"))
         self.assertEqual(ops, [("screenshot", {"tab": 9}), ("close", {"tab": 9})])
         self.assertEqual(base64.b64decode(validate.shot("v1")), b"jpg")
+        validate._save("v2", {"status": "rodando", "at": "x", "url": "u"})  # o Jarbas reiniciou no meio
+        self.assertEqual(validate.view("v2")["status"], "falhou")
+        with mock.patch.object(validate, "_running", {"v2"}):
+            self.assertEqual(validate.view("v2")["status"], "rodando")
         cmd, text = calls[-1]
         self.assertIn("--strict-mcp-config", cmd)
         self.assertEqual(cmd[cmd.index("--tools") + 1], "")  # sem Bash, Edit, Write: só o navegador
@@ -2670,6 +2743,25 @@ class RegrasTest(unittest.TestCase):
         miss = self.build({**q, "regra": {"id": rule["id"], "opcao": "Outra"}}, {"text": "", "at": "t1", "ask": ask})["pending"][0]
         self.assertNotIn("rule", miss)  # opção que não existe no diálogo: a instrução não responde
 
+    def test_em_sombra_nao_toma_o_lugar_do_proximo_passo(self):
+        from jarbasd import state
+        passo = {"source": "proximo", "question": "Sigo?", "proposal": "Siga para a etapa 2", "answerable": True, "options": []}
+        r = fake_result("concluida")
+        sombra, ligada = self.add({"tipo": "todas"}, sombra=True), self.add({"tipo": "todas"}, faca="Analisa os achados e corrige tudo.")
+        self.assertEqual(state._apply_rule(r, sombra, passo)["source"], "regra")  # em Observa nada sai sozinho: você vê a instrução
+        p = state._apply_rule(r, sombra, passo, sozinho=True)
+        self.assertEqual((p["source"], p["proposal"], p["rule"]["answer"]), ("proximo", "Siga para a etapa 2", sombra["faca"]))
+        self.assertEqual(state._apply_rule(r, ligada, passo, sozinho=True)["source"], "regra")
+
+    def test_seguir_o_proximo_passo_nao_prova_nem_reprova_a_instrucao(self):
+        self.addCleanup(setattr, self.d, "_outcomes", self.d._outcomes)
+        for i, (fonte, reply, quer) in enumerate((("proximo", "pode seguir", "neutro"), ("proximo", "Siga para a etapa 2", "neutro"),
+                                                  ("proximo", "Vai: rode os testes.", "igual"), ("regra", "pode seguir", "igual"))):
+            with mock.patch.object(self.d.sessions, "transcript_path", return_value="x"), \
+                 mock.patch.object(self.d, "_reply_after", return_value=(reply, "")):
+                o = self.d.outcome({"sessionId": "s1", "since": f"N{i}", "ruleId": "r1", "source": fonte, "answer": "Vai: rode os testes.", "ask": "Sigo?"})
+            self.assertEqual(o["verdict"], quer, (fonte, reply))
+
     def test_bot_no_estado_roda_em_segundo_plano_e_a_resposta_entra_na_volta_seguinte(self):
         import threading
         from jarbasd import bots
@@ -3347,6 +3439,16 @@ class DialogoTest(unittest.TestCase):
         uma = {**self._item(self.QS[:1]), "jarbas": {"choice": "Banana", "safe": True}}
         self.assertEqual(decide.dialog_pick(uma), ([{"labels": ["Banana"], "text": ""}], ""))
         self.assertIsNone(decide.dialog_pick({**uma, "jarbas": {"choice": "Apple", "safe": True}})[0])
+
+    def test_compact_do_card_nao_conta_como_resposta(self):
+        from jarbasd import answer
+        log = Path(tempfile.mkdtemp()) / "log.jsonl"
+        log.write_text(json.dumps({"sessionId": "s1", "since": "t", "ok": True, "typed": "/compact guarde o objetivo"}) + "\n")
+        with mock.patch.object(answer, "LOG", log):
+            self.assertFalse(answer._already_sent("s1", "t"))
+            self.assertTrue(answer._already_sent("s1", "t", slash=True))  # outro /compact na mesma parada, não
+            log.write_text(json.dumps({"sessionId": "s1", "since": "t", "ok": True, "typed": "Pode seguir"}) + "\n")
+            self.assertTrue(answer._already_sent("s1", "t"))
 
     def test_jarbas_sozinho_nao_escreve_no_dialogo(self):
         from jarbasd import answer

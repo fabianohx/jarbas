@@ -91,7 +91,7 @@ async function stop() {
 }
 
 const box = ref(null)
-const onKey = (e) => { if (e.key === 'Escape') emit('close') }
+const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); emit('close') } } // preventDefault: não fecha também a sessão de trás
 onMounted(() => { document.addEventListener('keydown', onKey); nextTick(() => box.value?.querySelector('.dp-seg [aria-pressed="true"]')?.focus()) })
 onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 </script>

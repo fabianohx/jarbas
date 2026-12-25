@@ -10,6 +10,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -254,6 +255,9 @@ QUEUE = HOME / "pedidos-fila.json"
 QUEUE_TTL = 3 * 3600
 
 
+_lock = threading.RLock()  # a fila e o acompanhamento são gravados por mais de uma thread
+
+
 def _read_queue():
     try:
         q = json.loads(QUEUE.read_text())
@@ -270,27 +274,36 @@ def _write_queue(q):
 
 
 def enqueue(entry):
-    q = _read_queue()
-    q.append({**entry, "id": entry.get("id") or secrets.token_hex(4), "queuedAt": time.time()})
-    _write_queue(q)
+    with _lock:
+        q = _read_queue()
+        q.append({**entry, "id": entry.get("id") or secrets.token_hex(4), "queuedAt": time.time()})
+        _write_queue(q)
     return q[-1]
+
+
+on_expire = None  # quem avisa você quando um pedido vence na fila (o servidor põe a função dele)
 
 
 def queued(now=None):
     """Os pedidos na fila que ainda valem; os vencidos saem e vão para o registro como não enviados."""
     now = now or time.time()
-    q = _read_queue()
-    keep = [e for e in q if now - e.get("queuedAt", 0) <= QUEUE_TTL]
+    with _lock:
+        q = _read_queue()
+        keep = [e for e in q if now - e.get("queuedAt", 0) <= QUEUE_TTL]
+        if len(keep) != len(q):
+            _write_queue(keep)
     for e in q:
         if e not in keep:
-            log({**{k: v for k, v in e.items() if k != "queuedAt"}, "ok": False, "error": i18n.t("The session did not stop within 3 hours; the request was not sent.")})
-    if len(keep) != len(q):
-        _write_queue(keep)
+            erro = i18n.t("The session did not stop within 3 hours; the request was not sent.")
+            log({**{k: v for k, v in e.items() if k != "queuedAt"}, "ok": False, "error": erro})
+            if on_expire:
+                on_expire(e, erro)
     return keep
 
 
 def unqueue(pid):
-    _write_queue([e for e in _read_queue() if e.get("id") != pid])
+    with _lock:
+        _write_queue([e for e in _read_queue() if e.get("id") != pid])
 
 
 # ---- acompanhamento: entregue → a sessão termina o turno → print "depois" → você confere ----
@@ -316,7 +329,8 @@ def _write_acomp(a):
 def track(t):
     """Começa (ou recomeça, no "não ficou") a acompanhar um pedido que acabou de entrar na sessão."""
     e = {**t, "id": t.get("id") or secrets.token_hex(4), "status": "trabalhando", "sentAt": time.time()}
-    _write_acomp([x for x in acomp() if x["id"] != e["id"]] + [e])
+    with _lock:
+        _write_acomp([x for x in acomp() if x["id"] != e["id"]] + [e])
     return e
 
 
@@ -325,11 +339,19 @@ def acomp_get(aid):
 
 
 def acomp_set(aid, **kw):
-    a = acomp()
-    for e in a:
-        if e["id"] == aid:
-            e.update(kw)
-    _write_acomp(a)
+    with _lock:
+        a = acomp()
+        for e in a:
+            if e["id"] == aid:
+                e.update(kw)
+        _write_acomp(a)
+
+
+def retomar():
+    """O servidor reiniciou no meio do print "depois": o pedido volta a ser acompanhado."""
+    for e in acomp():
+        if e.get("status") == "conferindo":
+            acomp_set(e["id"], status="trabalhando")
 
 
 def _ts(iso):
@@ -353,5 +375,5 @@ def finished(e, agent, turn):
 def again(e):
     """O acompanhamento da próxima rodada ("não ficou"): o depois de agora vira o antes."""
     pts = [{**p, "antes": p.get("depois") or p.get("antes"), "depois": None, "moved": False} for p in e.get("points") or []]
-    keep = {k: v for k, v in e.items() if k not in {"status", "sentAt", "doneAt", "reply", "telaDepois", "error"}}
+    keep = {k: v for k, v in e.items() if k not in {"status", "sentAt", "doneAt", "reply", "telaDepois", "error", "naoFoi", "falta"}}
     return {**keep, "points": pts, "tela": e.get("telaDepois") or e.get("tela"), "round": (e.get("round") or 1) + 1}

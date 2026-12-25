@@ -108,6 +108,7 @@ export default {
   '✓ Looks good': '✓ Ficou bom',
   'Closed. Looks good.': 'Fechado. Ficou bom.',
   'Resent to {session}.': 'Reenviei para {session}.',
+  'Your request did not go in: {error}': 'O seu pedido não entrou: {error}',
   'Not right: what is still missing?': 'Não ficou: o que ainda falta?',
   'What is still missing': 'O que ainda falta',
   'Resend': 'Reenviar',

@@ -3,6 +3,7 @@ export default {
   'Answers for {name}': 'Respostas para {name}',
   'Click again to confirm': 'Clique de novo para confirmar',
   "Couldn't send.": 'Não deu para mandar.',
+  'The answer to {name} was not sent: {error}': 'A resposta para {name} não foi: {error}',
   'Hide list': 'Esconder lista',
   'Jarbas proposes sending': 'O Jarbas propõe mandar',
   'Nothing needs you.': 'Nada precisa de você.',

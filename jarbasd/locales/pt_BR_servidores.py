@@ -38,6 +38,7 @@ TEXTS = {
     "This session has no app running via srv (run srv up in its folder).": "Essa sessão não tem app no ar pelo srv (rode srv up na pasta dela).",
     "I am already validating this session.": "Já estou validando essa sessão.",
     "the validation returned no result": "a validação não devolveu resultado",
+    "Jarbas restarted in the middle. Validate again.": "O Jarbas reiniciou no meio. Valide de novo.",
     "I validated in the browser ({url}): {summary} Problems: {items}. ": "Validei no navegador ({url}): {summary} Problemas: {items}. ",
     "Fix this and tell me when it is ready to validate again.": "Corrige isso e me diz quando estiver pronto para validar de novo.",
     # artifacts.py

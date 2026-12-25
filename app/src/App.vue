@@ -10,7 +10,7 @@ import SessionPage from './SessionPage.vue'
 import SettingsPage from './SettingsPage.vue'
 import ServersPage from './ServersPage.vue'
 import StateDot from './StateDot.vue'
-import { post } from './api.js'
+import { avisa, falhou, post } from './api.js'
 import { nowOf } from './status.js'
 import { locale, setIdioma, t, tn } from './i18n.js'
 
@@ -129,8 +129,9 @@ function rowClick(e, s) {
   showSession(s.sessionId)
 }
 // os dois jogam o erro para a fila mostrar junto da pendência
-async function cancelAuto(p) {
-  await post('/api/auto', { sessionId: p.sessionId, since: p.since, cancel: true })
+// assumiu: você começou a responder (não quer dizer que o Jarbas errou)
+async function cancelAuto(p, assumiu = false) {
+  await post('/api/auto', { sessionId: p.sessionId, since: p.since, cancel: true, assumiu })
   p.autoAt = null
 }
 // cards que o Jarbas abre sozinho (sessão parada sem pergunta): o botão manda a proposta
@@ -178,6 +179,7 @@ async function postScope(body) {
     return true
   } catch (err) {
     scopeMsg.value = err.message || t('No connection to Jarbas.')
+    avisa(scopeMsg.value)
     return false
   }
 }
@@ -293,8 +295,11 @@ function focusOn(id) {
   focus.value = { id, n: (focus.value?.n ?? 0) + 1 }
 }
 function onKey(e) {
-  if (e.key !== 'Escape' || askOpen.value) return // o diálogo do Ask Jarbas cuida do próprio Esc
-  if (scopeOpen.value) scopeOpen.value = false
+  if (e.key !== 'Escape' || e.defaultPrevented || askOpen.value) return // já serviu para outra coisa (o terminal, um menu aberto), ou é do diálogo do Ask Jarbas
+  if (moreOpen.value) moreOpen.value = false
+  else if (e.target.matches?.('textarea, input:not([type=checkbox], [type=radio], [type=range])')) e.target.blur() // escrevendo: o primeiro Esc só sai do campo, o texto fica
+  else if (settingsOpen.value) settingsOpen.value = false
+  else if (scopeOpen.value) scopeOpen.value = false
   else if (sessionOpen.value) sessionOpen.value = null
 }
 // painel aberto por cima: a página de trás não rola
@@ -329,8 +334,11 @@ function newMissao(cwd = '') { sessionOpen.value = null; missaoProjeto.value = c
 const botOpen = ref(null) // #/bot/<id> ou #/bot/novo
 const botCount = computed(() => (state.value?.bots ?? []).length)
 const moreOpen = ref(false) // iPhone: "Mais" na barra de baixo
+const closeMore = (e) => { if (!e.target.closest('.nav-more-w')) moreOpen.value = false }
+watch(moreOpen, (o) => document[o ? 'addEventListener' : 'removeEventListener']('pointerdown', closeMore))
 function openBot(id) { botOpen.value = id; window.scrollTo({ top: 0 }) }
 const settingsOpen = ref(false)
+const settingsAt = ref('') // a seção de Ajustes que o atalho pediu
 // Ask Jarbas: aberto pelo botão do topo, pelo ⌘K ou pela tela da sessão (que passa a sessão em askInitial)
 const askOpen = ref(false)
 const askInitial = ref('')
@@ -361,6 +369,7 @@ function toHash() {
   if (location.hash !== want) history.pushState(null, '', want || location.pathname + location.search)
 }
 fromHash()
+watch(settingsOpen, (on) => { if (!on) settingsAt.value = '' })
 watch([tab, sessionOpen, settingsOpen, serverOpen, pedidoOpen, botOpen, missaoOpen], toHash)
 
 onMounted(async () => {
@@ -422,7 +431,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <header class="top">
+  <header class="top" :inert="tab === 'missao' && missoes.some((m) => m.id === missaoOpen)">
     <a class="brand" href="/" @click.prevent="go('pending')">
       <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" style="fill: var(--ink)" /><path d="M16 7c3 4.5 5 7.6 5 10.2a5 5 0 0 1-10 0C11 14.6 13 11.5 16 7z" style="fill: var(--paper)" /></svg>
       <span>jarbas</span>
@@ -462,8 +471,8 @@ onBeforeUnmount(() => {
   <ServersPage v-if="tab === 'servers'" :can-answer="me.canAnswer" :selected="serverOpen" :pedido="pedidoOpen"
                  @open="(n) => { serverOpen = n; pedidoOpen = null }" @pedido="(id) => { pedidoOpen = id; serverOpen = null }" />
 
-  <MissaoPage v-else-if="tab === 'missao'" :missoes="missoes" :selected="missaoOpen" :projeto="missaoProjeto" :can-answer="me.canAnswer"
-              @open="openMissao" @leave="missaoOpen = null" @settings="settingsOpen = true" />
+  <MissaoPage v-else-if="tab === 'missao'" :missoes="missoes" :lendo="!state || !!state.warming" :selected="missaoOpen" :projeto="missaoProjeto" :can-answer="me.canAnswer"
+              @open="openMissao" @leave="missaoOpen = null" @settings="settingsAt = 'auto'; settingsOpen = true" @projeto="(p) => { missaoProjeto = p }" />
 
   <main v-else class="main" :class="{ solo: tab !== 'pending' }">
     <section id="pending" class="pending view" :class="{ on: tab === 'pending' }" :aria-label="t('Needs you')">
@@ -596,7 +605,7 @@ onBeforeUnmount(() => {
             <label class="pick-row">
               <span class="ses-text">
                 <span class="auto-title">{{ t('Resume after a connection error') }}</span>
-                <span class="mono path wrap">{{ t('Applies to Notify and Act. When Claude’s reply drops midway, types “continua” in the session. Up to 3 times in 30 min; then it notifies you. Usage limit and login stay with you.') }}</span>
+                <span class="mono path wrap">{{ t('Applies to Watch and Act. When Claude’s reply drops midway, types “continua” in the session. Up to 3 times in 30 min; then it notifies you. Usage limit and login stay with you.') }}</span>
               </span>
               <input type="checkbox" role="switch" :checked="retryOn" :disabled="!me.canAnswer" @change="setRetry" />
               <span class="tgl" aria-hidden="true"></span>
@@ -633,7 +642,9 @@ onBeforeUnmount(() => {
 
   <AskJarbas v-if="askOpen" :sessions="sessions" :initial="askInitial" :prefill="askPrefill" :bots="(state?.bots ?? []).filter((b) => b.nome && b.ligada)" @close="askOpen = false" />
 
-  <SettingsPage v-if="settingsOpen" :ajustes="state?.ajustes ?? null" :quota="state?.quota ?? null" :can-answer="me.canAnswer"
+  <button v-if="falhou" type="button" class="falhou" role="alert" @click="falhou = ''">{{ falhou }}</button>
+
+  <SettingsPage v-if="settingsOpen" :inicio="settingsAt" :ajustes="state?.ajustes ?? null" :quota="state?.quota ?? null" :can-answer="me.canAnswer"
                 :ignored="scopeInfo.ignored" :paused="paused" :set-paused="setPaused" :default-level="defaultLevel" :set-default="setDefault"
                 :retry-on="retryOn" :set-retry="setRetry" :push-state="pushState" :enable-push="enablePush" :test-push="testPush"
                 :regras="state?.regras ?? []" :sessions="sessions" :learn="state?.aprender ?? null"

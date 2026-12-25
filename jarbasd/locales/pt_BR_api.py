@@ -24,6 +24,7 @@ TEXTS = {
     'That server is no longer running.': 'Esse servidor não está mais no ar.',
     'That session is no longer open.': 'Essa sessão não está mais aberta.',
     'The session closed before it stopped.': 'A sessão fechou antes de parar.',
+    'Your fix request did not go in: {error}': 'O seu pedido de correção não entrou: {error}',
     'At most 12 points per request.': 'No máximo 12 pontos por pedido.',
     'request without the app headers': 'pedido sem os cabeçalhos do app',
     "That request's session closed.": 'A sessão desse pedido fechou.',

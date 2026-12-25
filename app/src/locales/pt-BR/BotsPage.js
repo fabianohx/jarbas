@@ -65,6 +65,7 @@ export default {
   '✗ you answered differently': '✗ você respondeu diferente',
   '✗ you answered “{reply}”': '✗ você respondeu “{reply}”',
   'sent to the session': 'mandou para a sessão',
+  'you followed the next step': 'você seguiu o próximo passo',
   'waiting for your answer': 'esperando a sua resposta',
   '@{name} works now in {session}': '@{name} trabalha agora em {session}',
   'In shadow: shows what it would send, sends nothing': 'Em sombra: mostra o que mandaria, não manda nada',

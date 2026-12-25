@@ -19,7 +19,7 @@ TOOLS = {"Grep", "Glob", "LS", "Agent", "Task", "Skill", "TodoWrite", "TaskCreat
          "TaskOutput", "TaskStop", "BashOutput", "KillShell", "WebSearch", "WebFetch", "ToolSearch", "LSP", "StructuredOutput",
          "SubagentHandback"}  # sem o Handback o subagente trabalha e o relatório dele se perde
 WRITERS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
-MCP_READ = re.compile(r"(?:^|_)(get|list|read|search|query|find|view|snapshot|screenshot|page_text|tabs|console|network|wait|scroll|open|navigate|close)(?:_|$)")
+MCP_READ = re.compile(r"(?:^|_)(get|list|read|search|query|find|view|snapshot|screenshot|page_text|tabs|console|network|wait|scroll|navigate)(?:_|$)|^browser_(?:open|close)$")
 MCP_WRITE = re.compile(r"(?:^|_)(create|update|delete|add|set|send|push|merge|deploy|publish|share|write|remove|move|import|mark|bulk|archive|resolve|reply)(?:_|$)")
 GIT = {"status", "diff", "log", "show", "add", "commit", "restore", "checkout", "switch", "branch", "rev-parse", "rev-list", "ls-files",
        "ls-tree", "blame", "grep", "fetch", "rebase", "cherry-pick", "revert", "reset", "rm", "mv", "clean", "merge-base", "describe",
@@ -29,15 +29,21 @@ GIT_READ_ONLY = {"worktree": {"list"}, "remote": {"-v", "show", "get-url"}, "con
                  "reflog": {"show"}}
 FORBIDDEN = {"sudo", "su", "doas", "ssh", "scp", "sftp", "rsync", "kubectl", "helm", "terraform", "pulumi", "ansible-playbook", "vercel",
              "netlify", "wrangler", "firebase", "fly", "flyctl", "heroku", "aws", "gcloud", "az", "launchctl", "crontab", "at", "tmux",
-             "rex", "kill", "pkill", "killall", "osascript", "security", "defaults", "claude", "cc", "mail", "sendmail", "dd", "eval",
+             "serverless", "sls", "cdk", "railway", "eas", "gsutil", "twine", "rex", "kill", "pkill", "killall", "osascript", "security", "defaults", "claude", "cc", "mail", "sendmail", "dd", "eval",
              "source", ".", "shred", "alias", "hub", "glab", "trap", "watch", "parallel", "script", "expect", "nc", "socat", "portless"}
+PALAVRAS = {".", "script", "at", "watch", "mail", "expect", "source", "security", "defaults"}  # também são argumento comum: timeout 60 npx eslint .
 KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "!", "{"}
 WRAPPERS = {"command", "builtin", "exec", "nohup", "time", "nice", "env", "xargs", "timeout", "gtimeout", "stdbuf", "caffeinate"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 SCRIPTERS = re.compile(r"^(python[\d.]*|node|deno|bun|perl|ruby|php)$")
 SCRIPT_BAD = re.compile(r"rmtree|unlink|\bremove\(|rmdir|rmSync|\brm\(|\bpush\b.*\bgit\b|\bgit\b.*\bpush\b|subprocess|os\.system|popen|"
                         r"child_process|exec\(|shutil\.move", re.I | re.S)
-RUN_BAD = re.compile(r"deploy|publish|release|\bprod", re.I)
+RUN_BAD = re.compile(r"deploy|publish|release|\bprod(?!ut|uct(?!ion))", re.I)  # produção, não a pasta produtos/products
+RUNNERS = {"npx", "bunx", "uvx"}  # baixam e rodam outro programa: vale a regra dele
+LOCAIS = {"wrangler dev", "wrangler types", "firebase emulators:start", "firebase-tools emulators:start", "aws-cdk synth", "aws-cdk diff", "cdk synth", "cdk diff", "sls offline", "serverless offline"}  # só na máquina, ou só leem
+DEPLOY = {"vercel", "netlify", "wrangler", "firebase", "serverless", "sls", "cdk", "railway", "@railway/cli", "eas", "eas-cli", "aws-cdk", "firebase-tools", "surge", "fly", "flyctl", "heroku", "twine"}
+BUILDERS = {"npm", "pnpm", "yarn", "make", "just", "mvn", "mvnw", "gradle", "gradlew", "ant", "cargo", "npx", "uvx", "bun", "bunx", "turbo", "nx", "ng",
+            "gem", "poetry", "fastlane", "supabase", "uv", "pip", "pip3"}
 ASSIGN = re.compile(r"^[A-Za-z_]\w*\+?=")
 ENV_BAD = re.compile(r"^(GIT_|PATH\b|GH_|HOME\b|LD_|DYLD_|BASH_ENV\b|ENV\b)")
 SYSTEM = tuple(os.path.realpath(os.path.expanduser(p)) + "/" for p in ("/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew", "~/.nvm", "/Library/Frameworks/Python.framework"))
@@ -182,7 +188,7 @@ def _segment(seg, cwd, root, piped, depth):
     if re.search(r"[$`{}*?]", args[0]):
         raise Barred("programa escondido numa variável ou expansão")
     for a in args:
-        if re.search(r"//(?:jarbas\.localhost|[\w.-]+\.ts\.net)|(?:127\.0\.0\.1|localhost):\d+/api/|\.jarbas/\.env|\.claude/settings|"
+        if re.search(r"//(?:jarbas\.localhost|[\w.-]+\.ts\.net)|(?:127\.0\.0\.1|localhost):\d+/api/|\.jarbas/(?:\.env|browser-token|vapid\.json)|\.claude/settings|"
                      r"(?:^|/)(?:\.\./|missoes/).*(?:licencas|trava|missao|ajustes)\.json|(?:^|/)(?:licencas\.json|pedidos\.jsonl|usada-\w+|navegador\.log)$", a):
             raise Barred("mexer no próprio Jarbas ou nas configurações")
     if prog in FORBIDDEN:
@@ -190,7 +196,7 @@ def _segment(seg, cwd, root, piped, depth):
     if prog in WRAPPERS:
         if prog == "env" and rest[:1] and rest[0].startswith("-"):
             raise Barred("env com opções")
-        known = {"git", "gh", "rm", "rmdir", "mv", "unlink", "cp", "tee", "find", "srv"} | SHELLS | FORBIDDEN | WRAPPERS
+        known = {"git", "gh", "rm", "rmdir", "mv", "unlink", "cp", "tee", "find", "srv"} | SHELLS | (FORBIDDEN - PALAVRAS) | WRAPPERS | BUILDERS
         start = next((k for k, a in enumerate(rest) if os.path.basename(a).lower() in known or SCRIPTERS.match(os.path.basename(a).lower())),
                      next((k for k, a in enumerate(rest) if not a.startswith("-") and not re.fullmatch(r"[\d.]+[smhd]?", a)), None))
         for a in rest[:start]:
@@ -200,6 +206,9 @@ def _segment(seg, cwd, root, piped, depth):
             return None
         if prog == "xargs" and os.path.basename(rest[start]).lower() in {"rm", "rmdir", "mv", "unlink", "cp", "tee"} | SHELLS:
             raise Barred("xargs que apaga, move ou roda um shell")
+        livre = next((k for k, a in enumerate(rest) if not a.startswith("-") and a != "{}" and not ASSIGN.match(a) and not re.fullmatch(r"[\d.]+[smhd]?", a)), start)
+        if livre < start:  # o primeiro nome solto também pode ser o programa: timeout 60 docker compose run web yarn test
+            _segment(rest[livre:], cwd, root, piped, depth)
         return _segment(rest[start:], cwd, root, piped, depth)
     if prog in {"export", "declare", "typeset", "readonly", "unset", "local"} and any(ENV_BAD.match(a) for a in rest):
         raise Barred("trocar o ambiente da sessão da missão")
@@ -257,7 +266,10 @@ def _program(prog, rest, cwd, root, depth):
             if not liga or not all(re.fullmatch(r"-d|--build|--wait|[\w][\w.-]*", a) for a in rest[1:]):
                 raise Barred(f"{prog} só para ler, ligar, parar e reiniciar")
             _licenca("docker", shlex.join([prog, *rest]), "ligar, parar ou reiniciar contêiner precisa da licença do usuário")
-    elif prog in {"npm", "pnpm", "yarn", "make", "just", "mvn", "gradle", "cargo", "npx", "gem", "twine", "uv", "pip", "pip3"}:
+    elif prog in BUILDERS:
+        _runner(prog, rest, cwd, root, depth)
+        if prog == "supabase" and {"push", "delete", "--linked", "--db-url"} & {a.split("=")[0] for a in rest}:
+            raise Barred("supabase que muda o banco de fora")
         pede = [a for a in rest if a not in {"-g", "--global"}]
         if prog in {"npm", "pnpm"} and len(pede) < len(rest) and pede[:1] in (["install"], ["i"], ["add"]) and pede[1:] and all(PACOTE.fullmatch(a) for a in pede[1:]):
             _licenca("npm", shlex.join([prog, *rest]), "instalar pacote global precisa da licença do usuário")
@@ -267,10 +279,33 @@ def _program(prog, rest, cwd, root, depth):
         _http(rest, cwd, root)
     if SCRIPTERS.match(prog):
         for k, a in enumerate(rest):
+            if a == "-m" and prog.startswith("python") and rest[k + 1:k + 2] and rest[k + 1] in FORBIDDEN:
+                raise Barred(f"{rest[k + 1]} não roda na missão")
             if re.fullmatch(r"-[a-zA-Z]*[ceEpr]|--eval|--print", a) and SCRIPT_BAD.search(" ".join(rest[k + 1:])):
                 raise Barred("script que apaga, dá push ou roda outros programas")
         if paths and "/" in paths[0] and _real(paths[0], cwd).is_file() and str(_real(paths[0], cwd)) not in TESTS and not _inside(paths[0], cwd, root):
             raise Barred("script de fora da pasta da missão")
+
+
+def _runner(prog, rest, cwd, root, depth):
+    """npx x, bunx x, pnpm dlx x, npm exec x: o que roda é o x."""
+    if prog not in RUNNERS:
+        if rest and rest[0] in DEPLOY and (" ".join(rest[:2]) not in LOCAIS or any(a.startswith("--remote") for a in rest)):  # yarn vercel
+            raise Barred(f"{rest[0]} não roda na missão")
+        if rest[:1] not in (["dlx"], ["exec"], ["x"]) and (rest[:1] != ["run"] or prog not in {"uv", "poetry"}):
+            return
+        rest = rest[1:]
+    k = 0
+    while k < len(rest) and rest[k].startswith("-"):
+        if rest[k] in {"-c", "--call"}:
+            command(rest[k + 1] if k + 1 < len(rest) else "", [cwd], root, depth + 1)
+            return
+        k += 2 if rest[k] in {"-p", "--package"} else 1
+    if k < len(rest):
+        nome = re.sub(r"(?<=.)@.*", "", rest[k]).lower()
+        if nome in FORBIDDEN | DEPLOY and (" ".join([nome, *rest[k + 1:k + 2]]) not in LOCAIS or any(a.startswith("--remote") for a in rest)):
+            raise Barred(f"{nome} não roda na missão")
+        _program(nome, rest[k + 1:], cwd, root, depth)
 
 
 def _shell(rest, cwd, root, piped, depth):
@@ -280,6 +315,7 @@ def _shell(rest, cwd, root, piped, depth):
     files = [a for a in rest if not a.startswith("-")]
     if files:
         _script(files[0], cwd, root)
+        _program(os.path.basename(files[0]).lower(), rest[rest.index(files[0]) + 1:], cwd, root, depth)  # sh mvnw deploy
     elif piped:
         raise Barred("texto vindo de outro comando direto para o shell")
     return None
@@ -377,7 +413,7 @@ def _check(event, root):
             if not _inside(str(inp.get(WRITERS[tool]) or ""), cwd, root):
                 raise Barred("escrever fora da pasta da missão")
         elif tool == "Read":
-            if str(_real(str(inp.get("file_path") or ""), cwd)).endswith("/.jarbas/.env"):
+            if str(_real(str(inp.get("file_path") or ""), cwd)).endswith(("/.jarbas/.env", "/.jarbas/browser-token", "/.jarbas/vapid.json")):
                 raise Barred("ler as senhas do Jarbas")
         elif tool.startswith("mcp__"):
             name = tool.split("__")[-1]

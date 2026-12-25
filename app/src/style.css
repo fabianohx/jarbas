@@ -267,6 +267,8 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
   .tab { padding: 0 14px; }
 }
 @media (max-width: 900px) and (min-width: 721px) {
+  .tab { padding: 0 9px; }
+  .set-btn .scope-word { display: none; }
 }
 
 /* iPhone */
@@ -622,6 +624,7 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .aj-nav button { text-align: left; padding: 9px 14px; border: 0; border-radius: 10px; background: none; color: var(--text-2); font: 15px Roboto, -apple-system, sans-serif; cursor: pointer; }
 .aj-nav button.on { background: var(--card); color: var(--ink); }
 .aj-nav button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+@media (max-width: 871px) { .aj-nav { display: none; } } /* 200 + 48 + 560 + as margens: abaixo disso ele cairia por cima do texto */
 .aj-body { flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 40px; }
 .aj-body section { scroll-margin-top: 24px; }
 .aj-top h1 { margin: 0; font-size: 56px; line-height: 60px; font-weight: 500; letter-spacing: -0.02em; }
@@ -661,7 +664,6 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 @media (max-width: 720px) {
   .set-btn .scope-word { display: none; }
   .aj-main { padding: 0 16px 64px; gap: 24px; }
-  .aj-nav { display: none; }
   .aj-body { gap: 28px; }
   .aj-top h1 { font-size: 34px; line-height: 40px; }
   .aj-card { padding: 4px 18px; border-radius: 18px; }
@@ -835,10 +837,10 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .term.t-claro .term-head { background: #141314; }
 .term-aa { margin-left: 0; padding: 5px 9px; }
 .term-aa[aria-expanded="true"] { border-color: #ff5900; }
-.term-look { position: absolute; top: 40px; right: 10px; z-index: 5; width: min(300px, calc(100% - 20px)); display: grid; gap: 8px; padding: 14px; background: #1c1b1c; border: 1px solid #3a383a; border-radius: 12px; color: #e9e8e9; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
+.term-look { position: absolute; top: 40px; right: 10px; z-index: 5; max-height: calc(100% - 50px); overflow: auto; overscroll-behavior: contain; width: min(300px, calc(100% - 20px)); display: grid; gap: 8px; padding: 14px; background: #1c1b1c; border: 1px solid #3a383a; border-radius: 12px; color: #e9e8e9; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
 .tl-lab { font-size: 12px; color: #a8a6a8; }
 .tl-themes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.tl-themes { max-height: 300px; overflow-y: auto; }
+.tl-themes { max-height: 300px; overflow-y: auto; padding: 3px; margin: -3px; } /* folga para o contorno do escolhido */
 .tl-themes button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 8px 10px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; cursor: pointer; text-align: left; }
 .tl-sample { font: 11px/14px 'IBM Plex Mono', monospace; white-space: nowrap; }
 .tl-sample i { font-style: normal; }
@@ -866,7 +868,8 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 @keyframes ms-sp { to { transform: rotate(1turn); } }
 @media (min-width: 1181px) { .ms-start { margin: 0 0 12px; } }
 @media (max-width: 1180px) { .ms-start { width: 44px; padding: 0; border-radius: 50%; } .ms-start span { display: none; } }
-@media (max-width: 720px) { .ms-pill { right: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); } }
+.main:has(~ .ms-pill) { padding-bottom: 98px; } /* a última linha rola até acima do botão */
+@media (max-width: 720px) { .ms-pill { right: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); } .main:has(~ .ms-pill) { padding-bottom: calc(154px + env(safe-area-inset-bottom)); } }
 @media (prefers-reduced-motion: reduce) { .ms-ring { animation-duration: 3s; } }
 .aj-chip-x { border: 0; background: none; color: inherit; padding: 0 0 0 8px; font-size: 15px; line-height: 1; cursor: pointer; }
 .aj-add { height: 32px; max-width: 150px; padding: 0 10px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); color: var(--body); font: inherit; font-size: 13px; }
@@ -882,3 +885,6 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .txt a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .txt code { font: 0.88em/1.4 var(--mono); background: var(--line); border-radius: 5px; padding: 1px 5px; }
 .txt pre { font: 13px/19px var(--mono); background: var(--line); border-radius: 10px; padding: 10px 12px; white-space: pre; overflow-x: auto; }
+
+/* um pedido seu falhou e a tela não tinha onde mostrar: por cima de tudo, no alto (embaixo o teclado do iPhone cobre) */
+.falhou { position: fixed; z-index: 90; top: calc(12px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100vw - 32px)); padding: 12px 18px; border: 0; border-radius: 12px; background: var(--ink); color: var(--paper); font: inherit; font-size: 14px; line-height: 20px; text-align: left; overflow-wrap: anywhere; cursor: pointer; }

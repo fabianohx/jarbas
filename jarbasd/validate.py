@@ -73,14 +73,21 @@ def prompt(goal, url):
 
 def _save(sid, data):
     DIR.mkdir(parents=True, exist_ok=True)
-    _file(sid, "json").write_text(json.dumps(data, ensure_ascii=False))
+    path = _file(sid, "json")
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False))
+    tmp.replace(path)  # de uma vez: a tela lê enquanto a validação grava
 
 
 def view(sid):
+    antes = sid in _running
     try:
-        return json.loads(_file(sid, "json").read_text())
+        v = json.loads(_file(sid, "json").read_text())
     except (OSError, ValueError):
         return None
+    if v.get("status") == "rodando" and not antes and sid not in _running:  # o Jarbas reiniciou no meio: ninguém mais vai terminar esta
+        v.update(status="falhou", error=i18n.t("Jarbas restarted in the middle. Validate again."))
+    return v
 
 
 def shot(sid):

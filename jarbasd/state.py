@@ -170,11 +170,14 @@ def _rule_hit(r, rules, agent, project):
     return rule if rule and rule.get("ligada") and regras_mod.applies(rule, agent, project) else None
 
 
-def _apply_rule(r, rule, item):
+def _apply_rule(r, rule, item, sozinho=False):
     """Põe a instrução na pendência. Diálogo: só uma opção que existe. Texto, próximo passo ou nada pendente: o Faça.
-    Devolve a pendência (nova ou a mesma) ou None se a instrução não serve aqui."""
+    Devolve a pendência (nova ou a mesma) ou None se a instrução não serve aqui.
+    sozinho: a sessão está em Age ou De perto."""
     info = {"id": rule["id"], "quando": rule["quando"], "faca": rule["faca"], "sombra": bool(rule.get("sombra")),
             "onde": (rule.get("onde") or {}).get("nome") or "todas"}
+    if sozinho and item and item.get("source") == "proximo" and info["sombra"]:  # em sombra só anota o que faria: o próximo passo sai
+        return {**item, "rule": {**info, "answer": rule["faca"]}}
     if item is None or item.get("source") == "proximo":
         return {"question": i18n.t("Send your instruction?"), "why": i18n.t("your instruction"), "context": r.get("resumo", ""),
                 "source": "regra", "answerable": True, "proposal": rule["faca"], "options": [], **_explain(r),
@@ -452,7 +455,7 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
                             "proposal": deperto_mod.insist_text(close[sid], base["loopCheck"]), "options": [], **_explain(r or {})})
         if r and status in {"idle", "waiting"} and (rule := _rule_hit(r, rules, a, projects[sid])):
             mine = pending[n0] if len(pending) > n0 else None
-            item = _apply_rule(r, rule, mine)
+            item = _apply_rule(r, rule, mine, base["auto"])
             if item and rule.get("agente"):  # bot com agente: a resposta é o que ele devolve, não o Faça
                 item = bots_mod.attach(item, rule, a, turn, base["since"], goal=(goal or {}).get("text") or "",
                                        hold=quota_mod.held(quota_now), runner=bot_fn)

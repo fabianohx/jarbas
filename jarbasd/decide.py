@@ -333,7 +333,7 @@ def _recent_retries(sid, now, only_retry=False):
             continue
         at = _ts(d.get("at"))
         if d.get("mode") == "auto" and d.get("what") != "answer" and d.get("sessionId") == sid and not d.get("gaveUp") and at and (now - at).total_seconds() <= RETRY_SPAN_S:
-            n += not only_retry or _is_retry_rule(d.get("rule"))
+            n += _is_retry_rule(d.get("rule")) or not (only_retry or d.get("what"))  # com "what" é próximo passo, instrução ou login: não é queda
     return n
 
 
@@ -521,7 +521,10 @@ def outcome(d):
     reply, before = _reply_after(path, d.get("since") or "", d.get("source")) if path else (None, "")
     if reply is None:
         return {"reply": None, "verdict": "pendente"}
-    res = {"reply": reply[:200], "verdict": judge(d.get("answer"), reply, before, d.get("ask") or "")}
+    verdict = judge(d.get("answer"), reply, before, d.get("ask") or "")
+    if d.get("ruleId") and d.get("source") == "proximo" and _norm(d.get("answer")) != _norm(reply):
+        verdict = "neutro"  # o card pedia o próximo passo: o seu "pode seguir" foi para ele, não prova nem reprova a instrução
+    res = {"reply": reply[:200], "verdict": verdict}
     with _lock:
         _outcomes[key] = res
         HOME.mkdir(parents=True, exist_ok=True)
@@ -829,15 +832,15 @@ def forget_scheduled(session_id):
             _scheduled.pop(key)
 
 
-def cancel(session_id, since):
-    """Você cancelou no app: essa pergunta fica com você."""
+def cancel(session_id, since, assumiu=False):
+    """Você cancelou no app: essa pergunta fica com você. assumiu: só começou a responder no lugar, o bot não errou."""
     with _lock:
         job = _scheduled.get((session_id, since))
         if not job:
             return False
         job["cancelled"] = True
         rule = regras.get(job["ruleId"]) if job.get("ruleId") else None
-    if rule and rule.get("bot") and rule.get("agente"):  # bot agindo e você cancelou: errou, volta para a sombra
+    if rule and rule.get("bot") and rule.get("agente") and not assumiu:  # bot agindo e você cancelou: errou, volta para a sombra
         regras.demote(rule["bot"], {"sessionId": session_id, "answer": job["answer"][:300]})
     return True
 
@@ -958,6 +961,12 @@ def redo(p, list_fn=None, send_fn=None, now=None):
     try:
         (send_fn or answer.send)(p, agent, **last["again"], auto=True)
         row["ok"] = True
+        if last.get("what") == "deperto-fim":  # senão os pedidos do fim iriam de novo na próxima parada
+            deperto.note(p["sessionId"], i18n.t("Only your part is left → sent the end-of-goal requests"), kind="fim", now=now)
+        elif last.get("what") == "deperto-loop":  # idem: a rodada extra conta
+            lc = p.get("loopCheck") or {}
+            deperto.note(p["sessionId"], i18n.t("Loop ended early → asked for one more round ({summary})", summary=lc.get("resumo", "")),
+                         kind="loop", now=now, visto=lc.get("visto", 0))
     except answer.Refused as exc:
         row.update(ok=False, error=str(exc))
         if getattr(exc, "code", "") in answer.AGAIN:

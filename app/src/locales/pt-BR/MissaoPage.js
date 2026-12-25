@@ -71,6 +71,8 @@ export default {
   'Try again': 'Tentar de novo',
   'Waiting: {why}': 'Esperando: {why}',
   'Your message goes in when the current step ends.': 'Sua mensagem entra quando o passo atual terminar.',
+  'Your message goes in when you continue.': 'Sua mensagem entra quando você continuar.',
+  'Your message goes in when you try again.': 'Sua mensagem entra quando você tentar de novo.',
   'Message': 'Mensagem',
   'Write your answer': 'Escreva a sua resposta',
   'Or write your answer': 'Ou escreva a sua resposta',

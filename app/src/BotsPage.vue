@@ -149,15 +149,16 @@ const projects = computed(() => {
   return [...seen].map(([root, name]) => ({ root, name })).sort((a, b) => a.name.localeCompare(b.name))
 })
 const named = computed(() => props.sessions.filter((s) => s.name).slice().sort((a, b) => a.name.localeCompare(b.name)))
+const formDe = (b) => (b ? { nome: b.nome ?? '', titulo: b.titulo ?? '', proposito: b.proposito ?? '', modelo: b.agente?.modelo ?? '',
+                             pode: [...(b.agente?.pode ?? [])], skills: [...(b.skills ?? [])], tipo: b.onde?.tipo ?? 'todas',
+                             raiz: b.onde?.raiz ?? projects.value[0]?.root ?? '', sessionId: b.onde?.sessionId ?? named.value[0]?.sessionId ?? '' } : null)
 function fill() {
-  const b = bot.value
   msg.value = ''
   editing.value = null
   skillSug.value = null
   adding.value = false
-  form.value = b ? { nome: b.nome ?? '', titulo: b.titulo ?? '', proposito: b.proposito ?? '', modelo: b.agente?.modelo ?? '',
-                     pode: [...(b.agente?.pode ?? [])], skills: [...(b.skills ?? [])], tipo: b.onde?.tipo ?? 'todas',
-                     raiz: b.onde?.raiz ?? projects.value[0]?.root ?? '', sessionId: b.onde?.sessionId ?? named.value[0]?.sessionId ?? '' } : null
+  delAsk.value = false // a confirmação era do bot de antes
+  form.value = formDe(bot.value)
 }
 const changed = computed(() => {
   const f = form.value
@@ -179,9 +180,15 @@ async function save() {
   const f = form.value
   const onde = f.tipo === 'todas' ? { tipo: 'todas' } : f.tipo === 'projeto' ? { tipo: 'projeto', raiz: f.raiz } : { tipo: 'sessao', sessionId: f.sessionId }
   busy.value = 'save'
-  await call({ id: bot.value.id, nome: f.nome, titulo: f.titulo, proposito: f.proposito, onde, skills: f.skills,
+  const enviado = JSON.stringify(f)
+  const ok = await call({ id: bot.value.id, nome: f.nome, titulo: f.titulo, proposito: f.proposito, onde, skills: f.skills,
                agente: f.modelo ? { modelo: f.modelo, pode: f.pode } : null })
   busy.value = ''
+  if (!ok) return
+  const stop = watch(bot, () => { // o servidor pode ter aparado o texto: o formulário fica como ele gravou, se você não mexeu de novo
+    stop()
+    if (JSON.stringify(form.value) === enviado) form.value = formDe(bot.value)
+  })
 }
 const delAsk = ref(false)
 async function remove() {
@@ -248,7 +255,7 @@ async function copy(cmd) {
   } catch {}
 }
 
-watch(() => [props.selected, !!bot.value], fill, { immediate: true })
+watch([() => props.selected, () => !!bot.value], fill, { immediate: true })
 
 // novo bot: um parágrafo, a IA monta, você confere e cria em sombra
 const para = ref('')
@@ -307,7 +314,7 @@ async function loadRuns() {
     runs.value = (await (await fetch(`/api/bots/${encodeURIComponent(bot.value.id)}`)).json()).runs ?? []
   } catch {}
 }
-watch(() => [bot.value?.id, bot.value && sum(bot.value, 'iguais'), bot.value && sum(bot.value, 'usos')], loadRuns, { immediate: true })
+watch([() => bot.value?.id, () => bot.value && sum(bot.value, 'iguais'), () => bot.value && sum(bot.value, 'usos')], loadRuns, { immediate: true })
 const lesson = (x) => (x.question ? t('When the session asked “{q}”, the answer was “{a}”.', { q: x.question.slice(0, 120), a: x.reply.slice(0, 120) })
   : t('The answer was “{a}”, not “{m}”.', { a: x.reply.slice(0, 120), m: (x.mensagem ?? '').slice(0, 120) }))
 function outcome(x) {
@@ -317,6 +324,7 @@ function outcome(x) {
   if (x.verdict === 'igual') return { text: t('✓ you answered the same'), ok: true }
   if (x.verdict === 'diferente') return { text: x.reply ? t('✗ you answered “{reply}”', { reply: x.reply }) : t('✗ you answered differently'), bad: true }
   if (x.verdict === 'auto' || x.modo === 'age') return { text: t('sent to the session') }
+  if (x.verdict === 'neutro') return { text: t('you followed the next step') }
   return { text: t('waiting for your answer') }
 }
 </script>

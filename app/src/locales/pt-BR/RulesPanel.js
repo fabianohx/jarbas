@@ -30,7 +30,7 @@ export default {
   'All': 'Todas',
   'Project': 'Projeto',
   'Session': 'Sessão',
-  'Same limits as Act: it only sends on its own in sessions set to Act (in Notify it becomes a suggestion on the card) and counts toward the nudges-per-hour limit. Push, deploy and delete stay with you.': 'Mesmas travas do Age: só manda sozinho em sessões em Age (em Avisa vira sugestão no card) e conta no limite de empurrões por hora. Push, deploy e apagar continuam com você.',
+  'Same limits as Act: it only sends on its own in sessions set to Act (in Watch it becomes a suggestion on the card) and counts toward the nudges-per-hour limit. Push, deploy and delete stay with you.': 'Mesmas travas do Age: só manda sozinho em sessões em Age (em Observa vira sugestão no card) e conta no limite de empurrões por hora. Push, deploy e apagar continuam com você.',
   'Saving…': 'Guardando…',
   'Save · starts in shadow': 'Guardar · começa em sombra',
   'Turn on right away': 'Ligar direto',

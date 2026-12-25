@@ -127,6 +127,8 @@ class VinculoTest(unittest.TestCase):
 
 class ListaSrvTest(unittest.TestCase):
     def setUp(self):
+        with servers._srv_lock:  # leitura de verdade que outro teste deixou em segundo plano: espera, senão ela cai no meio deste
+            pass
         servers._cache.update(at=0.0, list=[])
 
     def tearDown(self):
@@ -198,7 +200,9 @@ class PedidoTest(unittest.TestCase):
         pedidos.enqueue({"id": "q1", "server": "a", "name": "s", "sessionId": "s1", "pedido": "x", "text": "t"})
         self.assertEqual([q["id"] for q in pedidos.queued()], ["q1"])
         import time
-        self.assertEqual(pedidos.queued(time.time() + pedidos.QUEUE_TTL + 5), [])
+        with mock.patch.object(pedidos, "on_expire") as avisa:
+            self.assertEqual(pedidos.queued(time.time() + pedidos.QUEUE_TTL + 5), [])
+        self.assertEqual(avisa.call_args[0][0]["id"], "q1")  # vencer não é silencioso
         self.assertFalse(pedidos.recent()[0]["ok"])
 
 
@@ -353,6 +357,102 @@ class RotaPedidoTest(unittest.TestCase):
         with mock.patch.object(self.server, "_agents", return_value=[agent("s-dono", 10, OTHER, "variacoes")]):
             self.server._deliver_queue()
         self.assertEqual([(e["status"], e["name"]) for e in pedidos.acomp()], [("trabalhando", "variacoes")])
+
+    def test_nao_ficou_que_venceu_na_fila_volta_para_conferir(self):
+        import time
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, "variacoes")])
+        [e] = pedidos.acomp()
+        pedidos.acomp_set(e["id"], status="conferir")
+        self.server.conferir({"id": e["id"], "ok": False, "text": "ainda torto"}, [agent("s-dono", 10, OTHER, status="busy")])
+        with mock.patch.object(self.server.push, "send_all"):
+            pedidos.queued(time.time() + pedidos.QUEUE_TTL + 5)
+        self.assertEqual((pedidos.acomp()[0]["status"], pedidos.acomp()[0]["falta"]), ("conferir", "ainda torto"))
+
+    def test_print_interrompido_pelo_reinicio_volta_a_ser_acompanhado(self):
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER)])
+        [e] = pedidos.acomp()
+        pedidos.acomp_set(e["id"], status="conferindo")
+        pedidos.retomar()
+        self.assertEqual(pedidos.acomp()[0]["status"], "trabalhando")
+
+    def test_gravar_ao_mesmo_tempo_nao_perde_pedido(self):
+        import threading
+        ts = [threading.Thread(target=lambda i=i: (pedidos.enqueue({"id": f"q{i}", "sessionId": "s", "text": "t"}), pedidos.track({"id": f"a{i}", "sessionId": "s"}),
+                                                   pedidos.acomp_set(f"a{i}", status="conferir"))) for i in range(20)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual((len(pedidos.queued()), sum(e["status"] == "conferir" for e in pedidos.acomp())), (20, 20))
+
+    def test_fila_e_conferencia_leem_a_lista_na_hora(self):
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, status="busy")])
+        with mock.patch.object(self.server, "_agents", return_value=[]) as lista, mock.patch.object(self.server.push, "send_all"):
+            self.server._deliver_queue()
+            self.server._check_done()
+        self.assertEqual([c.kwargs for c in lista.call_args_list], [{"fresh": True}] * 2)
+
+    def test_card_de_instrucao_nao_bloqueia_o_que_voce_manda(self):
+        self.patches[-1].stop()
+        try:
+            snap = {"sessions": [{"sessionId": "s-dono", "name": "x", "since": "t1"}], "pending": [{"sessionId": "s-dono", "source": "regra", "answerable": True}]}
+            with mock.patch.object(self.server, "_snapshot", snap), mock.patch.object(self.server.answer, "send") as send:
+                self.server._deliver(agent("s-dono", 10, OTHER), "oi")
+            send.assert_called_once()
+        finally:
+            self.patches[-1].start()
+
+    def fila(self, code=None, foto="t1", agente=True):
+        """Uma volta da fila: a sessão parou no turno t1; foto = o turno que a tela ainda mostra."""
+        def deliver(a, t):
+            if code is not None:
+                raise self.server.answer.Refused("não deu", code)
+            self.sent.append((a["sessionId"], t))
+        agentes = [agent("s-dono", 10, OTHER, "variacoes")] if agente else []
+        with mock.patch.object(self.server, "_agents", return_value=agentes), mock.patch.object(self.server, "_deliver", side_effect=deliver), \
+                mock.patch.object(self.server, "_snapshot", {"sessions": [{"sessionId": "s-dono", "since": foto}]}), \
+                mock.patch.object(self.server, "read_turn", return_value={"x": 1}), mock.patch.object(self.server.sessions, "turn_since", return_value="t1"), \
+                mock.patch.object(self.server.push, "send_all") as push:
+            self.server._deliver_queue()
+        return push
+
+    def test_fila_espera_a_foto_nova_em_vez_de_perder_o_pedido(self):
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, status="busy")])
+        self.fila(foto="t0")
+        self.assertEqual((self.sent, len(pedidos.queued())), ([], 1))
+        self.fila()
+        self.assertEqual((len(self.sent), pedidos.queued()), (1, []))
+
+    def test_fila_com_dialogo_aberto_ou_texto_na_caixa_espera(self):
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, status="busy")])
+        for code in ("ocupada", "caixa"):
+            self.fila(code).assert_not_called()
+            self.assertEqual(len(pedidos.queued()), 1)
+
+    def test_fila_que_nao_entra_avisa_e_o_nao_ficou_volta_para_conferir(self):
+        a = [agent("s-dono", 10, OTHER, "variacoes")]
+        self.server.pedido(self.body(), a)
+        [e] = pedidos.acomp()
+        pedidos.acomp_set(e["id"], status="conferir")
+        self.server.conferir({"id": e["id"], "ok": False, "text": "ainda torto"}, [agent("s-dono", 10, OTHER, status="busy")])
+        self.assertEqual(pedidos.acomp()[0]["status"], "fila")
+        push = self.fila(agente=False)
+        self.assertIn("A sessão fechou antes de parar", push.call_args[0][0]["body"])
+        self.assertEqual((pedidos.acomp()[0]["status"], pedidos.queued()), ("conferir", []))
+        v = self.server.servers_view()["acomp"][0]  # a tela diz por que não foi e devolve o que você escreveu
+        self.assertEqual((v["naoFoi"], v["falta"]), ("A sessão fechou antes de parar.", "ainda torto"))
+        self.server.conferir({"id": e["id"], "ok": False, "text": "ainda torto"}, a)
+        v = self.server.servers_view()["acomp"][0]
+        self.assertEqual((v["status"], v["naoFoi"], v["falta"]), ("trabalhando", None, None))
+
+    def test_pedido_na_sessao_da_missao_entra_em_qualquer_nivel(self):
+        self.patches[-1].stop()
+        try:
+            for ids, vale in (({"s-dono"}, True), (set(), False)):
+                with mock.patch.object(self.server, "_snapshot", {"sessions": [{"sessionId": "s-dono", "name": "x", "since": "t1"}]}), \
+                        mock.patch.object(self.server.missao, "sessoes", return_value=ids), mock.patch.object(self.server.answer, "send") as send:
+                    self.server._deliver(agent("s-dono", 10, OTHER), "oi")
+                self.assertEqual(send.call_args.kwargs["missao"], vale)
+        finally:
+            self.patches[-1].start()
 
     def test_termina_tira_o_depois_e_avisa(self):
         import time

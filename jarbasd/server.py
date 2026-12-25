@@ -203,6 +203,8 @@ def _refresh_forever():
     global _snapshot, _version, _built_from
     missao.on_change = _refresh_now.set
     missao.on_call = lambda m, text: threading.Thread(target=push.send_all, args=({"title": m["nome"], "tag": "missao-" + m["id"], "url": "/", "body": text.replace("**", "").replace("`", "")[:300]},), daemon=True).start()
+    missao.retomar()
+    pedidos.retomar()
     bots.on_done = _refresh_now.set  # o bot terminou: a resposta dele entra na próxima volta
     while True:
         begin = time.monotonic()
@@ -281,15 +283,23 @@ def _deliver(agent, text):
     if not row:
         raise answer.Refused(i18n.t("That session left the list. Refresh the screen."))
     if open_p and open_p.get("source") == "ask":
-        raise answer.Refused(i18n.t("That session has an options dialog open. Answer it first."))
-    if open_p and not (open_p.get("source") in {"texto", "proximo", "circulo", "contexto", "fechamento"} and open_p.get("answerable")):
-        raise answer.Refused(i18n.t("That session is waiting for something in the terminal (a permission, for example). Answer there."))
+        raise answer.Refused(i18n.t("That session has an options dialog open. Answer it first."), "ocupada")
+    if open_p and not (open_p.get("source") in {"texto", "proximo", "circulo", "contexto", "fechamento", "regra"} and open_p.get("answerable")):
+        raise answer.Refused(i18n.t("That session is waiting for something in the terminal (a permission, for example). Answer there."), "ocupada")
     item = {"sessionId": sid, "name": row["name"], "since": row.get("since"), "answerable": True, "source": "texto", "options": []}
-    answer.send(item, agent, text=text)
+    answer.send(item, agent, text=text, missao=sid in missao.sessoes())  # pedido seu na tela da missão: o nível da sessão não se aplica
 
 
 _queue_lock = threading.Lock()
 _STOPPED = {"idle", "waiting"}  # sessão parada: o pedido entra agora; trabalhando, vai para a fila
+
+
+def _foto_velha(sid):
+    """A tela ainda mostra o turno de antes (a foto nova sai no fim da volta): o envio seria recusado, e um diálogo novo passaria despercebido."""
+    with _cond:
+        row = next((s for s in _snapshot.get("sessions", []) if s["sessionId"] == sid), None)
+    turn = read_turn(sid)
+    return bool(row and turn) and row.get("since") != sessions.turn_since(turn)
 
 
 def _deliver_queue():
@@ -297,7 +307,7 @@ def _deliver_queue():
     if not _queue_lock.acquire(blocking=False):
         return
     try:
-        by_id = {a.get("sessionId"): a for a in _agents()}
+        by_id = {a.get("sessionId"): a for a in _agents(fresh=True)}  # digita: lê na hora (o 2º pedido não cai em cima do 1º)
         done = set()
         for e in pedidos.queued():
             agent = by_id.get(e["sessionId"])
@@ -308,17 +318,34 @@ def _deliver_queue():
             try:
                 if not agent:
                     raise answer.Refused(i18n.t("The session closed before it stopped."))
+                if _foto_velha(e["sessionId"]):
+                    continue
                 _deliver(agent, e["text"])
+                pedidos.unqueue(e["id"])  # já entrou: nada daqui para baixo pode mandá-lo de novo
                 _sent({**entry, "name": agent.get("name") or entry.get("name")})  # o nome de agora (a sessão pode ter sido renomeada)
                 pedidos.log({**entry, "ok": True, "late": True})
             except answer.Refused as exc:
                 if agent and agent.get("status") not in _STOPPED:
                     continue  # voltou a trabalhar no meio: tenta na próxima
+                if exc.code in {"ocupada", "caixa"}:
+                    continue  # parou perguntando algo, ou tem texto na caixa: entra quando você resolver
                 pedidos.log({**entry, "ok": False, "error": str(exc)})
+                _nao_entrou(entry, str(exc))
             pedidos.unqueue(e["id"])
             _refresh_now.set()
     finally:
         _queue_lock.release()
+
+
+def _nao_entrou(entry, erro):
+    """O pedido saiu da fila sem entrar na sessão: avisa você; o "não ficou" volta para conferir, com o que você escreveu."""
+    if (entry.get("track") or {}).get("id"):
+        pedidos.acomp_set(entry["track"]["id"], status="conferir", naoFoi=erro, falta=entry.get("falta"))
+    threading.Thread(target=push.send_all, args=({"title": entry.get("name") or "Jarbas", "tag": "pedido-fila", "url": "/#/servidores",
+                     "body": i18n.t("Your fix request did not go in: {error}", error=erro)[:300]},), daemon=True).start()
+
+
+pedidos.on_expire = _nao_entrou
 
 
 def _sent(entry):
@@ -419,7 +446,7 @@ def conferir(body, agents):
     if not e:
         return 404, {"error": i18n.t("That request is no longer in the list.")}
     if body.get("ok") is True:
-        pedidos.acomp_set(e["id"], status="ok", okAt=time.time())
+        pedidos.acomp_set(e["id"], status="ok", okAt=time.time(), naoFoi=None, falta=None)
         _refresh_now.set()
         return 200, {"ok": True}
     if e.get("status") not in {"conferir", "ok"}:
@@ -433,10 +460,10 @@ def conferir(body, agents):
         return 400, {"error": str(exc)}
     t = {**pedidos.again(e), "pedido": " ".join(str(body.get("text") or "").split())[:300]}
     entry = {"sessionId": e["sessionId"], "name": agent.get("name"), "server": e.get("server"), "url": e.get("url"),
-             "pedido": t["pedido"], "prints": {}, "text": text, "track": t}
+             "pedido": t["pedido"], "prints": {}, "text": text, "track": t, "falta": str(body.get("text") or "").strip()[:700]}
     code, out = _hand(entry, agent)
     if out.get("queued"):
-        pedidos.acomp_set(e["id"], status="fila")
+        pedidos.acomp_set(e["id"], status="fila", naoFoi=None, falta=None)
     return code, out
 
 
@@ -490,7 +517,7 @@ def _check_done():
     if not _acomp_lock.acquire(blocking=False):
         return
     try:
-        by_id = {a.get("sessionId"): a for a in _agents()}
+        by_id = {a.get("sessionId"): a for a in _agents(fresh=True)}  # a lista guardada ainda diz "parada" logo depois do envio
         for e in pedidos.acomp():
             if e.get("status") != "trabalhando":
                 continue
@@ -530,7 +557,7 @@ def acomp_view(e):
     name = lambda p: os.path.basename(p) if p else None  # noqa: E731
     return {"id": e["id"], "name": e.get("name"), "sessionId": e["sessionId"], "server": e.get("server"), "url": e.get("url"),
             "pedido": e.get("pedido"), "status": e.get("status"), "round": e.get("round") or 1, "sentAt": e.get("sentAt"),
-            "doneAt": e.get("doneAt"), "reply": e.get("reply"), "error": e.get("error"), "tela": name(e.get("tela")),
+            "doneAt": e.get("doneAt"), "reply": e.get("reply"), "error": e.get("error"), "naoFoi": e.get("naoFoi"), "falta": e.get("falta"), "tela": name(e.get("tela")),
             "telaDepois": name(e.get("telaDepois")),
             "points": [{"text": p.get("text"), "selector": p.get("selector"), "antes": name(p.get("antes")), "depois": name(p.get("depois")),
                         "moved": bool(p.get("moved"))} for p in e.get("points") or []]}
@@ -784,7 +811,7 @@ class Handler(BaseHTTPRequestHandler):
             if acao == "criar":
                 m = missao.criar(body.get("pedido"), body.get("projeto"), body.get("teto"))
             elif acao == "dizer":
-                m = missao.dizer(mid, body.get("texto"))
+                m = missao.dizer(mid, body.get("texto"), body.get("duvida"))
             elif acao == "licenca":
                 m = missao.licenca(mid, body.get("licenca"), body.get("resposta"))
             elif acao in simple:
@@ -1042,7 +1069,7 @@ class Handler(BaseHTTPRequestHandler):
         """/api/goal {sessionId, text} | {sessionId, keep}; /api/auto {sessionId, on} | {sessionId, since, cancel}."""
         sid = body.get("sessionId")
         if path == "/api/auto" and body.get("cancel"):
-            if not decide.cancel(sid, body.get("since")):
+            if not decide.cancel(sid, body.get("since"), assumiu=bool(body.get("assumiu"))):
                 return self._json(409, {"error": i18n.t("There was no answer marked for that question.")})
             _refresh_now.set()
             return self._json(200, {"ok": True})

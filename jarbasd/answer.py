@@ -37,7 +37,8 @@ def clean(text, slash=False):
     return text
 
 
-def _already_sent(session_id, since):
+def _already_sent(session_id, since, slash=False):
+    """O /compact do card não responde a parada (o marco do turno nem muda): só impede outro /compact."""
     try:
         lines = LOG.read_text().splitlines()
     except OSError:
@@ -47,7 +48,7 @@ def _already_sent(session_id, since):
             d = json.loads(raw)
         except ValueError:
             continue
-        if d.get("sessionId") == session_id and d.get("since") == since and d.get("ok"):
+        if d.get("sessionId") == session_id and d.get("since") == since and d.get("ok") and str(d.get("typed") or "").startswith("/") == slash:
             return True
     return False
 
@@ -146,13 +147,18 @@ def _type_dialog(target, dialog):
     if tabs:
         if not _wait(lambda: any(l.startswith("1. Submit answers") or l.startswith("❯ 1. Submit answers") for l in _lines(screen())), 4):
             raise stop
-        review = " ".join(_lines(screen()))
+        review = _junto(" ".join(_lines(screen())))
         for q, picked, text in dialog:
             said = ", ".join([o["raw"] for o in picked] + ([text] if text else []))
-            if said not in review:
+            if _junto(said) not in review:
                 raise stop
         terminal.type_text(target, "1")
     return "; ".join(", ".join([o["label"] for o in p] + ([t] if t else [])) for _, p, t in dialog)
+
+
+def _junto(text):
+    """Sem espaço nenhum: a caixa parte ao meio a palavra que não cabe na linha (um endereço, um caminho), e nada mais bateria."""
+    return "".join((text or "").split())
 
 
 def _wait(cond, seconds=10.0, step=0.4):
@@ -182,7 +188,7 @@ def send(item, agent, label=None, text=None, auto=False, slash=False, answers=No
                 raise Refused(i18n.t("You are typing in this session from the app; Jarbas is waiting."), "digitando")
             if not item.get("answerable"):
                 raise Refused(i18n.t("This question has to be answered in the terminal."))
-            if _already_sent(sid, since):
+            if _already_sent(sid, since, slash=slash and str(text or "").startswith("/")):
                 raise Refused(i18n.t("This question was already answered from the app."))
             if agent is None or agent.get("status") not in {"idle", "waiting"}:
                 raise Refused(i18n.t("The session is working again. Refresh the screen."))
@@ -228,12 +234,12 @@ def send(item, agent, label=None, text=None, auto=False, slash=False, answers=No
                 if terminal.input_box(vt) != "":
                     raise Refused(i18n.t("There is text in the terminal box. Answer there so they do not mix."), "caixa")
                 terminal.type_text(target, typed)
-                same = lambda: " ".join((terminal.input_box(terminal.screen(target)) or "").split()) == typed
+                same = lambda: _junto(terminal.input_box(terminal.screen(target))) == _junto(typed)
                 if not _wait(same, 3):
                     raise Refused(i18n.t("I typed it, but the terminal box did not show the right text. It stayed there without Enter: check the terminal."))
                 terminal.press(target, "enter")
                 if typed.startswith("/"):  # comando não vira pedido no transcript: basta a caixa esvaziar
-                    ok = _wait(lambda: " ".join((terminal.input_box(terminal.screen(target)) or "").split()) != typed)
+                    ok = _wait(lambda: not same())
                 else:
                     ok = _wait(lambda: (sessions.read_turn(path) or {}).get("prompt") == typed)
             if not ok:

@@ -1,9 +1,13 @@
+<script>
+const guardados = new Map() // pergunta → o que você escreveu ou marcou e ainda não foi: sobrevive a trocar de pergunta e a sair desta tela
+</script>
+
 <script setup>
 // "Precisa de você": uma decisão por vez. A barra de cima é a fila (clique num traço para pular para ela);
 // responder ou pular avança. Opção arriscada pede segundo clique, e o envio espera 5 s para dar tempo de desfazer.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GoalPanel from './GoalPanel.vue'
-import { post, previewLabel } from './api.js'
+import { avisa, post, previewLabel } from './api.js'
 import { locale, t, tn } from './i18n.js'
 
 const hm = (iso) => new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -72,7 +76,6 @@ function reset() {
 // depois de trocar de pergunta, um toque duplo não pode responder a próxima sem ler
 let lockedUntil = 0
 const locked = () => Date.now() < lockedUntil
-watch(curKey, () => { reset(); lockedUntil = Date.now() + 600 })
 
 function go(k) {
   if (!isOpen(k)) return
@@ -104,14 +107,38 @@ const suggest = (p) => (p.questions || []).map((q) => {
   return pick.map((o) => o.label)
 })
 const picks = ref([]) // [{ labels: [], text: '' }] por pergunta
-watch(() => cur.value && qkey(cur.value), () => { picks.value = suggest(cur.value || {}).map((labels) => ({ labels, text: '' })) }, { immediate: true })
+const inicial = (p) => (p.options?.length ? '' : p.proposal || '')
+function guarda(k) {
+  const p = byKey.value.get(k)
+  if (!p) return
+  if (p.questions?.length) { if (picks.value.length) guardados.set(k, picks.value.map((a) => ({ ...a }))) }
+  else if (writing.value) {
+    if (draft.value.trim() && draft.value !== inicial(p)) guardados.set(k, draft.value)
+    else guardados.delete(k)
+  }
+}
+function volta(k) {
+  const p = byKey.value.get(k)
+  const g = guardados.get(k)
+  reset()
+  picks.value = Array.isArray(g) ? g.map((a) => ({ ...a })) : suggest(p || {}).map((labels) => ({ labels, text: '' }))
+  if (typeof g === 'string') { draft.value = g; writing.value = true }
+}
+function desiste() {
+  writing.value = false
+  guardados.delete(curKey.value)
+}
+volta(curKey.value)
+watch(curKey, (k, antes) => { guarda(antes); volta(k); lockedUntil = Date.now() + 600 })
 const has = (qi, label) => picks.value[qi]?.labels.includes(label)
+const mexeu = ref('') // a pergunta de várias respostas em que você já mudou algo
 function pick(qi, label, multi) {
+  mexeu.value = curKey.value
   const a = picks.value[qi]
   if (multi) a.labels = has(qi, label) ? a.labels.filter((x) => x !== label) : [...a.labels, label]
   else { a.labels = [label]; a.text = '' }
 }
-function typed(qi, multi) { if (!multi && picks.value[qi].text.trim()) picks.value[qi].labels = [] }
+function typed(qi, multi) { mexeu.value = curKey.value; if (!multi && picks.value[qi].text.trim()) picks.value[qi].labels = [] }
 const said = (p) => picks.value.map((a, i) => [...p.questions[i].options.filter((o) => a.labels.includes(o.label)).map((o) => o.label), ...(a.text.trim() ? [a.text.trim()] : [])].join(', '))
 const dialogReady = (p) => picks.value.length === p.questions.length && said(p).every(Boolean)
 function sendDialog(p) {
@@ -140,7 +167,7 @@ function sendDraft(p) {
 }
 async function write(p) {
   if (props.blocked(p)) return
-  draft.value = p.options?.length ? '' : p.proposal || ''
+  draft.value = inicial(p)
   writing.value = true
   await nextTick()
   draftEl.value?.focus()
@@ -162,13 +189,28 @@ async function flush() {
   queued.value = null
   sent.value = new Set([...sent.value, q.key])
   const res = await props.reply(q.p, q.body)
-  if (res?.ok) return
+  if (res?.ok) { guardados.delete(q.key); return }
+  const text = res?.text || t("Couldn't send.")
   sent.value = new Set([...sent.value].filter((k) => k !== q.key))
   sync()
+  const escrevendo = curKey.value !== q.key && ((writing.value && draft.value.trim()) || picks.value.some((a) => a.text.trim()))
+  const deQuem = t('The answer to {name} was not sent: {error}', { name: q.p.name, error: text })
+  if (saiu || escrevendo) return avisa(deQuem) // não troca a pergunta em que você está
   curKey.value = q.key
   await nextTick()
-  note.value = { ok: false, text: res?.text || t("Couldn't send.") }
+  note.value = { ok: false, text }
+  avisa(text, deQuem) // outra tela por cima (Ajustes, a sessão): o motivo aparece nela
+  await nextTick()
+  noteEl.value?.scrollIntoView({ block: 'center' }) // no celular ele nasce abaixo da dobra, e o cartão volta sem explicar
 }
+// começou a editar ou mandou a sua (que ainda espera o Desfazer): a automática não pode sair antes
+const minha = computed(() => {
+  const ks = [queued.value?.key, writing.value || mexeu.value === curKey.value ? curKey.value : null]
+  return ks.map((k) => byKey.value.get(k)).filter((p) => p?.autoAt)
+})
+watch(() => minha.value.map((p) => qkey(p) + p.autoAt).join(), () => minha.value.forEach((p) => guard(() => props.cancelAuto(p, true))))
+const noteEl = ref(null)
+let saiu = false
 function undo() {
   const q = queued.value
   if (!q) return
@@ -217,6 +259,7 @@ function onKey(e) {
   else if (!p || !props.canAnswer) return
   else if (p.questions && k === 'enter' && e.target === document.body) sendDialog(p)
   else if (p.questions && /^[1-9]$/.test(k)) return
+  else if (writing.value && /^([1-9]|e|enter)$/.test(k)) { if (k === 'enter' && e.target !== document.body) return; draftEl.value?.focus() } // há texto seu aberto: a tecla não manda outra coisa
   else if (/^[1-9]$/.test(k) && p.options[+k - 1]) choose(p, p.options[+k - 1])
   else if (k === 'enter' && !p.options.length && p.proposal && e.target === document.body) sendProposal(p)
   else if (k === 'e' && !p.questions) write(p)
@@ -232,6 +275,8 @@ onMounted(() => { window.addEventListener('keydown', onKey); window.addEventList
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('pagehide', onHide)
+  saiu = true
+  guarda(curKey.value)
   flush()
 })
 </script>
@@ -277,9 +322,9 @@ onBeforeUnmount(() => {
       <p v-if="blocked(cur)" class="fq-note">{{ t('Answer in the terminal.') }} {{ blocked(cur) }}</p>
 
       <!-- bot da instrução: trabalhando, esperando, deixou com você ou a resposta dele -->
-      <div v-if="cur.rule?.bot" class="fq-bot" role="status">
+      <div v-if="cur.rule?.bot || (cur.rule && cur.source === 'proximo')" class="fq-bot" role="status">
         <p class="fq-bot-h">
-          <span class="fq-chip jarbas">@{{ cur.rule.bot }}</span>
+          <span class="fq-chip jarbas">{{ cur.rule.bot ? '@' + cur.rule.bot : t('Your rule') }}</span>
           <span v-if="cur.rule.rodando" class="mono"><span class="fq-bot-spin" aria-hidden="true"></span>{{ t('working on it…') }}</span>
           <span v-else-if="cur.rule.espera" class="mono">{{ t('waiting: {why}', { why: cur.rule.espera }) }}</span>
           <span v-else-if="cur.rule.erro" class="mono">{{ t('could not finish: {error}', { error: cur.rule.erro }) }}</span>
@@ -287,15 +332,16 @@ onBeforeUnmount(() => {
           <span v-else class="mono">{{ cur.rule.sombra ? t('in shadow · would answer') : t('answers') }}</span>
         </p>
         <p v-if="cur.rule.nota" class="fq-bot-n">{{ cur.rule.nota }}</p>
+        <p v-else-if="cur.source === 'proximo' && cur.rule.answer" class="fq-bot-n">{{ cur.rule.answer }}</p>
         <p v-if="cur.rule.motivo" class="mono fq-bot-why">{{ cur.rule.motivo }}</p>
       </div>
 
       <!-- escrever (outra resposta ou editar a proposta) -->
       <form v-if="writing" class="fq-write" @submit.prevent="sendDraft(cur)">
-        <textarea ref="draftEl" v-model="draft" rows="4" maxlength="2000" :aria-label="t('Answer for {name}', { name: cur.name })" @keydown.meta.enter.prevent="sendDraft(cur)" @keydown.esc="writing = false"></textarea>
+        <textarea ref="draftEl" v-model="draft" rows="4" maxlength="2000" :aria-label="t('Answer for {name}', { name: cur.name })" @keydown.meta.enter.prevent="sendDraft(cur)" @keydown.esc="desiste()"></textarea>
         <div class="fq-write-a">
           <button type="submit" class="btn rec" :disabled="!draft.trim()">{{ t('Send') }} <kbd class="mono">⌘↵</kbd></button>
-          <button type="button" class="btn text" @click="writing = false">{{ t('Cancel') }}</button>
+          <button type="button" class="btn text" @click="desiste">{{ t('Cancel') }}</button>
         </div>
       </form>
 
@@ -342,7 +388,7 @@ onBeforeUnmount(() => {
 
       <!-- proposta do Jarbas, instrução sua ou próximo passo -->
       <template v-else-if="cur.proposal">
-        <p v-if="!cur.rule?.bot" class="mono fq-k">{{ cur.rule ? t('Your rule') + (cur.rule.sombra ? ' · ' + t('in shadow') : '') : t('Jarbas proposes sending') }}</p>
+        <p v-if="!cur.rule?.bot || cur.source === 'proximo'" class="mono fq-k">{{ cur.rule && cur.source !== 'proximo' ? t('Your rule') + (cur.rule.sombra ? ' · ' + t('in shadow') : '') : t('Jarbas proposes sending') }}</p>
         <blockquote class="fq-prop">{{ cur.proposal }}</blockquote>
         <div class="fq-send">
           <button type="button" class="btn rec" :class="{ armed: armed === PROPOSAL }" :disabled="!!blocked(cur)" @click="sendProposal(cur)">
@@ -365,7 +411,7 @@ onBeforeUnmount(() => {
       </a>
       <div v-if="autoLeft(cur) !== null" class="auto-bar" role="status">
         <span class="mono auto-sec">{{ autoLeft(cur) }}s</span>
-        <span v-if="cur.rule">{{ cur.rule.bot ? t('@{name} will send:', { name: cur.rule.bot }) : t('I will send your rule:') }} <b>“{{ cur.autoAnswer }}”</b>.</span>
+        <span v-if="cur.rule && !cur.rule.sombra">{{ cur.rule.bot ? t('@{name} will send:', { name: cur.rule.bot }) : t('I will send your rule:') }} <b>“{{ cur.autoAnswer }}”</b>.</span>
         <span v-else>{{ t('I will answer') }} <b>“{{ cur.autoAnswer }}”</b>: {{ t('a simple, reversible decision.') }}</span>
         <button type="button" class="auto-cancel" :disabled="!canAnswer" @click="guard(() => cancelAuto(cur))">{{ t('Cancel') }}</button>
       </div>
@@ -379,7 +425,7 @@ onBeforeUnmount(() => {
       <p v-if="cur.stuck" class="mono note err">{{ t('Stuck: {reason}. Check the session.', { reason: cur.autoHeld }) }}</p>
       <p v-else-if="cur.autoHeld && cur.auto" class="mono note">{{ t('I will not send it on my own: {reason}.', { reason: cur.autoHeld }) }}</p>
       <p v-if="cur.redoAt" class="mono note">{{ t('It did not go through; I will try again at {time} ({n} of {max}).', { time: hm(cur.redoAt), n: cur.redoN + 1, max: cur.redoMax }) }}</p>
-      <p v-if="note" class="mono note" :class="note.ok ? 'ok' : 'err'" role="status">{{ note.text }}</p>
+      <p v-if="note" ref="noteEl" class="mono note" :class="note.ok ? 'ok' : 'err'" role="status">{{ note.text }}</p>
 
       <div class="fq-acts">
         <button v-if="openKeys.length > 1" type="button" @click="step(1)">{{ t('Skip') }} <kbd class="mono">→</kbd></button>
@@ -437,6 +483,8 @@ onBeforeUnmount(() => {
 .fq-empty { padding: 64px 0; display: flex; flex-direction: column; gap: 8px; }
 .fq-empty-t { margin: 0; font-size: 34px; line-height: 40px; letter-spacing: -0.8px; }
 .fq-item { display: flex; flex-direction: column; gap: 18px; padding-top: 12px; }
+.fq-item { overflow-wrap: break-word; } /* nome sem espaço quebra em vez de sair do cartão */
+.fq-dq legend, .fq-drt, .fq-opt strong, .fq-eff, .fq-sum, .fq-why p, .fq-more p, .fq-others { min-width: 0; overflow-wrap: anywhere; }
 .fq-who { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
 .fq-name { background: hsl(var(--h) 70% 50% / 0.16); border: 1px solid hsl(var(--h) 70% 55% / 0.55); border-radius: 8px; padding: 3px 10px; font: inherit; font-weight: 500; color: var(--ink); cursor: pointer; }
 .fq-name:hover { background: hsl(var(--h) 70% 50% / 0.28); }
