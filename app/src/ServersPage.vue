@@ -1,3 +1,10 @@
+<script>
+import { reactive as reativo } from 'vue'
+// servidor → pedido a caminho ou recém-respondido. Fora do componente: sair da tela e voltar mostra o envio como está
+const envios = reativo(new Map())
+const faltas = reativo({}) // um por pedido: ver outro (ou sair da tela) não apaga o que você escrevia
+const julgando = reativo(new Set()) // pedidos com o "Ficou bom" ou o "Reenviar" a caminho
+</script>
 <script setup>
 // Servidores do srv, agrupados pela sessão que recebe os pedidos de cada um, e a tela ao vivo de um deles.
 // A tela é uma aba de verdade do Chrome do Mac (grupo Jarbas, logada): o app mostra o print dela algumas vezes por segundo,
@@ -64,8 +71,12 @@ function scaleFor() {
   const want = (box.width * (window.devicePixelRatio || 1)) / (shot.value.vw * (shot.value.dpr || 1))
   return Math.min(1, Math.max(0.3, Math.round(want * 20) / 20))
 }
+// loopId muda a cada servidor aberto: o que foi pedido no de antes não mexe na tela, nos pontos nem no texto do de agora
+let erroDoLaco = false
 async function grab() {
+  const id = loopId
   const r = await tela('shot', { scale: scaleFor() })
+  if (id !== loopId) return
   shot.value = { src: `data:${r.mime};base64,${r.image}`, vw: r.viewport[0], vh: r.viewport[1], dpr: r.dpr }
 }
 async function run(id) {
@@ -74,6 +85,7 @@ async function run(id) {
   try {
     await tela('open')
     for (let i = 0; i < 40 && !stage.value && id === loopId; i++) await wait(250) // a lista ainda carregando
+    if (id !== loopId) return
     await autoSize()
   } catch (e) {
     if (id === loopId) liveErr.value = e.message
@@ -83,9 +95,12 @@ async function run(id) {
     if (document.hidden || choosing.value) { await wait(500); continue } // a extensão faz uma coisa por vez: a seleção vai na frente
     try {
       await grab()
-      liveErr.value = ''
+      if (id === loopId && erroDoLaco) liveErr.value = '' // o erro de um toque ou de um texto seu fica à vista
+      erroDoLaco = false
     } catch (e) {
+      if (id !== loopId) return
       liveErr.value = e.message
+      erroDoLaco = true
       await wait(2000)
     }
     await wait(350)
@@ -101,22 +116,37 @@ async function autoSize() {
 const SIZES = [{ w: 390, h: 844, k: 'm' }, { w: 768, h: 1024, k: 't' }, { w: 1280, h: 800, k: 'd' }]
 const size = ref(null)
 async function setSize(s) {
+  const id = loopId
   try {
     if (size.value === s.w) await autoSize()
-    else { await tela('size', { w: s.w, h: s.h }); size.value = s.w }
-    await grab().catch(() => {})
+    else { await tela('size', { w: s.w, h: s.h }); if (id === loopId) size.value = s.w }
+    if (id === loopId) await grab().catch(() => {})
   } catch (e) {
-    liveErr.value = e.message
+    if (id === loopId) liveErr.value = e.message
   }
 }
 function start() {
   loopId++
-  picking.value = false
+  picking.value = choosing.value = false
   cancel()
   size.value = null
+  const v = envios.get(props.selected)
+  if (v) { points.value = v.pontos; errors.value = v.erros; refAtt.value = v.ref; sid.value = v.quem }
+  respondeu()
   if (props.selected) run(loopId)
 }
+function respondeu() { // a resposta do envio deste servidor chegou, com você aqui ou ao voltar
+  const v = envios.get(props.selected)
+  if (!v || v.indo) return
+  envios.delete(props.selected)
+  if (v.motivo) return (msg.value = { err: true, text: v.motivo })
+  msg.value = { text: v.r.queued ? naFila(v.r) : t('Sent to {session}. I will let you know when it is ready to check.', { session: v.r.session }) }
+  picking.value = false
+  cancel()
+  load()
+}
 watch(() => props.selected, () => { msg.value = null; start() }) // o recado era do servidor de antes
+watch(() => envios.get(props.selected)?.indo, (indo) => { if (indo === false) respondeu() }) // depois do de cima: ao voltar, é o start() que mostra a resposta
 
 const pointAt = (cx, cy) => {
   const r = img.value.getBoundingClientRect()
@@ -124,31 +154,38 @@ const pointAt = (cx, cy) => {
 }
 async function act(op, extra) {
   if (!props.canAnswer) return
+  const id = loopId
+  if (!erroDoLaco) liveErr.value = ''
   try {
     const r = await tela(op, extra)
-    await grab().catch(() => {})
+    if (id === loopId) await grab().catch(() => {})
     return r
   } catch (e) {
+    if (id !== loopId) return
     liveErr.value = e.message
+    setTimeout(() => { if (!erroDoLaco && liveErr.value === e.message) liveErr.value = '' }, 8000)
   }
 }
 async function tap(cx, cy) {
   if (!shot.value || !props.canAnswer) return
   const p = pointAt(cx, cy)
   if (picking.value) {
-    if (choosing.value) return // ainda lendo o ponto anterior
+    if (choosing.value || sending.value) return // ainda lendo o ponto anterior, ou mandando
     if (points.value.length >= 12) { picking.value = false; return }
     choosing.value = true
+    const id = loopId
     try {
       const got = await tela('pick', p)
+      if (id !== loopId) return
       points.value.push(reactive({ pick: got, text: '', strokes: [] }))
       openPt.value = points.value.length - 1
       if (pageErrors.value) errors.value = pageErrors.value
       if (window.innerWidth > 720) setTimeout(() => document.getElementById('sv-text')?.focus(), 0)
     } catch (e) {
-      liveErr.value = e.message
+      if (id === loopId) liveErr.value = e.message
+    } finally {
+      if (id === loopId) choosing.value = false
     }
-    choosing.value = false
     return
   }
   act('click', p)
@@ -178,11 +215,18 @@ function onClick(e) { if (e.pointerType !== 'touch') tap(e.clientX, e.clientY) }
 
 const typing = ref(false)
 const typed = ref('')
+const digitando = ref(false)
 async function sendTyped(enter) {
-  const t = typed.value
-  if (t) await act('type', { text: t })
-  if (enter) await act('key', { key: 'Enter' })
-  typed.value = ''
+  if (digitando.value) return
+  digitando.value = true
+  const texto = typed.value, id = loopId
+  try {
+    if (texto && !(await act('type', { text: texto }))) return // não digitou: o texto fica no campo, e sem Enter
+    if (typed.value === texto) typed.value = ''
+    if (enter && id === loopId) await act('key', { key: 'Enter' })
+  } finally {
+    digitando.value = false
+  }
 }
 const busyLogin = ref(false)
 async function signIn() {
@@ -201,7 +245,7 @@ const refAtt = ref(null) // {artifact, title} | {image, title}
 const refMenu = ref(false)
 const arts = ref([])
 const sid = ref('')
-const sending = ref(false)
+const sending = computed(() => !!envios.get(props.selected)?.indo)
 const showWhat = ref(false)
 const aoWhat = ({ el }) => { el.parentElement.scrollTop = el.offsetTop - el.parentElement.offsetTop } // abre à vista, na parte que rola
 // os erros da aba vão no pedido: lidos ao ligar o Selecionar, enquanto você mira (a 1ª leitura liga o depurador e demora)
@@ -209,7 +253,8 @@ const pageErrors = ref(null)
 watch(picking, (on) => {
   if (!on || points.value.length || !props.selected) return
   pageErrors.value = null
-  tela('errors').then((r) => { pageErrors.value = r.errors; if (points.value.length) errors.value = r.errors }).catch(() => {})
+  const id = loopId
+  tela('errors').then((r) => { if (id !== loopId) return; pageErrors.value = r.errors; if (points.value.length) errors.value = r.errors }).catch(() => {})
 })
 const target = computed(() => (sid.value ? data.value?.sessions.find((x) => x.sessionId === sid.value) : cur.value?.session) ?? null)
 const canSend = computed(() => props.canAnswer && points.value.length > 0 && points.value.every((p) => p.text.trim()) && !!target.value && !sending.value)
@@ -235,7 +280,7 @@ const errSummary = computed(() => {
 function cancel() { points.value = []; openPt.value = 0; errors.value = []; refAtt.value = null; refMenu.value = false; sid.value = ''; showWhat.value = false }
 function drop(i) {
   points.value.splice(i, 1)
-  openPt.value = Math.max(0, Math.min(openPt.value, points.value.length - 1))
+  openPt.value = Math.max(0, Math.min(openPt.value - (i < openPt.value ? 1 : 0), points.value.length - 1)) // o aberto continua aberto
   if (!points.value.length) cancel()
 }
 async function openRefs() {
@@ -248,31 +293,29 @@ async function refFile(e) {
   const f = e.target.files?.[0]
   e.target.value = ''
   if (!f) return
-  try { refAtt.value = { image: await shrink(f), title: f.name || 'print' }; refMenu.value = false } catch (err) { msg.value = { err: true, text: err.message } }
+  const id = loopId
+  try { const image = await shrink(f); if (id === loopId) { refAtt.value = { image, title: f.name || 'print' }; refMenu.value = false } } catch (err) { msg.value = { err: true, text: err.message } }
 }
 function onPaste(e) {
   if (!points.value.length) return
   const f = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'))?.getAsFile()
   if (f) { e.preventDefault(); refFile({ target: { files: [f], value: '' } }) }
 }
+const naFila = (r) => (r.atras ? `${t('It goes in after the request already waiting for {session}.', { session: r.session })} ${r.motivo || ''}`.trim() : t('{session} is working: I will send it when it stops.', { session: r.session }))
 async function send() {
   if (!canSend.value) return
-  sending.value = true
-  const onde = props.selected
+  const onde = props.selected, quem = sid.value || undefined, erros = errors.value, ref_ = refAtt.value, url = points.value[0].pick.url, last = points.value[points.value.length - 1].pick // antes de esperar: trocar de servidor limpa tudo isto
+  const pontos = points.value
+  envios.set(onde, { indo: true, pontos, erros, ref: ref_, quem: quem || '', motivo: '', r: null })
   try {
-    const pts = await Promise.all(points.value.map(async (p) => ({ text: p.text.trim(), element: p.pick.element, ponto: await flatten(shotOf(p), p.strokes) })))
-    const last = points.value[points.value.length - 1].pick
-    const refBody = refAtt.value?.artifact ? { artifact: refAtt.value.artifact } : refAtt.value?.image ? { image: refAtt.value.image } : undefined
-    const r = await post('/api/pedido', { server: onde, url: points.value[0].pick.url, sessionId: sid.value || undefined,
-      points: pts, tela: last.shots.tela, errors: errors.value, ref: refBody })
-    if (props.selected === onde) msg.value = { text: r.queued ? t('{session} is working: I will send it when it stops.', { session: r.session }) : t('Sent to {session}. I will let you know when it is ready to check.', { session: r.session }) }
-    picking.value = false
-    cancel()
-    load()
+    const pts = await Promise.all(pontos.map(async (p) => ({ text: p.text.trim(), element: p.pick.element, ponto: await flatten(shotOf(p), p.strokes) })))
+    const refBody = ref_?.artifact ? { artifact: ref_.artifact } : ref_?.image ? { image: ref_.image } : undefined
+    const r = await post('/api/pedido', { server: onde, url, sessionId: quem,
+      points: pts, tela: last.shots.tela, errors: erros, ref: refBody })
+    Object.assign(envios.get(onde), { r, indo: false })
   } catch (e) {
-    msg.value = { err: true, text: e.message }
+    Object.assign(envios.get(onde), { motivo: e.message || t("Couldn't send."), indo: false })
   }
-  sending.value = false
 }
 
 // ---- pins sobre a tela: a posição do print dentro do palco ----
@@ -289,29 +332,30 @@ const acomp = computed(() => data.value?.acomp ?? [])
 const ped = computed(() => acomp.value.find((e) => e.id === props.pedido) ?? null)
 const cmpPt = ref(0)
 const slide = ref(50)
-const again = ref('')
-const judging = ref(false)
+const again = computed({ get: () => faltas[props.pedido] || '', set: (v) => { faltas[props.pedido] = v } })
+const judging = computed(() => julgando.has(props.pedido))
 const printUrl = (n) => (n ? `/api/pedidos/print/${encodeURIComponent(n)}` : null)
 const tabName = (t) => { const w = (t || '').trim(); return w.length > 24 ? w.slice(0, 23).trimEnd() + '…' : w }
 const minutes = (e) => (e.doneAt && e.sentAt ? Math.max(1, Math.round((e.doneAt - e.sentAt) / 60)) : null)
-watch(() => props.pedido, () => { msg.value = null; cmpPt.value = 0; slide.value = 50; again.value = '' })
+watch(() => props.pedido, () => { msg.value = null; cmpPt.value = 0; slide.value = 50 })
 watch(() => [ped.value?.id, ped.value?.status], ([id, st], [antesId, antes]) => {
   if (id !== antesId || antes !== 'fila' || st === antes) return
   msg.value = null // "mando quando ela parar" já não vale
 })
-watch(() => ped.value?.naoFoi && ped.value.falta, (f) => { if (f && !again.value) again.value = f }, { immediate: true }) // o que não entrou volta para o campo
+watch([() => ped.value?.naoFoi && ped.value.falta, () => ped.value?.id], ([f]) => { if (f && faltas[props.pedido] === undefined) again.value = f }, { immediate: true }) // o que não entrou volta para o campo
 async function verdict(ok) {
   if (!ped.value || judging.value || (!ok && !again.value.trim())) return
-  judging.value = true
+  const id = ped.value.id, falta = again.value
+  julgando.add(id)
   try {
-    const r = await post('/api/pedido/conferir', ok ? { id: ped.value.id, ok: true } : { id: ped.value.id, ok: false, text: again.value.trim() })
-    msg.value = { text: ok ? t('Closed. Looks good.') : r.queued ? t('{session} is working: I will send it when it stops.', { session: r.session }) : t('Resent to {session}.', { session: r.session }) }
-    again.value = ''
+    const r = await post('/api/pedido/conferir', ok ? { id, ok: true } : { id, ok: false, text: falta.trim() })
+    if (props.pedido === id) msg.value = { text: ok ? t('Closed. Looks good.') : r.queued ? naFila(r) : t('Resent to {session}.', { session: r.session }) }
+    if (faltas[id] === falta) delete faltas[id] // o que você digitou depois de enviar fica
     await load()
   } catch (e) {
-    msg.value = { err: true, text: e.message }
+    if (props.pedido === id) msg.value = { err: true, text: e.message }
   }
-  judging.value = false
+  julgando.delete(id)
 }
 
 let poll = null
@@ -404,8 +448,8 @@ onBeforeUnmount(() => {
           </template>
         </div>
         <form v-if="typing" class="sv-type" @submit.prevent="sendTyped(true)">
-          <input v-model="typed" class="mono" :placeholder="t('Type into the focused field on screen (never a password)')" autocomplete="off" />
-          <button type="button" class="sb" @click="sendTyped(false)">{{ t('Type') }}</button>
+          <input v-model="typed" class="mono" :readonly="digitando" :placeholder="t('Type into the focused field on screen (never a password)')" autocomplete="off" />
+          <button type="button" class="sb" :disabled="digitando" @click="sendTyped(false)">{{ t('Type') }}</button>
           <button type="submit" class="sb p">{{ t('Type + Enter') }}</button>
           <button type="button" class="sb" :disabled="busyLogin" :title="t('Signs in with the password saved in Chrome or in ~/.jarbas/.env')" @click="signIn">{{ busyLogin ? t('Signing in…') : t('Sign in with saved password') }}</button>
         </form>
@@ -420,18 +464,18 @@ onBeforeUnmount(() => {
             <span class="pin on-stage" :class="{ cur: i === openPt }" :style="pinStyle(p)">{{ i + 1 }}</span>
           </template>
           <p v-if="shot" class="hint" :class="{ beside: points.length }">{{ choosing ? t('Reading the element…') : picking ? (points.length ? t('Tap another point · Esc to finish') : t('Tap the element you want to fix')) : points.length ? t('Select to add another point') : t('Tap clicks on the screen · Select picks an element') }}</p>
-        <div v-if="points.length" class="sv-sheet" role="dialog" :aria-label="t('Fix request')" @wheel.stop @click.stop>
+        <div v-if="points.length" class="sv-sheet" :inert="sending" role="dialog" :aria-label="t('Fix request')" @wheel.stop @click.stop>
           <div class="grab only-m"></div>
           <div class="sh-h"><b>{{ t('Request') }}</b><small class="mono">{{ tn(points.length, '{n} point', '{n} points') }}</small>
             <button v-if="!picking && points.length < 12" type="button" class="lnk" @click="picking = true">{{ t('+ point') }}</button></div>
           <div class="sh-b">
-            <div v-for="(p, i) in points" :key="i" class="pt" :class="{ open: i === openPt }" @click="openPt = i">
+            <div v-for="(p, i) in points" :key="p" class="pt" data-toque :class="{ open: i === openPt }" @click="openPt = i">
               <span class="pin">{{ i + 1 }}</span>
               <div class="c">
                 <div class="s mono" :title="p.pick.element.selector">{{ where(p.pick.element) }}</div>
                 <template v-if="i === openPt">
                   <DrawShot v-if="shotOf(p)" :src="shotOf(p)" :strokes="p.strokes" />
-                  <textarea id="sv-text" v-model="p.text" :placeholder="t('What to fix at point {n}?', { n: i + 1 })" @keydown.meta.enter="send" @keydown.ctrl.enter="send"></textarea>
+                  <textarea id="sv-text" v-model="p.text" :readonly="sending" :placeholder="t('What to fix at point {n}?', { n: i + 1 })" @keydown.meta.enter="send" @keydown.ctrl.enter="send"></textarea>
                 </template>
                 <div v-else class="tx" :class="{ hold: !p.text.trim() }">{{ p.text.trim() || t('Note for point {n}…', { n: i + 1 }) }}<span v-if="p.strokes.length" class="mono"> · {{ t('marked up') }}</span></div>
               </div>

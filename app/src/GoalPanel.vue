@@ -1,7 +1,7 @@
 <script setup>
 // Objetivo da sessão: de onde veio, progresso, o que falta e o que foi feito; editar, trocar e responder sozinho.
 import { ref, watch } from 'vue'
-import { post } from './api.js'
+import { post, recemTrocado } from './api.js'
 import { t, tn } from './i18n.js'
 
 const props = defineProps({ item: { type: Object, required: true }, canAnswer: Boolean, showAuto: { type: Boolean, default: true }, compact: Boolean })
@@ -28,8 +28,15 @@ function start() {
   draft.value = props.item.goal?.text || ''
   editing.value = true
 }
+const trocou = recemTrocado(() => [props.item.sessionId, props.item.goal?.suggest].join('|'))
+const saving = ref(false) // trava o formulário: Cancelar no meio não desfaria o que já foi
 async function save(text) {
-  if (await send('/api/goal', { sessionId: props.item.sessionId, text })) editing.value = false
+  if (saving.value) return
+  const escrito = draft.value, sid = props.item.sessionId
+  saving.value = true
+  const ok = await send('/api/goal', { sessionId: sid, text })
+  saving.value = false
+  if (ok && draft.value === escrito && props.item.sessionId === sid) editing.value = false
 }
 const keep = () => send('/api/goal', { sessionId: props.item.sessionId, keep: props.item.goal.suggest })
 const setAuto = (on) => send('/api/auto', { sessionId: props.item.sessionId, on })
@@ -42,10 +49,10 @@ const setAuto = (on) => send('/api/auto', { sessionId: props.item.sessionId, on 
       <span v-if="item.goal && !compact" class="chip src">{{ sourceLabel(item.goal.source) }}</span>
       <button v-if="!editing" type="button" class="link" :disabled="!canAnswer" @click="start">{{ item.goal ? t('Edit') : t('Set') }}</button>
     </div>
-    <form v-if="editing" class="goal-edit" @submit.prevent="save(draft)">
+    <form v-if="editing" class="goal-edit" :inert="saving" @submit.prevent="save(draft)">
       <textarea v-model="draft" rows="2" maxlength="200" :aria-label="t('Session goal')" :placeholder="t('The result this session needs to deliver')"></textarea>
       <div class="goal-edit-actions">
-        <button type="submit" class="btn alt" :disabled="!draft.trim()">{{ t('Save') }}</button>
+        <button type="submit" class="btn alt" :disabled="!draft.trim() || saving">{{ saving ? t('Saving…') : t('Save') }}</button>
         <button type="button" class="btn text" @click="editing = false">{{ t('Cancel') }}</button>
         <button v-if="item.goal?.source === 'voce'" type="button" class="link" @click="save('')">{{ t('Back to inferred') }}</button>
       </div>
@@ -55,7 +62,7 @@ const setAuto = (on) => send('/api/auto', { sessionId: props.item.sessionId, on 
       <span v-if="total(item.goal)" class="prog wide"><span class="bar"><span :style="{ width: pct(item.goal) + '%' }"></span></span><span class="mono">{{ t('{done} of {total}', { done: item.goal.done.length, total: total(item.goal) }) }}</span></span>
       <div v-if="item.goal.suggest" class="goal-suggest">
         <p>{{ t('It looks like the goal changed to') }} <b>“{{ item.goal.suggest }}”</b>{{ t(', based on your latest requests.') }}</p>
-        <div><button type="button" class="link" @click="save(item.goal.suggest)">{{ t('Switch') }}</button><button type="button" class="link" @click="keep">{{ t('Keep current') }}</button></div>
+        <div><button type="button" class="link" :disabled="trocou || saving" @click="save(item.goal.suggest)">{{ t('Switch') }}</button><button type="button" class="link" :disabled="trocou || saving" @click="keep">{{ t('Keep current') }}</button></div>
       </div>
       <ol v-if="compact && item.goal.left.length" class="todo">
         <li v-for="(l, i) in item.goal.left" :key="l.item"><span class="mono n">{{ i + 1 }}</span><span>{{ l.item }}</span><span class="mono who" :class="{ you: l.who === 'voce' }">{{ l.who === 'voce' ? t('you') : t('session') }}</span></li>

@@ -169,11 +169,11 @@ class MissaoTest(unittest.TestCase):
         missao.iniciar(mid, abrir=lambda m, volta: None)
         return mid
 
-    def para(self, mid, got, at, status="idle", hold="", text="Terminei a parte 1.", send=None, pedido=None, work=()):
+    def para(self, mid, got, at, status="idle", hold="", text="Terminei a parte 1.", send=None, pedido=None, work=(), prompt=None, fator=None):
         m = missao.get(mid)
         asks = got if isinstance(got, list) else [got]
         ask = mock.Mock(side_effect=asks)
-        missao.tick([{"sessionId": m["sessionId"], "status": status, "pid": 1}], lambda sid: {"text": text, "at": at, "startedAt": pedido, "work": list(work)}, hold=hold,
+        missao.tick([{"sessionId": m["sessionId"], "status": status, "pid": 1}], lambda sid: {"text": text, "at": at, "startedAt": pedido, "work": list(work), "prompt": prompt}, hold=hold, fator=fator,
                     send=send or (lambda item, agent, text, **k: self.sent.append(text)), ask=ask, sync=True)
         return missao.get(mid), ask
 
@@ -191,6 +191,9 @@ class MissaoTest(unittest.TestCase):
         self.assertEqual(self.git(self.repo, "worktree", "list").count("\n"), 0)  # até aqui nada foi criado
         self.assertEqual(missao.dizer(mid, "Sem gráfico")["estado"], "pensando")  # mudar algo refaz o plano
         self.assertEqual(self.pensa(mid)["estado"], "aprovar")
+        with self.assertRaisesRegex(missao.Fora, "tela estava velha"):  # o OK era do plano de antes
+            missao.aprovar(mid, {**missao.get(mid)["plano"], "nome": "O de antes"})
+        self.assertEqual(missao.get(mid)["estado"], "aprovar")
 
     def test_inicia_em_pasta_e_branch_proprias_sem_push(self):
         mid = self.rodando()
@@ -224,10 +227,117 @@ class MissaoTest(unittest.TestCase):
         self.commit(m["pasta"], "b.txt")
         m, _ = self.para(mid, [gerente("conferir", ""), ok], "t3")
         self.assertEqual((m["estado"], self.git(self.repo, "ls-remote", "origin", "feat/*")), ("pronta", ""))
-        self.assertTrue(missao.push(mid)["push"])
+        with self.assertRaisesRegex(missao.Fora, "tela estava velha"):  # o OK era de outra entrega
+            missao.push(mid, "2020-01-01")
+        self.assertTrue(missao.push(mid, m["pronta"])["push"])
         self.assertIn("feat/uso-por-projeto", self.git(self.repo, "ls-remote", "origin", "feat/*"))
         with self.assertRaises(missao.Fora):
             missao.push(mid)
+
+    def recebe_apos(self, mid, n, got):
+        """A fila entrega o seu pedido à sessão depois de n decisões do modelo nesta parada."""
+        ask = mock.Mock(side_effect=got)
+        with mock.patch.object(missao.sessions, "prompts_since", lambda sid, desde: [("t2", "Arrume o botão")] if ask.call_count >= n and desde < "t2" else []):
+            missao.tick([{"sessionId": missao.get(mid)["sessionId"], "status": "idle", "pid": 1}], lambda sid: {"text": "Parei.", "at": "t1"},
+                        send=lambda item, agent, text, **k: self.sent.append(text), ask=ask, sync=True)
+        return missao.get(mid), ask
+
+    def test_pedido_que_a_sessao_recebeu_durante_a_conferencia_segura_o_pronto(self):
+        ok = [gerente("conferir", ""), {"aprovado": True, "achados": [], "resumo": "Ficou bom."}]
+        for n in (1, 2):  # enquanto o gerente pensa, ou já na conferência
+            mid = self.rodando()
+            self.commit(missao.get(mid)["pasta"], "b.txt")
+            self.calls.clear()  # o aviso do plano pronto
+            m, ask = self.recebe_apos(mid, n, ok)
+            self.assertEqual((m["estado"], m["reprovas"], self.calls, ask.call_count), ("trabalhando", 0, [], n))
+            m, _ = self.para(mid, ok, "t3")
+            self.assertEqual(m["estado"], "pronta")
+            missao._change(mid, lambda x: x.update(push="t4"))  # encerra: só uma por vez
+
+    def test_decisao_atropelada_por_um_pedido_seu_nao_e_dada_como_dita(self):
+        for acao in ("responder", "chamar"):
+            mid = self.rodando()
+            self.calls.clear()
+            self.sent.clear()
+            m, _ = self.recebe_apos(mid, 1, [gerente(acao, "Use o mockup B")])
+            self.assertEqual((m["estado"], self.calls, self.sent), ("trabalhando", [], []))
+            self.assertIn("NÃO foi dito", m["diario"][-1]["txt"])
+            self.assertIn("Use o mockup B", m["diario"][-1]["txt"])
+            missao.cancelar(mid)
+
+    def test_pedido_ja_ouvido_espera_uma_volta_e_nao_trava_a_missao(self):
+        mid = self.rodando()
+        with mock.patch.object(missao.sessions, "prompts_since", return_value=[("t2", "Arrume o botão")]):
+            _, ask = self.para(mid, gerente("responder", "Siga."), "t1")
+            self.assertEqual(ask.call_count, 0)
+            _, ask = self.para(mid, gerente("responder", "Siga."), "t1")
+            self.assertEqual((ask.call_count, self.sent[-1]), (1, "Siga."))
+
+    def test_pedido_da_previa_nao_responde_a_pergunta_aberta(self):
+        for pedido in ("Corrija o botão", "Corrija o botão " + "x" * 1800):  # o longo é cortado na conversa, mas é o mesmo
+            mid = self.rodando()
+            self.para(mid, gerente("chamar", "Posso apagar a coluna antiga?"), "t1")
+            missao.avulso(missao.get(mid)["sessionId"], pedido)
+            ditos = [("t2", pedido)]
+            with mock.patch.object(missao.sessions, "prompts_since", lambda sid, desde: [d for d in ditos if d[0] > desde or desde > "t9"]):
+                for at, status in (("t1", "busy"), ("t3", "idle"), ("t3", "idle")):  # a sessão faz o pedido, e a pergunta espera você
+                    m, ask = self.para(mid, [], at, status=status, pedido="t2")
+                    self.assertEqual((m["estado"], m["pergunta"], ask.call_count), ("voce", "Posso apagar a coluna antiga?", 0))
+                m = missao.dizer(mid, "Sim")
+                self.assertEqual(m["fila"], ['Sobre "Posso apagar a coluna antiga?": Sim'])
+                m, _ = self.para(mid, [], "t3", pedido="t2")
+                arquivo = missao.DIR / mid / "recado.md"  # com o pedido longo citado junto, vai por arquivo
+                self.assertIn('Sobre "Posso apagar a coluna antiga?": Sim', arquivo.read_text() if "recado.md" in self.sent[-1] else self.sent[-1])
+            self.assertEqual([c.get("sobre") for c in m["conversa"] if c.get("terminal")], [None])
+            missao.cancelar(mid)
+
+    def test_resposta_no_terminal_depois_do_pedido_da_previa_e_a_resposta(self):
+        mid = self.rodando()
+        self.para(mid, gerente("chamar", "Posso apagar a coluna antiga?"), "t1")
+        missao.avulso(missao.get(mid)["sessionId"], "Corrija o botão")
+        ditos = [("t2", "Corrija o botão"), ("t4", "Não, deixe a coluna")]
+        with mock.patch.object(missao.sessions, "prompts_since", lambda sid, desde: [d for d in ditos if d[0] > desde or desde > "t9"]):
+            m, _ = self.para(mid, [], "t4", status="busy", pedido="t4")
+        self.assertEqual((m["estado"], [c.get("sobre") for c in m["conversa"] if c.get("terminal")]), ("trabalhando", [None, "Posso apagar a coluna antiga?"]))
+        self.assertEqual(missao.dizer(mid, "pode seguir")["fila"], ["pode seguir"])
+
+    def test_resposta_no_terminal_vale_mesmo_com_o_comeco_do_turno_fora_da_leitura(self):
+        mid = self.rodando()
+        self.para(mid, gerente("chamar", "Posso apagar a coluna antiga?"), "t1")
+        missao.avulso(missao.get(mid)["sessionId"], "Corrija o botão")
+        ditos = [("t2", "Corrija o botão"), ("t4", "Não, deixe a coluna")]
+        with mock.patch.object(missao.sessions, "prompts_since", lambda sid, desde: [d for d in ditos if d[0] > desde or desde > "t9"]):
+            m, _ = self.para(mid, [], "t4", status="busy", pedido="")
+        self.assertEqual((m["estado"], m["pergunta"]), ("trabalhando", None))
+
+    def test_permissao_no_meio_do_pedido_da_previa_avisa_uma_vez_e_a_pergunta_fica(self):
+        mid = self.rodando()
+        self.para(mid, gerente("chamar", "Posso apagar a coluna antiga?"), "t1")
+        missao.avulso(missao.get(mid)["sessionId"], "Corrija o botão")
+        with mock.patch.object(missao.sessions, "prompts_since", lambda sid, desde: [("t2", "Corrija o botão")]), mock.patch.object(missao, "on_call") as chama:
+            for at, status, avisos in (("t3", "waiting", 1), ("t3", "waiting", 1), ("t4", "busy", 1), ("t5", "waiting", 2)):
+                m, _ = self.para(mid, [], at, status=status, pedido="t2")
+                self.assertEqual((m["estado"], m["pergunta"], chama.call_count), ("voce", "Posso apagar a coluna antiga?", avisos))
+
+    def test_pedido_que_a_fila_tenta_de_novo_nao_grava_a_missao_outra_vez(self):
+        mid = self.rodando()
+        with mock.patch.object(missao, "on_change") as mudou:
+            for _ in range(3):
+                missao.avulso(missao.get(mid)["sessionId"], "Corrija o botão")
+        self.assertLessEqual(mudou.call_count, 1)
+
+    def test_pedido_na_previa_reabre_a_missao_pronta_e_o_push_espera_a_fila(self):
+        mid = self.rodando()
+        sid = missao.get(mid)["sessionId"]
+        missao._change(mid, lambda x: x.update(estado="pronta", push="t0"))
+        missao.recebeu("outra-sessao")
+        self.assertEqual(missao.get(mid)["estado"], "pronta")
+        missao.recebeu(sid)
+        self.assertEqual((missao.get(mid)["estado"], missao.get(mid)["push"]), ("trabalhando", None))
+        missao._change(mid, lambda x: x.update(estado="pronta"))
+        with mock.patch.object(missao.pedidos, "queued", return_value=[{"sessionId": sid}]), self.assertRaises(missao.Fora) as r:
+            missao.push(mid)
+        self.assertIn("ainda espera", str(r.exception))
 
     def test_pedido_feito_durante_a_conferencia_entra_antes_de_ficar_pronta(self):
         mid = self.rodando()
@@ -285,6 +395,25 @@ class MissaoTest(unittest.TestCase):
         self.addCleanup(scope.set_default, "fora", [])
         missao.cancelar(mid)
         self.assertEqual(scope.chosen({"sessionId": m["sessionId"], "pid": 1, "cwd": m["pasta"]}, scope.load()), "fora")
+
+    def test_cancelar_acaba_com_as_licencas_e_mantem_o_nao(self):
+        mid = self.rodando()
+        missao._change(mid, lambda x: x.update(licencas=[{"id": "1", "tipo": "commit", "o_que": "commit", "resposta": "missao"}, {"id": "2", "tipo": "migracao", "o_que": "migrar", "resposta": "nao"}]))
+        missao.cancelar(mid)
+        data = json.loads((missao.DIR / mid / "licencas.json").read_text())
+        self.assertEqual((data["tipos"], data["uma"], data["nao"]), ([], [], ["migracao"]))
+
+    def test_pergunta_do_gerente_nao_some_quando_voce_escreve_no_meio(self):
+        mid = self.rodando()
+
+        def pensando(*a, **k):
+            missao.dizer(mid, "Título azul")
+            return gerente("chamar", "A ou B?")
+        with mock.patch.object(missao, "_say", wraps=missao._say):
+            m = missao.get(mid)
+            missao.tick([{"sessionId": m["sessionId"], "status": "idle", "pid": 1}], lambda sid: {"text": "Parei", "at": "t1", "work": []},
+                        hold="", send=lambda item, agent, text, **k: self.sent.append(text), ask=pensando, sync=True)
+        self.assertTrue(any("A ou B?" in d["txt"] for d in missao.get(mid)["diario"]))
 
     def test_pedido_que_parece_comando_vai_por_arquivo(self):
         mid = self.rodando()
@@ -490,6 +619,101 @@ class MissaoTest(unittest.TestCase):
         self.para(mid, [], "t1")
         self.assertRegex(self.sent[-1], "^Siga com A. O usuário .* vale mais: Use a opção B$")
 
+    def recusa(self, code, msg="Digitei, mas confira no terminal."):
+        def send(item, agent, text, **k):
+            self.sent.append(text)
+            raise missao.answer.Refused(msg, code)
+        return send
+
+    def test_pausou_enquanto_o_recado_esperava_a_vez(self):
+        mid = self.rodando()
+        visto = []
+
+        def send(item, agent, text, **k):
+            visto.append(item["vale"]())
+            missao.pausar(mid)
+            visto.append(item["vale"]())
+            raise missao.answer.Refused("x", "mudou")
+        m, _ = self.para(mid, gerente("responder", "Siga com A."), "t1", send=send)
+        self.assertEqual((visto, m["estado"], m["pendente"][1]), ([True, False], "pausada", "Siga com A."))  # continuar ainda manda
+
+    def test_motivo_do_aviso_fica_por_ultimo_na_conversa_e_primeiro_no_celular(self):
+        mid = self.rodando()
+        missao.dizer(mid, "Use azul")
+        m, _ = self.para(mid, [], "t1", text="Relato longo. " * 80, send=self.recusa("digitado"))
+        self.assertTrue(m["conversa"][-1]["txt"].endswith("**Digitei, mas confira no terminal.**"))
+        self.assertIn("Relato longo.", m["conversa"][-1]["txt"])
+        self.assertTrue(self.calls[-1].startswith("Digitei"))
+
+    def test_recado_novo_nao_regrava_o_que_ainda_nao_se_sabe_se_foi_lido(self):
+        mid = self.rodando()
+        missao.dizer(mid, "x" * 900)
+        self.para(mid, [], "t1", send=self.recusa("digitado"))
+        missao.dizer(mid, "y" * 900)
+        for _ in range(3):
+            self.para(mid, [], "t1", send=self.recusa("caixa"))
+        antigo, novo = self.sent[0], self.sent[-1]
+        self.assertNotEqual(antigo, novo)
+        self.assertNotIn("y", (missao.DIR / mid / "recado.md").read_text())
+        self.assertEqual(len(list((missao.DIR / mid).glob("*recado.md"))), 2)  # nova tentativa do mesmo não cria outro
+
+    def test_enter_dado_e_sessao_lenta_conta_como_entregue(self):
+        mid = self.rodando()
+        self.calls.clear()  # o aviso do plano pronto
+        missao.dizer(mid, "Use azul")
+        m, _ = self.para(mid, [], "t1", send=self.recusa("enviado"))
+        self.assertEqual((m["estado"], m["fila"], m["visto"], len(self.calls)), ("trabalhando", [], "t1", 0))
+
+    def test_digitado_sem_certeza_chama_voce_e_o_transcript_decide(self):
+        mid = self.rodando()
+        self.calls.clear()  # o aviso do plano pronto
+        missao.dizer(mid, "Use azul")
+        m, _ = self.para(mid, [], "t1", send=self.recusa("digitado"))
+        self.assertEqual((m["estado"], m["fila"], len(self.sent), len(self.calls)), ("voce", ["Use azul"], 1, 1))  # na primeira vez, sem repetir
+        with mock.patch.object(missao.sessions, "prompts_since", lambda sid, desde: [("t2", "Use  azul")] if desde != "t3" else []):  # você deu o Enter no terminal
+            m, ask = self.para(mid, gerente("responder", "Siga."), "t3", pedido="t2")
+        self.assertEqual((self.sent[1:], m["fila"], m["estado"]), (["Siga."], [], "trabalhando"))
+
+    def test_digitado_que_nao_chegou_vai_com_a_sua_proxima_mensagem(self):
+        mid = self.rodando()
+        missao.dizer(mid, "Use azul")
+        self.para(mid, [], "t1", send=self.recusa("digitado"))
+        missao.dizer(mid, "Limpei a caixa, pode mandar")
+        m, _ = self.para(mid, [], "t1")
+        self.assertEqual((self.sent[-1], m["fila"]), ("Use azul Limpei a caixa, pode mandar", []))
+
+    def test_tentativa_que_nem_digitou_nao_apaga_a_que_esta_na_caixa(self):
+        mid = self.rodando()
+        missao.dizer(mid, "Use azul")
+        self.para(mid, [], "t1", send=self.recusa("digitado"))
+        missao.dizer(mid, "E borda fina")
+        for _ in range(25):  # o texto continua na caixa: cada volta é recusada antes de digitar
+            m, _ = self.para(mid, [], "t1", send=self.recusa("caixa", "há texto na caixa"))
+        self.assertEqual((m["tentou"]["texto"], m["fila"]), ("Use azul", ["Use azul", "E borda fina"]))
+        with mock.patch.object(missao.sessions, "prompts_since", return_value=[("t2", "Use azul")]):
+            m, _ = self.para(mid, [], "t3", pedido="t2")
+        self.assertEqual((self.sent[-1], m["fila"]), ("E borda fina", []))
+        self.assertFalse([c for c in m["conversa"] if c.get("terminal")])  # o texto é do Jarbas, não uma fala sua no terminal
+
+    def test_jarbas_que_cai_no_meio_do_envio_nao_digita_de_novo(self):
+        class Caiu(BaseException):
+            pass
+
+        def cai(item, agent, text, **k):
+            self.sent.append(text)
+            raise Caiu
+        for chegou in (True, False):
+            with self.subTest(chegou=chegou):
+                mid = self.rodando()
+                self.sent.clear()
+                missao.dizer(mid, "Use azul")
+                with self.assertRaises(Caiu):
+                    self.para(mid, [], "t1", send=cai)
+                with mock.patch.object(missao.sessions, "prompts_since", lambda sid, desde: [("t2", "Use azul")] if chegou and desde != "t3" else []):
+                    m, _ = self.para(mid, gerente("responder", "Siga.") if chegou else [], "t3" if chegou else "t1")
+                self.assertEqual((self.sent, m["estado"], m["fila"]), (["Use azul", "Siga."], "trabalhando", []) if chegou else (["Use azul"], "voce", ["Use azul"]))
+                missao.cancelar(mid)
+
     def test_relogio_da_caixa_recomeca_em_outra_parada(self):
         mid = self.rodando()
 
@@ -655,6 +879,23 @@ class MissaoTest(unittest.TestCase):
         self.assertEqual([a["nome"] for a in missao.resultado(mid, [])["arquivos"]], ["meu relatório.txt"])
         self.git(self.repo, "merge", "-q", missao.get(mid)["branch"])  # a raiz recebeu a missão: as mudanças continuam na tela
         self.assertIn("meu relatório.txt", [a["nome"] for a in missao.resultado(mid, [])["arquivos"]])
+
+    def test_commits_seus_que_nao_subiram_nao_sao_da_missao(self):
+        raiz = self.git(self.repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
+        self.git(self.repo, "push", "-q", "origin", raiz)
+        self.commit(str(self.repo), "seu.txt")  # a sua raiz ficou à frente do origin
+        mid = self.rodando()
+        self.assertTrue((Path(missao.get(mid)["pasta"]) / "seu.txt").exists())
+        self.assertEqual(missao.resultado(mid, [])["arquivos"], [])
+        self.commit_da_missao(mid)
+        self.assertEqual([a["nome"] for a in missao.resultado(mid, [])["arquivos"]], ["meu relatório.txt"])
+
+    def test_branch_de_partida_refeita_no_meio_nao_vira_trabalho_da_missao(self):
+        self.commit(str(self.repo), "seu.txt")  # a sua raiz ficou à frente do origin
+        mid = self.rodando()
+        self.commit_da_missao(mid)
+        self.git(self.repo, "commit", "-q", "--amend", "-m", "refeito")
+        self.assertEqual([a["nome"] for a in missao.resultado(mid, [])["arquivos"]], ["meu relatório.txt"])
 
     def test_a_branch_que_voce_escolheu_vale(self):
         raiz = self.git(self.repo, "rev-parse", "--abbrev-ref", "HEAD").strip()

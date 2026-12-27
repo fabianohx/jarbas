@@ -1,4 +1,7 @@
 """A trava da missão: hook PreToolUse da sessão do modo Autônomo. Roda sozinho: python3 missao_trava.py <pasta da missão>.
+Numa sessão que já estava aberta (assumida): python3 missao_trava.py <pasta> <pasta dos dados> <id da sessão>. O hook fica no
+settings.local.json da pasta e só vale para essa sessão. Lá o trabalho é seu e pode estar sem commit: fazer commit pede licença,
+e o que joga mudança fora (reset, clean, rebase, trocar de branch, rm -r) não passa.
 
 Barra push, merge, deploy, publicar, apagar ou escrever fora da pasta e mexer em outras sessões. Ferramenta, comando do git
 ou caminho que ele não reconhece também não passa; erro dele barra. O texto do comando é aberto em partes (&&, ;, |, $(...),
@@ -7,10 +10,12 @@ Algumas coisas barradas você pode liberar (LICENCAS): o pedido fica em pedidos.
 Não vê o que um programa faz por dentro (um script node, por exemplo): por isso a sessão também abre com o push do git
 apontando para um endereço inválido (missao.ambiente).
 """
+import fnmatch
 import json
 import os
 import re
 import shlex
+import signal
 import sys
 import tempfile
 from pathlib import Path
@@ -41,7 +46,12 @@ SCRIPT_BAD = re.compile(r"rmtree|unlink|\bremove\(|rmdir|rmSync|\brm\(|\bpush\b.
 RUN_BAD = re.compile(r"deploy|publish|release|\bprod(?!ut|uct(?!ion))", re.I)  # produção, não a pasta produtos/products
 RUNNERS = {"npx", "bunx", "uvx"}  # baixam e rodam outro programa: vale a regra dele
 LOCAIS = {"wrangler dev", "wrangler types", "firebase emulators:start", "firebase-tools emulators:start", "aws-cdk synth", "aws-cdk diff", "cdk synth", "cdk diff", "sls offline", "serverless offline"}  # só na máquina, ou só leem
-DEPLOY = {"vercel", "netlify", "wrangler", "firebase", "serverless", "sls", "cdk", "railway", "@railway/cli", "eas", "eas-cli", "aws-cdk", "firebase-tools", "surge", "fly", "flyctl", "heroku", "twine"}
+LOCAIS_SCRIPT = LOCAIS | {"vercel dev", "vercel build", "netlify dev", "netlify build", "heroku local", "firebase emulators:exec", "terraform validate", "terraform fmt", "helm lint", "helm template"}  # dentro de script
+DEPLOY = {"vercel", "netlify", "wrangler", "firebase", "serverless", "sls", "cdk", "railway", "@railway/cli", "eas", "eas-cli", "aws-cdk", "firebase-tools", "surge", "fly", "flyctl", "heroku", "twine", "gh-pages", "np", "release-it", "semantic-release"}
+FORA = DEPLOY | {"ssh", "scp", "sftp", "rsync", "kubectl", "helm", "terraform", "pulumi", "ansible-playbook", "aws", "gcloud", "az", "gsutil", "glab", "sendmail"}  # sai desta máquina: nem dentro de script
+SO_COM_O_NOME = {"vercel", "surge", "np", "release-it", "semantic-release", "gh-pages"}  # publicam mesmo sem argumento
+SAI = re.compile(r"(?:^|[;&|(!]|\b(?:then|do|else|if|while|exec|time|nohup|npx|bunx|dlx|sudo|yarn|pnpm|pnpx|bun|cross-env|env|env-cmd|concurrently|dotenv|run|(?:ba|z|da)?sh\s+-\w*c)\s)\s*(?:-e\s+\S+\s+|-(?!e\s)\S+\s+|\w+=\S*\s+)*[\"']?(?:[\w.~/-]*/)?(%s)(?:@[\w.^~-]+)?(?=[\s;&|)\"']|$)[ \t]*([\"'${}\w:.@/~-]*)([^;&|]*)" % "|".join(map(re.escape, sorted(FORA, key=len, reverse=True))))
+PUBLICA = re.compile(r"\b(?:docker|podman)\b[^;&|]*(?:\s|--)push\b|\b(?:npm|yarn|pnpm|bun|cargo|poetry|uv)\s+(?:npm\s+)?(?:-\S+\s+(?:[^-\s]\S*\s+)?)*?publish\b|\b(?:changeset|lerna)\s+publish\b|\bgem\s+push\b|\bmvnw?\s[^;&|]*\bdeploy\b")
 BUILDERS = {"npm", "pnpm", "yarn", "make", "just", "mvn", "mvnw", "gradle", "gradlew", "ant", "cargo", "npx", "uvx", "bun", "bunx", "turbo", "nx", "ng",
             "gem", "poetry", "fastlane", "supabase", "uv", "pip", "pip3"}
 ASSIGN = re.compile(r"^[A-Za-z_]\w*\+?=")
@@ -52,11 +62,25 @@ HEREDOC = re.compile(r"<<\s*(['\"]?)(\w+)\1(?=[\s;|&<>)]|$)")
 
 
 # o que dá para liberar; push, merge, deploy, apagar fora da pasta e senhas não entram aqui de propósito
-LICENCAS = ("srv", "npm", "docker")
+LICENCAS = ("srv", "npm", "docker", "commit")
 PACOTE = re.compile(r"(?:@[\w.-]+/)?[\w][\w.-]*(?:@[\w.^~-]+)?")
 # mexer na página: quem confere se a aba é do servidor da missão é o Jarbas (server._browser)
 NAVEGADOR = {"browser_" + n for n in ("click", "type", "key", "keys", "hover", "drag", "form_input", "scroll_to", "history", "resize", "batch")}
 _livre = {}  # as licenças que valem nesta checagem
+# só na sessão assumida: o que ela já usava e que não sai da máquina
+ASSUMIDA_TOOLS = {"SendMessage", "Yield", "ListAgents", "ScheduleWakeup"}
+NAVEGADOR_JARBAS = re.compile(r"^mcp__(?:plugin_jarbas_browser|jarbas-browser)__browser_\w+$")
+GIT_PERDE = {"clean", "reset", "rebase", "switch", "cherry-pick", "revert", "apply"}
+
+
+def _dados(root):
+    """A pasta dos dados da missão: ao lado da pasta dela, ou a que veio no comando (sessão assumida)."""
+    return Path(_livre.get("dir") or root.parent)
+
+
+def _na(path, root):
+    """O caminho está na pasta da missão, ou em outra em que a sessão assumida já trabalhava (o par da mesma branch)?"""
+    return any(path.is_relative_to(r) for r in (root, *map(Path, _livre.get("pares") or [])))
 
 
 class Barred(Exception):
@@ -86,9 +110,9 @@ def _inside(raw, cwd, root, itself=False):
     if not raw or re.search(r"[$`{]", raw):
         return False
     path = _real(raw, cwd)
-    if path.is_relative_to(root):
-        return itself if path == root else ".git" not in path.parts
-    if path != (art := root.parent / "artefato") and path.is_relative_to(art):  # o mockup que aparece na prévia
+    if _na(path, root):
+        return itself if path == root or str(path) in (_livre.get("pares") or []) else ".git" not in path.parts and not (_livre.get("assumida") and re.search(r"/\.claude(/settings[^/]*)?$", str(path)))
+    if path != (art := _dados(root) / "artefato") and path.is_relative_to(art):  # o mockup que aparece na prévia
         return True
     temps = [Path(os.path.realpath(p)) for p in (tempfile.gettempdir(), "/tmp")]
     return any(path != t and path.is_relative_to(t) for t in temps)
@@ -237,6 +261,8 @@ def _program(prog, rest, cwd, root, depth):
     elif prog in {"rm", "rmdir", "unlink", "mv", "truncate", "trash"}:
         if not paths or not all(_inside(p, cwd, root) for p in paths):
             raise Barred("apagar ou mover fora da pasta da missão")
+        if _livre.get("assumida") and prog in {"rm", "trash"} and any(re.match(r"-[a-zA-Z]*[rR]|--recursive", a) or prog == "trash" for a in rest) and any(_na(_real(p, cwd), root) for p in paths):
+            raise Barred("apagar pasta inteira do projeto fica com o usuário")
     elif prog == "tee":
         if not all(_inside(p, cwd, root) for p in paths):
             raise Barred("escrever fora da pasta da missão")
@@ -253,7 +279,7 @@ def _program(prog, rest, cwd, root, depth):
         if re.search(r"system\s*\(|\|", " ".join(rest)):
             raise Barred("awk que roda comandos")
     elif prog == "srv":
-        if rest in (["restart"], ["down"]) and _real(cwd, "/").is_relative_to(root):
+        if rest in (["restart"], ["down"]) and _na(_real(cwd, "/"), root):
             _licenca("srv", "srv " + rest[0], "reiniciar ou derrubar o servidor precisa da licença do usuário")
         elif not rest or rest[0] not in {"up", "url", "ls", "logs"}:
             raise Barred("srv só up, url, ls e logs; restart e down, com licença, só do servidor desta pasta: sem nome e de dentro dela")
@@ -262,12 +288,14 @@ def _program(prog, rest, cwd, root, depth):
     elif prog in {"docker", "podman"}:
         if not rest or rest[0] not in {"ps", "logs", "images", "inspect"}:
             liga = (rest[:1] in (["start"], ["stop"], ["restart"]) and len(rest) > 1) or (
-                rest[:1] == ["compose"] and rest[1:2] in (["up"], ["start"], ["stop"], ["restart"]) and _real(cwd, "/").is_relative_to(root))
+                rest[:1] == ["compose"] and rest[1:2] in (["up"], ["start"], ["stop"], ["restart"]) and _na(_real(cwd, "/"), root))
             if not liga or not all(re.fullmatch(r"-d|--build|--wait|[\w][\w.-]*", a) for a in rest[1:]):
                 raise Barred(f"{prog} só para ler, ligar, parar e reiniciar")
             _licenca("docker", shlex.join([prog, *rest]), "ligar, parar ou reiniciar contêiner precisa da licença do usuário")
     elif prog in BUILDERS:
         _runner(prog, rest, cwd, root, depth)
+        if prog in {"npm", "pnpm", "yarn", "bun"}:
+            _npm_run(rest, cwd)
         if prog == "supabase" and {"push", "delete", "--linked", "--db-url"} & {a.split("=")[0] for a in rest}:
             raise Barred("supabase que muda o banco de fora")
         pede = [a for a in rest if a not in {"-g", "--global"}]
@@ -312,16 +340,16 @@ def _shell(rest, cwd, root, piped, depth):
     for k, a in enumerate(rest):
         if re.fullmatch(r"-[a-zA-Z]*c", a):
             return command(rest[k + 1] if k + 1 < len(rest) else "", [cwd], root, depth + 1)
-    files = [a for a in rest if not a.startswith("-")]
+    files = [a for k, a in enumerate(rest) if not a.startswith(("-", "+")) and not (k and re.fullmatch(r"[-+][a-zA-Z]*[oO]", rest[k - 1]))]  # -euo pipefail x.sh
     if files:
-        _script(files[0], cwd, root)
+        _script(files[0], cwd, root, shell=True)
         _program(os.path.basename(files[0]).lower(), rest[rest.index(files[0]) + 1:], cwd, root, depth)  # sh mvnw deploy
     elif piped:
         raise Barred("texto vindo de outro comando direto para o shell")
     return None
 
 
-def _script(raw, cwd, root):
+def _script(raw, cwd, root, shell=False):
     """Programa chamado pelo caminho: os do sistema e os testes remotos rodam; o da pasta é lido antes; o resto não."""
     path = _real(raw, cwd)
     if str(path) in TESTS or str(path).startswith(SYSTEM):
@@ -333,11 +361,107 @@ def _script(raw, cwd, root):
     text = path.read_bytes()[:200_000].decode(errors="replace")
     if RUN_BAD.search(path.name):
         raise Barred(f"o script {path.name} publica ou faz deploy")
-    if path.suffix in {".sh", ".bash", ".zsh"} or re.match(r"#!.*sh\b", text):
+    if shell or path.suffix in {".sh", ".bash", ".zsh"} or re.match(r"#!.*sh\b", text):
         for line in text.splitlines():
             words = re.sub(r"['\"\\]", "", line.strip())
             if not words.startswith("#") and re.search(r"\bgit\b.*\bpush\b|\bgh\s+(pr|release|api)\b|\brm\s+-\w*r|\bdeploy\b|\bssh\b|\bsudo\b", words):
                 raise Barred(f"o script {path.name} dá push, apaga, faz deploy ou acessa outra máquina")
+        _segue(text, f"o script {path.name}", Path(cwd), {path}, path.parent)
+
+
+def _fica(prog, sub, resto):
+    """Este comando, dentro de um script, não sai desta máquina."""
+    if not sub:
+        return prog not in SO_COM_O_NOME
+    if sub in {"--version", "--help", "version"}:
+        return True
+    if "--remote" in resto:
+        return False
+    if f"{prog} {sub}" in LOCAIS_SCRIPT or (prog, sub) == ("wrangler", "pages") and resto.split()[:1] == ["dev"]:
+        return True
+    if prog in {"wrangler", "eas", "eas-cli"}:
+        return "--local" in resto.split()
+    if prog == "rsync":  # de pasta para pasta; com variável não dá para saber
+        return not re.search(r"[:$`]", sub + resto)
+    return prog == "aws" and bool(re.search(r"--endpoint(?:-url)?[= ]['\"]?https?://(?:localhost|127\.0\.0\.1)(?=[:/\s'\"]|$)", sub + resto))
+
+
+def _segue(texto, onde, pasta, vistos, junto=None):
+    """O texto de um script, e o dos outros scripts que ele chama (.sh, ou x do package.json). junto: a pasta do próprio script."""
+    texto = re.sub(r"['\"\\]", "", re.sub(r"(?m)^\s*#.*$", "", texto.replace("\\\n", " ")))
+    for linha in texto.splitlines():
+        _por_dentro(linha, onde)
+    texto = re.sub(r"[^\s;&|()]{1000,}", " ", re.sub(r"\$\([^()]*\)", "$x", texto))  # sem os blocos em base64
+    pastas = dict.fromkeys(d for d in (pasta, junto or pasta))
+    for entra in re.findall(r"(?:^|[\s;&|()])(?:cd|pushd)[ \t]+([^\s;&|()<>]+)", texto):  # cd web && npm run x: vale em qualquer uma das pastas citadas
+        entra = re.sub(r"^\$\{?\w+\}?/", "", entra)
+        pastas.update(dict.fromkeys(d / entra for d in list(pastas)[:20] if (d / entra).is_dir()))
+    for chamado, solto in re.findall(r"(?:^|[\s;&|()])(?:(?:ba|z|da|k)?sh|source|\.)[ \t]+(?:[-+]\w*[oO][ \t]+\w+[ \t]+|[-+]\w+[ \t]+)*([^\s;&|()<>]+)|([^\s;&|()<>=]+\.(?:sh|bash|zsh)\b|\./[\w./-]+)", texto):
+        nome = re.sub(r"^\$\{?\w+\}?/", "", chamado or solto)  # $(dirname $0)/b.sh, $DIR/b.sh
+        for path in {Path(os.path.realpath(p)) for d in pastas for p in (d / nome, d / nome.lstrip("/"))}:
+            if path in vistos or len(vistos) > 60 or str(path) in TESTS or str(path).startswith(SYSTEM) or "node_modules" in path.parts or not path.is_file():
+                continue
+            vistos.add(path)
+            corpo = path.read_bytes()[:200_000].decode(errors="replace")
+            if chamado or path.suffix in {".sh", ".bash", ".zsh"} or re.match(r"#!.*sh\b", corpo):
+                _segue(corpo, f"o script {path.name}", pasta, vistos, path.parent)
+    for args in re.findall(r"\b(?:npm|pnpm|yarn|bun|npm-run-all|run-s|run-p)[ \t]+([^;&|()\n]+)", texto):
+        for d in pastas:
+            _npm_run(args.split(), str(d), vistos)
+
+
+def _por_dentro(texto, onde):
+    """O que o script roda tem a mesma regra do comando. O git, só na sessão assumida: na outra o push já está desligado por fora (missao.ambiente)."""
+    if PUBLICA.search(texto) or any(not _fica(*x) for x in SAI.findall(texto)):
+        raise Barred(f"{onde} publica ou mexe fora desta máquina")
+    if not _livre.get("assumida"):
+        return
+    if re.search(r"\bgit\b[^;&|]*\bpush\b|\bgh\s+(pr|release|api)\b|\bdeploy\b|\bnpm publish\b|\bgh-pages\b", texto):
+        raise Barred(f"{onde} dá push, publica ou faz deploy")
+    if re.search(rf"\bgit\s+(?:-\S+\s+)*(?:{'|'.join(sorted(GIT_PERDE))}|checkout|stash)\b", texto):
+        raise Barred(f"{onde} pode jogar fora mudança sem commit do usuário")
+    if re.search(r"\bgit\b[^;&|]*\bcommit\b", texto):
+        _licenca("commit", "git commit", "o commit nesta pasta precisa da licença do usuário")
+
+
+def _npm_run(rest, cwd, vistos=None):
+    """npm run x, yarn x: lê o x no package.json, com o pre, o post e os outros scripts que ele chama. A pasta pode vir por opção
+    (--prefix, -C, --cwd), e com workspace ou filtro vale o x de qualquer pacote."""
+    pasta, todos, valores = _real(".", cwd), False, set()
+    for k, a in enumerate(rest):
+        nome, _, valor = a.partition("=")
+        if not valor and nome in {"--prefix", "-C", "--cwd", "--dir", "-w", "--workspace", "--filter", "-F", "workspace"}:
+            valores.add(k + 1)  # o nome da pasta ou do pacote não é o do script
+        if nome in {"--prefix", "-C", "--cwd", "--dir"}:
+            pasta = _real(valor or (rest[k + 1] if k + 1 < len(rest) else "."), str(pasta))
+        todos = todos or nome in {"-w", "--workspace", "--workspaces", "-ws", "--filter", "-F", "-r", "--recursive", "workspace", "workspaces"}
+    raiz = next((d for d in (pasta, *pasta.parents) if (d / "package.json").is_file()), None)
+    if not raiz:
+        return
+    pastas = [raiz]
+    if todos:
+        pastas = [d for d in (raiz, *raiz.parents) if (d / "package.json").is_file()]
+        pastas += [p.parent for g in ("*/package.json", "*/*/package.json") for p in pastas[-1].glob(g) if "node_modules" not in p.parts][:200]
+    for d in dict.fromkeys(pastas):
+        _scripts([a for k, a in enumerate(rest) if k not in valores], d, set() if vistos is None else vistos)
+
+
+def _scripts(rest, pasta, vistos):
+    try:
+        scripts = json.loads((pasta / "package.json").read_text())["scripts"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    if not isinstance(scripts, dict):
+        return
+    faltam = [n for n in scripts if any(n == a or ("*" in a and fnmatch.fnmatch(n, a)) for a in rest)]
+    while faltam:
+        nome = faltam.pop()
+        if (pasta, nome) in vistos:
+            continue
+        vistos.add((pasta, nome))
+        corpo = str(scripts[nome])
+        _segue(corpo, f"o script {nome} do package.json", pasta, vistos)
+        faltam += [n for n in scripts if n in {"pre" + nome, "post" + nome}]
 
 
 def _git(rest, cwd, root):
@@ -352,8 +476,17 @@ def _git(rest, cwd, root):
     sub, args = (rest[i] if i < len(rest) else "status"), rest[i + 1:]
     if sub not in GIT:
         raise Barred(f"git {sub} fica com o usuário")
-    if sub not in GIT_LOOK and not _real(cwd, "/").is_relative_to(root):
+    if sub not in GIT_LOOK and not _na(_real(cwd, "/"), root):
         raise Barred("git em outra pasta só para ler")
+    if _livre.get("assumida"):
+        if sub in GIT_PERDE or (sub == "restore" and (not {"--staged", "-S"} & set(args) or {"-W", "--worktree"} & set(args))) or sub == "checkout":
+            raise Barred(f"git {sub} pode jogar fora mudança sem commit do usuário")
+        if sub in {"rm", "mv"} and any(re.match(r"-[a-zA-Z]*[rf]|--force", a) for a in args):
+            raise Barred(f"git {sub} -r ou -f fica com o usuário")
+        if sub == "commit" and "--amend" in args:
+            raise Barred("refazer um commit que pode ser do usuário")
+        if sub == "commit":
+            _licenca("commit", "git commit", "o commit nesta pasta precisa da licença do usuário")
     if sub in GIT_READ_ONLY and (args or sub == "worktree") and (args[:1] or [""])[0] not in GIT_READ_ONLY[sub]:
         raise Barred(f"git {sub} só para ler")
     if sub == "branch" and any(re.match(r"-[a-zA-Z]*[dDmMfcC]|--(delete|move|force|copy|edit)", a) for a in args):
@@ -387,7 +520,7 @@ def _pede(root, exc, event):
     if exc.tipo in _livre.get("nao", []):
         return "O usuário não liberou isso. Siga sem e conte na entrega."
     motivo = str((event.get("tool_input") or {}).get("description") or "")[:200]
-    with open(root.parent / "pedidos.jsonl", "a") as f:
+    with open(_dados(root) / "pedidos.jsonl", "a") as f:
         f.write(json.dumps({"tipo": exc.tipo, "o_que": exc.o_que[:300], "motivo": motivo}, ensure_ascii=False) + "\n")
     return "A licença já foi pedida. Siga com o resto; quando ele responder, você recebe uma mensagem. Se nada mais puder andar, termine o turno dizendo isso."
 
@@ -398,12 +531,15 @@ def check(event, root):
     return str(exc) if exc else ""
 
 
-def _check(event, root):
+def _check(event, root, dados=None):
     _livre.clear()
+    _livre.update(dir=str(dados or root.parent))
     try:
-        _livre.update(json.loads((root.parent / "licencas.json").read_text()), dir=str(root.parent))
+        _livre.update(json.loads((_dados(root) / "licencas.json").read_text()), dir=str(dados or root.parent))
     except (OSError, ValueError):
         pass  # sem o arquivo, nada foi liberado
+    if dados:
+        _livre["assumida"] = True
     tool, inp = str(event.get("tool_name") or ""), event.get("tool_input") or {}
     cwd = event.get("cwd") or str(root)
     try:
@@ -417,11 +553,11 @@ def _check(event, root):
                 raise Barred("ler as senhas do Jarbas")
         elif tool.startswith("mcp__"):
             name = tool.split("__")[-1]
-            if not ((tool == "mcp__plugin_jarbas_browser__" + name and name in NAVEGADOR) or tool.endswith("jarbas_artifacts__artifact_publish") or (MCP_READ.search(name) and not MCP_WRITE.search(name))):
+            if not ((_livre.get("assumida") and NAVEGADOR_JARBAS.match(tool)) or (tool == "mcp__plugin_jarbas_browser__" + name and name in NAVEGADOR) or tool.endswith("jarbas_artifacts__artifact_publish") or (MCP_READ.search(name) and not MCP_WRITE.search(name))):
                 raise Barred(f"{name} pode mudar algo fora da missão")
         elif tool in {"AskUserQuestion", "EnterPlanMode", "ExitPlanMode"}:  # diálogo trava a sessão à espera de alguém no terminal
             raise Barred("não abra diálogo; se a dúvida for essencial, termine o turno com ela escrita no texto")
-        elif tool not in TOOLS:
+        elif tool not in TOOLS and not (_livre.get("assumida") and tool in ASSUMIDA_TOOLS):
             raise Barred(f"{tool or 'ferramenta sem nome'} não faz parte da missão")
         for uid in set(_livre.get("gastar", [])):  # só agora, com o comando inteiro aceito
             try:  # vale uma vez, mesmo com dois comandos ao mesmo tempo
@@ -436,7 +572,11 @@ def _check(event, root):
 def main():
     try:
         event, root = json.load(sys.stdin), Path(os.path.realpath(sys.argv[1]))
-        why = _check(event, root)
+        dados = Path(sys.argv[2]) if len(sys.argv) > 3 else None
+        if dados:
+            if event.get("session_id") != sys.argv[3] or not dados.is_dir() or (dados / "solta").exists():
+                return 0  # outra sessão na mesma pasta, ou a missão acabou
+        why = _check(event, root, dados)
         depois = ""
         if why:
             depois = _pede(root, why, event) if why.tipo else ("Se for essencial para o resultado, siga com o resto e diga no fim "
@@ -445,11 +585,19 @@ def main():
         print(f"Trava da missão com erro ({exc}): nada passa.", file=sys.stderr)
         return 2
     if why:
+        if dados and dados.is_dir():
+            (dados / "viva").touch()  # o Jarbas confere, antes de começar, que a trava barrou de verdade nesta sessão
         reason = f"Trava da missão: {why}. Não tente contornar. {depois}"
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                                  "permissionDecisionReason": reason}}, ensure_ascii=False))
     return 0
 
 
+def _demorou(*_):
+    raise TimeoutError("demorou para ler os scripts")
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGALRM, _demorou)  # antes do tempo do hook: estourado ele, o comando rodaria sem ser lido
+    signal.alarm(12)
     sys.exit(main())

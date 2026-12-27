@@ -316,6 +316,71 @@ class SendTest(unittest.TestCase):
         with self.assertRaises(self.answer.Refused):  # toque duplo
             self.answer.send(self.item("a1", "T1"), self.agent, label="Sim")
 
+    def test_desligado_enquanto_esperava_a_vez_nao_digita(self):
+        write_transcript("a1v", [user("faz"), assistant("Posso?", ts="T1")])
+        fake = FakeTerminal(VT_EMPTY)
+        fake.install(self.terminal)
+        with self.assertRaises(self.answer.Refused) as c:
+            self.answer.send({**self.item("a1v", "T1"), "vale": lambda: False}, self.agent, label="Sim", auto=True)
+        self.assertEqual((c.exception.code, fake.typed, fake.keys), ("mudou", [], []))
+
+    def envio_sem_registro(self, sid, press):
+        """O texto foi para a caixa e a sessão não registra; press(fake) é o que o terminal faz no Enter."""
+        write_transcript(sid, [user("faz"), assistant("Posso?", ts="T1")])
+        fake = FakeTerminal(VT_EMPTY)
+        fake.on_type = lambda text: setattr(fake, "vt", VT_DRAFT.replace("meu rascunho", text))
+        fake.install(self.terminal)
+        self.terminal.press = lambda t, k: press(fake)
+        with self.assertRaises(self.answer.Refused) as r:
+            self.answer.send(self.item(sid, "T1"), self.agent, label="Sim")
+        return r.exception.code
+
+    def test_enter_dado_e_diferente_de_texto_parado_na_caixa(self):
+        self.assertEqual(self.envio_sem_registro("a1p", lambda fake: setattr(fake, "vt", VT_EMPTY)), "enviado")
+        self.assertEqual(self.envio_sem_registro("a1q", lambda fake: None), "digitado")
+        self.assertEqual(self.envio_sem_registro("a1s", lambda fake: setattr(fake, "vt", VT_DRAFT.replace("meu rascunho", "Sim @app/Fila.vue"))), "digitado")  # o Enter completou o @arquivo
+        self.assertEqual(self.envio_sem_registro("a1t", lambda fake: setattr(fake, "vt", "")), "digitado")  # tela sem resposta
+
+    def test_texto_aceito_que_nao_apareceu_nao_e_digitado_de_novo(self):
+        write_transcript("a1w", [user("faz"), assistant("Posso?", ts="T1")])
+        fake = FakeTerminal(VT_EMPTY)  # terminal congelado: aceita, mas a tela segue vazia
+        fake.install(self.terminal)
+        with self.assertRaises(self.answer.Refused) as r:
+            self.answer.send(self.item("a1w", "T1"), self.agent, label="Sim")
+        self.assertEqual((r.exception.code, fake.typed, fake.keys), ("digitado", ["Sim"], []))
+
+    def test_pedido_igual_ao_anterior_nao_prova_que_este_entrou(self):
+        write_transcript("a1v", [user("Sim", ts="T0"), assistant("Posso?", ts="T1")])
+        fake = FakeTerminal(VT_EMPTY)
+        fake.on_type = lambda text: setattr(fake, "vt", VT_DRAFT.replace("meu rascunho", text))  # o Enter não pega: o texto fica na caixa
+        fake.install(self.terminal)
+        with self.assertRaises(self.answer.Refused) as r:
+            self.answer.send(self.item("a1v", "T1"), self.agent, label="Sim")
+        self.assertEqual(r.exception.code, "digitado")
+
+    def test_chegou_nao_confunde_resposta_curta_com_pedaco_de_outra(self):
+        longo = "Leia o arquivo da missão inteiro e faça o que está lá."
+        for dito, texto, sim in (("Simplifique a tela", "Sim", False), ("Sim, mas espere", "Sim", False), ("Sim", "Sim", True), ("Troque R1 lixo", "Troque R1", True), ("Troque R12", "Troque R1", False), (longo + " Rápido.", longo, True)):
+            with mock.patch.object(self.answer.sessions, "prompts_since", return_value=[("T2", dito)]):
+                self.assertEqual(self.answer.chegou("x", "T1", texto), sim, dito)
+
+    def test_terminal_que_falha_depois_do_enter_nao_derruba_o_envio(self):
+        def cai(fake):
+            self.terminal.screen = mock.Mock(side_effect=TimeoutError("tmux"))
+            raise TimeoutError("tmux")
+        self.assertEqual(self.envio_sem_registro("a1r", cai), "digitado")  # não sei se entrou: aviso, e nunca de novo sozinho
+
+    def test_terminal_que_nao_recebeu_o_texto_nao_da_enter_e_pode_tentar_de_novo(self):
+        write_transcript("a1u", [user("faz"), assistant("Posso?", ts="T1")])
+        fake = FakeTerminal(VT_EMPTY)
+        fake.install(self.terminal)
+        self.terminal.type_text = mock.Mock(side_effect=TimeoutError("tmux"))
+        with self.assertRaises(self.answer.Refused) as r:
+            self.answer.send(self.item("a1u", "T1"), self.agent, label="Sim")
+        self.assertEqual((r.exception.code, fake.keys), ("vazia", []))
+        self.assertIn("Nada foi enviado", str(r.exception))
+        self.assertIn("vazia", self.answer.AGAIN)
+
     def test_jarbas_espera_quando_voce_digita(self):
         from jarbasd import sessionview
         write_transcript("a9", [user("faz"), assistant("Posso?", ts="T1")])
@@ -598,6 +663,12 @@ class PushTest(unittest.TestCase):
 class AjustesTest(unittest.TestCase):
     def tearDown(self):
         ajustes.reset()
+
+    def test_pela_tela_a_licenca_sempre_so_encolhe(self):
+        ajustes.update({"missaoLivre": {"/x": ["commit"]}})  # a missão deu; "srv" você já tirou
+        out = ajustes.update({"missaoLivre": {"/x": ["srv", "commit"], "/y": ["npm"]}}, da_tela=True)
+        self.assertEqual(out["missaoLivre"], {"/x": ["commit"]})
+        self.assertEqual(ajustes.update({"missaoLivre": {"/x": []}}, da_tela=True)["missaoLivre"], {})
 
     def test_padrao_faixa_e_so_grava_o_que_difere(self):
         self.assertEqual(ajustes.load(), ajustes.DEFAULTS)
@@ -1103,6 +1174,20 @@ class AutoAnswerTest(unittest.TestCase):
             self.assertEqual(demote.call_count, vezes)
         self.d._scheduled.clear()
 
+    def test_pedido_seu_na_fila_entra_antes_da_resposta_automatica(self):
+        with mock.patch.object(self.d.pedidos, "queued", return_value=[{"sessionId": "c1"}]):
+            p = pending_item("c1", "Sigo com os testes locais?", "Sim")
+            p["source"] = "texto"
+            self.assertEqual(self.d.schedule(self.state(p), now=self.t0), [])
+            self.assertNotIn("autoAt", p)
+            self.assertIn("entra primeiro", p["autoHeld"])
+            self.d.pedidos.queued.return_value = [{"sessionId": "c1", "espera": {"erro": "tem texto na caixa."}}]
+            self.d.schedule(self.state(p), now=self.t0)
+            self.assertEqual(p["autoHeld"], "tem texto na caixa")
+            dialogo = {**pending_item("c1", "Sigo com os testes locais?", "Sim"), "source": "ask"}
+            self.d.schedule(self.state(dialogo), now=self.t0)
+            self.assertIn("autoAt", dialogo)  # o diálogo aberto seguraria a fila
+
     def test_cancelar_deixa_com_voce(self):
         p = pending_item("c1", "Sigo com os testes locais?", "Sim")
         self.d.schedule(self.state(p), now=self.t0)
@@ -1152,6 +1237,48 @@ class GoalRouteTest(unittest.TestCase):
         self.assertEqual(self.post({"sessionId": "x", "text": "y"}, {**ok, "X-Jarbas": "0"})[0], 403)
         self.assertEqual(self.post({"sessionId": "x", "on": True}, {**ok, "Origin": "http://evil"}, "/api/auto")[0], 403)
         self.assertEqual(self.post({"sessionId": "x", "since": "T", "cancel": True}, ok, "/api/auto")[0], 409)
+
+    def test_pedido_repetido_porque_a_conexao_caiu_roda_uma_vez_so(self):
+        import http.client
+        from concurrent.futures import ThreadPoolExecutor
+        from jarbasd import server
+        ok = {"Host": self.host, "Origin": f"http://{self.host}", "X-Jarbas": "1", "Content-Type": "application/json"}
+        agent = {"sessionId": "rep1", "pid": 9, "cwd": "/p", "name": "flow"}
+        foi = []
+        manda = lambda pid, desde="0": self.post({"sessionId": "rep1", "text": "rode"}, {**ok, **({"X-Pedido": pid, "X-Desde": desde} if pid else {})}, "/api/nudge")
+        with mock.patch.object(server, "_agents", return_value=[agent]), mock.patch.object(server, "_deliver", side_effect=lambda a, t: (time.sleep(.4), foi.append(t))):
+            c = http.client.HTTPConnection(self.host, timeout=.1)
+            c.request("POST", "/api/nudge", json.dumps({"sessionId": "rep1", "text": "rode"}), {**ok, "X-Pedido": "p1"})
+            self.assertRaises(TimeoutError, c.getresponse)
+            c.close()
+            with ThreadPoolExecutor(2) as pool:
+                self.assertEqual(list(pool.map(manda, ["p1", "p1"])), [(200, {"ok": True})] * 2)
+            self.assertEqual(foi, ["rode"])
+            self.assertEqual((manda("p2")[0], manda(None)[0], len(foi)), (200, 200, 3))  # pedido novo, com o mesmo texto, vai
+            with mock.patch.object(server, "_NO_AR", time.monotonic() - .6):  # voltou agora, e a primeira tentativa foi há 2 s
+                self.assertEqual((manda("p5", "2000")[0], manda("p6", "0")[0], len(foi)), (409, 200, 4))
+                foi.pop()
+            self.assertEqual((manda("p3", "9999999999")[0], len(foi)), (409, 3))  # a primeira tentativa foi antes do reinício: pede para conferir
+        with mock.patch.object(server, "_agents", side_effect=RuntimeError("x")):
+            with self.assertRaises((http.client.HTTPException, OSError)):
+                manda("p4")
+            self.assertEqual(manda("p4")[0], 500)  # quebrou no meio: a repetição não fica esperando para sempre
+
+    def test_dispensar_o_fechamento_vale_para_a_parada_e_o_de_perto_novo_solta(self):
+        from jarbasd import deperto, goals, server
+        ok = {"Host": self.host, "Origin": f"http://{self.host}", "X-Jarbas": "1", "Content-Type": "application/json"}
+        agent = {"sessionId": "hc1", "pid": 9, "cwd": "/p", "name": "flow"}
+        before = server._snapshot
+        server._snapshot = {**before, "pending": [{"sessionId": "hc1", "since": "T1", "source": "fechamento"}]}
+        try:
+            with mock.patch.object(server.sessions, "list_sessions", return_value=[agent]):
+                self.assertEqual(self.post({"sessionId": "hc1", "hideClose": "Tela pronta"}, ok)[0], 200)
+                self.assertEqual((goals.hidden_cards().get("hc1"), goals.get(agent)["closeHidden"]), ("T1", "Tela pronta"))
+                self.assertEqual(self.post({"sessionId": "hc1", "minutos": 30, "fim": {"testes": True}}, ok, "/api/deperto")[0], 200)
+                self.assertFalse(goals.get(agent)["closeHidden"])  # senão os pedidos do fim nunca sairiam
+        finally:
+            server._snapshot = before
+            deperto.stop("hc1")
 
     def test_dispensar_tira_o_card_na_hora(self):
         from jarbasd import server
@@ -1295,6 +1422,36 @@ class RedoTest(unittest.TestCase):
         fail = mock.Mock(side_effect=self.a.Refused("x", code))
         return self.d.answer_auto({**self.p, "rule": None}, list_fn=lambda: [self.agent], send_fn=fail, now=self.t0)
 
+    def test_mudou_antes_de_digitar_nao_vira_falha_e_ganha_minuto_novo(self):
+        self.assertIsNone(self.first("mudou"))
+        self.assertFalse(self.d.LOG.exists())  # nada de "Não consegui responder"
+        job = self.d._marca(("r1", "T1"), {"due": self.later(60), "answer": "Roda os testes.", "cancelled": False, "close": None})
+        self.assertEqual((job["due"], job["trocou"]), (self.later(60), True))
+
+    def test_na_hora_de_digitar_vale_o_que_esta_ligado_agora(self):
+        from jarbasd import ajustes, goals, scope
+        ag = {**self.agent, "name": "flow"}
+        p = {**self.p, "metaSua": ""}
+        with mock.patch.object(scope, "auto_on", return_value=True):
+            self.assertTrue(self.d._vale(p, ag, nudge=True))
+            with mock.patch.object(goals, "get", return_value={"edited": {"text": "Outro"}}):
+                self.assertFalse(self.d._vale(p, ag, nudge=True))
+            with mock.patch.object(ajustes, "get", return_value=False):
+                self.assertFalse(self.d._vale(p, ag, nudge=True))
+            perto = {"instrucao": "Só a API", "fim": {"testes": True}}
+            with mock.patch.object(self.d.deperto, "get", return_value=perto):  # De perto: vale a instrução e os pedidos do fim de agora
+                self.assertTrue(self.d._vale({**p, "deperto": dict(perto)}, ag))
+                self.assertFalse(self.d._vale({**p, "deperto": {**perto, "instrucao": "Só o CSS"}}, ag))
+                self.assertFalse(self.d._vale({**p, "deperto": {**perto, "fim": {}}}, ag))
+            with mock.patch("jarbasd.missao.sessoes", return_value={"r1"}):
+                self.assertFalse(self.d._vale(p, ag))
+            with mock.patch.object(goals, "hidden_cards", return_value={"r1": "T1"}):
+                self.assertFalse(self.d._vale(p, ag))
+            with mock.patch.object(self.d.regras, "get", return_value={"ligada": False}):
+                self.assertFalse(self.d._vale(p, ag, rule_id="x"))
+        with mock.patch.object(scope, "auto_on", return_value=False):
+            self.assertFalse(self.d._vale(p, ag))
+
     def test_passageiro_tenta_de_novo_e_esgota(self):
         row = self.first("caixa")
         self.assertEqual((row["ok"], row["again"]), (False, {"label": "Roda os testes."}))
@@ -1321,6 +1478,144 @@ class RedoTest(unittest.TestCase):
         ok = self.d.redo(redo[0], list_fn=lambda: [self.agent], send_fn=mock.Mock(), now=self.later(130))
         self.assertTrue(ok["ok"])
         self.assertEqual(self.d.redo_due(self.st(dict(self.p)), now=self.later(900)), ([], []))
+
+    def test_reavaliar_disse_que_e_sua_a_resposta_velha_nao_vai(self):
+        self.first("caixa")
+        redo, _ = self.d.redo_due(self.st({**self.p, "jarbas": {"safe": False}}), now=self.later(130))
+        manda = mock.Mock()
+        got = self.d.redo(redo[0], list_fn=lambda: [self.agent], send_fn=manda, now=self.later(130))
+        manda.assert_not_called()
+        self.assertTrue(got["largou"])
+        self.assertEqual(self.d.redo_due(self.st(dict(self.p)), now=self.later(900)), ([], []))  # fechou
+
+    def test_segunda_tentativa_vale_a_leitura_de_agora(self):
+        ops = [{"label": "Roda os testes.", "recommended": True}, {"label": "Espera"}]
+        le = lambda escolha, **k: {**self.p, "options": [{**o, "recommended": o["label"] == escolha} for o in ops], "jarbas": {"safe": True, "choice": escolha}, **k}
+        for p, esperado, fechou in ((le("Roda os testes."), "Roda os testes.", False), (le("Espera"), "Espera", False),
+                                    (le("Espera", read=False), None, False), (le("Espera", jarbas={"safe": False}), None, True)):
+            self.setUp()
+            self.first("caixa")
+            redo, _ = self.d.redo_due(self.st(p), now=self.later(130))
+            manda = mock.Mock()
+            got = self.d.redo(redo[0], list_fn=lambda: [self.agent], send_fn=manda, now=self.later(130))
+            self.assertEqual(manda.call_args and manda.call_args.kwargs["label"], esperado)
+            self.assertEqual(bool(got and got.get("largou")), fechou)
+
+    def test_cancelar_no_meio_do_envio_diz_que_e_tarde(self):
+        self.d._scheduled[("r1", "T1")] = {"due": self.t0, "answer": "Roda os testes.", "cancelled": False, "close": None}
+        viu = []
+        with mock.patch.object(self.d.scope, "auto_on", return_value=True):
+            self.d.answer_auto({**self.p, "rule": None}, list_fn=lambda: [self.agent], now=self.t0,
+                               send_fn=lambda item, *a, **k: viu.extend([item["vale"](), self.d.cancel("r1", "T1")]))  # como o answer.send: confere e digita
+        self.assertEqual(viu, [True, None])
+
+    def test_cancelou_tarde_mas_nao_entrou_nao_tenta_de_novo(self):
+        self.d._cancelou.clear()
+        self.addCleanup(self.d._cancelou.clear)
+        self.d._scheduled[("r1", "T1")] = {"due": self.t0, "answer": "Roda os testes.", "cancelled": False, "close": None}
+
+        def send(item, *a, **k):
+            item["vale"]()
+            self.assertIsNone(self.d.cancel("r1", "T1"))
+            raise self.a.Refused("caixa cheia", "caixa")
+        with mock.patch.object(self.d.scope, "auto_on", return_value=True):
+            row = self.d.answer_auto({**self.p, "rule": None}, list_fn=lambda: [self.agent], send_fn=send, now=self.t0)
+        self.assertEqual((row["ok"], "again" in row), (False, False))
+        self.assertEqual(self.d.redo_due(self.st(dict(self.p)), now=self.later(200)), ([], []))
+
+    def test_cancelou_depois_da_falha_avisa_em_vez_de_calar(self):
+        self.d._cancelou.clear()
+        self.addCleanup(self.d._cancelou.clear)
+        self.d._scheduled[("r1", "T1")] = {"due": self.t0, "answer": "Roda os testes.", "cancelled": False, "close": None}
+
+        def send(item, *a, **k):
+            item["vale"]()
+            raise self.a.Refused("caixa cheia", "caixa")
+        with mock.patch.object(self.d.scope, "auto_on", return_value=True):
+            self.d.answer_auto({**self.p, "rule": None}, list_fn=lambda: [self.agent], send_fn=send, now=self.t0)
+        self.assertIsNone(self.d.cancel("r1", "T1"))
+        redo, give = self.d.redo_due(self.st(dict(self.p)), now=self.later(1))
+        self.assertEqual((redo, len(give)), ([], 1))
+        self.assertIn("caixa cheia", self.d.redo_give_up(give[0], now=self.later(1))["error"])
+        self.assertEqual(self.d.redo_due(self.st(dict(self.p)), now=self.later(300)), ([], []))
+
+    def test_cancelar_ou_reavaliar_enquanto_espera_a_vez_segura_o_envio(self):
+        for antes in (lambda: None, lambda: self.d.forget_scheduled("r1")):
+            self.setUp()
+            self.d._scheduled[("r1", "T1")] = {"due": self.t0, "answer": "Roda os testes.", "cancelled": False, "close": None}
+            viu = []
+
+            def send(item, *a, **k):
+                antes()
+                self.d._marca(("r1", "T1"), {"due": self.later(60), "answer": "Roda os testes.", "cancelled": False, "close": None})
+                viu.extend([self.d.cancel("r1", "T1"), item["vale"]()])
+                raise self.a.Refused("x", "mudou")
+            with mock.patch.object(self.d.scope, "auto_on", return_value=True):
+                self.assertIsNone(self.d.answer_auto({**self.p, "rule": None}, list_fn=lambda: [self.agent], send_fn=send, now=self.t0))
+            self.assertEqual((viu, self.d._scheduled[("r1", "T1")]["cancelled"]), ([True, False], True))
+
+    def test_leitura_que_muda_no_minuto_do_aviso_troca_o_agendamento(self):
+        novo = lambda t: {"due": self.t0, "answer": t, "cancelled": False, "close": None}
+        k = ("r1", "T1")
+        self.d._scheduled.pop(k, None)
+        self.assertEqual(self.d._marca(k, novo("A"))["answer"], "A")
+        self.assertNotIn("trocou", self.d._marca(k, novo("A")))
+        self.assertEqual((self.d._marca(k, novo("B"))["answer"], self.d._scheduled[k]["trocou"]), ("B", True))
+        st = self.st({**self.p, "autoAt": "x"})
+        self.assertEqual((len(self.d.trocadas(st)), len(self.d.trocadas(st))), (1, 0))
+        self.d._scheduled[k]["cancelled"] = True
+        self.assertEqual(self.d._marca(k, novo("C"))["answer"], "B")  # cancelada continua cancelada
+
+    def test_passo_que_virou_commit_ou_pergunta_nao_vai_na_segunda_tentativa(self):
+        base = {**self.p, "redoN": 1, "source": "proximo", "proposal": "Rode os testes.", "question": "Sigo com os testes?",
+                "redoLast": {"sessionId": "r1", "since": "T1", "what": "nudge", "answer": "Rode os testes.", "ok": False, "again": {"text": "Rode os testes."}}}
+        for muda, vai in (({}, True), ({"proposal": "Faça o commit e o push da tela."}, False), ({"source": "texto", "question": "Posso apagar a tabela?"}, False), ({"read": False}, False)):
+            self.setUp()
+            manda = mock.Mock()
+            got = self.d.redo({**base, **muda}, list_fn=lambda: [self.agent], send_fn=manda)
+            self.assertEqual(manda.called, vai, muda)
+            self.assertEqual(bool(got and got.get("avisa")), not vai and "read" not in muda, muda)
+
+    def test_aviso_do_login_repete_tambem_no_nivel_avisa(self):
+        p = {**self.p, "login": {"host": "localhost:7703", "url": "http://localhost:7703", "ready": True}, "source": "login"}
+        self.d.login_now(p, list_fn=lambda: [self.agent], sign_fn=lambda t: "logou", send_fn=mock.Mock(side_effect=self.a.Refused("x", "caixa")), now=self.t0)
+        self.assertEqual(len(self.d.redo_due(self.st(dict(p), auto=False), now=self.later(130))[0]), 1)
+        self.setUp()
+        self.first("caixa")
+        self.assertEqual(self.d.redo_due(self.st(dict(self.p), auto=False), now=self.later(130)), ([], []))
+
+    def test_entrou_no_login_e_o_aviso_falhou_manda_so_o_aviso(self):
+        p = {**self.p, "login": {"host": "localhost:7703", "url": "http://localhost:7703", "ready": True}, "source": "login", "deperto": {"x": 1}}
+        for erro, repete in ((self.a.Refused("caixa cheia", "caixa"), 1), (TimeoutError("tmux"), 0)):
+            self.setUp()
+            decide = self.d
+            row = decide.login_now(p, list_fn=lambda: [self.agent], sign_fn=lambda t: "logou", send_fn=mock.Mock(side_effect=erro), now=self.t0)
+            self.assertEqual((row["ok"], row["entrou"], "again" in row), (False, True, bool(repete)))
+            self.assertEqual(decide.login_failures(("r1", "T1")), [])  # não é defeito do login
+            redo, _ = decide.redo_due(self.st(dict(p)), now=self.later(130))
+            self.assertEqual(len(redo), repete)
+        self.setUp()
+        decide = self.d
+        decide.login_now(p, list_fn=lambda: [self.agent], sign_fn=lambda t: "logou", send_fn=mock.Mock(side_effect=self.a.Refused("x", "caixa")), now=self.t0)
+        manda = mock.Mock()
+        redo, _ = decide.redo_due(self.st(dict(p)), now=self.later(130))
+        self.assertTrue(decide.redo(redo[0], list_fn=lambda: [self.agent], send_fn=manda, now=self.later(130))["ok"])
+        self.assertTrue(manda.call_args.kwargs["text"].startswith("Loguei em"))
+        self.assertTrue(manda.call_args.args[0]["answerable"])
+
+    def test_pedidos_do_fim_mudados_antes_da_segunda_tentativa(self):
+        from jarbasd import deperto
+        velho, novo = deperto._fim({"testes": True, "loop": {"limpos": 2, "max": 5}}), {"testes": True}
+        p = {**self.p, "source": "proximo", "yours": True, "redoN": 1, "redoLast": {"sessionId": "r1", "since": "T1", "what": "deperto-fim", "fim": velho, "answer": "velho", "ok": False, "again": {"text": "velho"}}}
+        for liga, esperado in ((lambda: deperto.start(self.agent, 60, fim=novo, now=None), deperto.final_message(deperto._fim(novo))),
+                               (lambda: deperto.start(self.agent, 60, fim={}, now=None), None), (lambda: deperto.stop("r1"), None)):
+            liga()
+            manda = mock.Mock()
+            self.d.redo(p, list_fn=lambda: [self.agent], send_fn=manda)
+            self.assertEqual(manda.called, bool(esperado))
+            if esperado:
+                self.assertTrue(manda.call_args.kwargs["text"].startswith(esperado))
+        deperto.stop("r1")
 
     def test_digitou_pela_metade_ou_motivo_fixo_nunca_repete(self):
         for code in ("", "digitou"):
@@ -2756,7 +3051,8 @@ class RegrasTest(unittest.TestCase):
     def test_seguir_o_proximo_passo_nao_prova_nem_reprova_a_instrucao(self):
         self.addCleanup(setattr, self.d, "_outcomes", self.d._outcomes)
         for i, (fonte, reply, quer) in enumerate((("proximo", "pode seguir", "neutro"), ("proximo", "Siga para a etapa 2", "neutro"),
-                                                  ("proximo", "Vai: rode os testes.", "igual"), ("regra", "pode seguir", "igual"))):
+                                                  ("proximo", "Vai: rode os testes.", "igual"), ("regra", "pode seguir", "neutro"),
+                                                  ("regra", "Vai: rode os testes.", "igual"), ("regra", "não, para aí", "diferente"))):
             with mock.patch.object(self.d.sessions, "transcript_path", return_value="x"), \
                  mock.patch.object(self.d, "_reply_after", return_value=(reply, "")):
                 o = self.d.outcome({"sessionId": "s1", "since": f"N{i}", "ruleId": "r1", "source": fonte, "answer": "Vai: rode os testes.", "ask": "Sigo?"})

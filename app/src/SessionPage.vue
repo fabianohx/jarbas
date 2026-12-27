@@ -1,4 +1,7 @@
 <script>
+import { reactive as reativo, ref as refDe } from 'vue'
+const chegou = refDe(null) // o último envio que entrou: { id da sessão, texto do campo }
+const mandando = reativo(new Map()) // sessão → texto a caminho: sair e voltar não reabre o botão
 const rascunhos = new Map() // sessão → texto que você mexeu e ainda não mandou: sobrevive a sair desta tela
 </script>
 
@@ -8,13 +11,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GoalPanel from './GoalPanel.vue'
 import RulesPanel from './RulesPanel.vue'
 import DePertoDialog from './DePertoDialog.vue'
-import { clock, post } from './api.js'
+import { clock, post, recemTrocado } from './api.js'
 import { t, tn } from './i18n.js'
 
 const props = defineProps({
   session: { type: Object, required: true },
   pending: { type: Object, default: null },
   decided: { type: Array, default: () => [] },
+  missao: { type: Object, default: null }, // a missão que assumiu (ou vai assumir) esta sessão
   canAnswer: Boolean,
   ago: { type: Function, required: true },
   regras: { type: Array, default: () => [] },
@@ -48,7 +52,15 @@ async function mostrar() {
   draftEl.value?.focus({ preventScroll: true })
   draftEl.value?.scrollIntoView({ block: 'center' })
 }
-const sending = ref(false)
+const sending = computed(() => mandando.has(props.session.sessionId))
+const trocou = recemTrocado(() => [props.session.sessionId, props.pending?.since, props.pending?.question, props.pending?.proposal].join('|'))
+const armado = ref('') // proposta de risco: o 1º clique arma, e só para este texto
+function sendProposta(p) {
+  if (trocou.value) return
+  if (p.risk && armado.value !== p.proposal) return (armado.value = p.proposal)
+  armado.value = ''
+  send(p.proposal)
+}
 const sentOk = ref('')
 const termEl = ref(null)
 
@@ -184,24 +196,27 @@ const nudges = computed(() => {
 
 async function send(text) {
   if (!text?.trim() || sending.value) return
-  const id = props.session.sessionId
-  sending.value = true
+  const id = props.session.sessionId, antes = draft.value
+  mandando.set(id, text)
   note.value = ''
   try {
     if (['texto', 'proximo', 'circulo', 'contexto', 'fechamento'].includes(props.pending?.source)) await post('/api/answer', { sessionId: props.session.sessionId, since: props.pending.since, text })
     else await post('/api/nudge', { sessionId: props.session.sessionId, text })
-    rascunhos.delete(id)
-    if (props.session.sessionId !== id) return // você já abriu outra: o que está na tela é dela
-    draft.value = null
-    sentOk.value = t('Sent to the session.')
-    setTimeout(() => (sentOk.value = ''), 8000)
-    load()
+    if (rascunhos.get(id) === antes) rascunhos.delete(id) // o que você escreveu depois de mandar fica
+    chegou.value = { id, texto: antes }
   } catch (e) {
     if (props.session.sessionId === id) note.value = e.message
   } finally {
-    sending.value = false
+    mandando.delete(id)
   }
 }
+watch(chegou, (c) => { // nesta tela ou na que você reabriu enquanto ia
+  if (props.session.sessionId !== c.id) return // você já abriu outra: o que está na tela é dela
+  if (draft.value === c.texto) draft.value = null
+  sentOk.value = t('Sent to the session.')
+  setTimeout(() => (sentOk.value = ''), 8000)
+  load()
+})
 async function act(url, body, opts) {
   note.value = ''
   try {
@@ -253,8 +268,9 @@ const modeOpen = ref(false)
 const helpOpen = ref(false)
 const changed = ref(false)
 watch(() => props.session.since, () => (changed.value = false))
-const mode = computed(() => (perto.value ? 'perto' : props.session.scope === 'ignorada' ? 'ignorada' : level.value))
-const modeLabel = computed(() => ({ avisa: t('Watch'), age: t('Act'), perto: t('Close watch') + ' · ' + left(perto.value?.restanteMin ?? 0), fora: t('Ignored'), ignorada: t('Ignored folder') })[mode.value])
+const dona = computed(() => !!props.missao?.sessionId) // a missão já assumiu: quem responde aqui é ela, e os outros modos não valem
+const mode = computed(() => (dona.value ? 'auto' : perto.value ? 'perto' : props.session.scope === 'ignorada' ? 'ignorada' : level.value))
+const modeLabel = computed(() => ({ auto: t('Autonomous'), avisa: t('Watch'), age: t('Act'), perto: t('Close watch') + ' · ' + left(perto.value?.restanteMin ?? 0), fora: t('Ignored'), ignorada: t('Ignored folder') })[mode.value])
 function pickPerto() { modeOpen.value = false; pertoOpen.value = true }
 const modeWrap = ref(null)
 const menuTop = ref(0) // no celular o menu é fixo na largura da tela, logo abaixo do botão (o topo quebra em linhas)
@@ -379,7 +395,7 @@ const pertoOpen = ref(false)
 const stopping = ref(false)
 const left = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`)
 // qualquer troca para um modo que age acende (menu, De perto ligando ou acabando); Ignorar não
-watch([() => props.session.sessionId, mode], ([id, m], [was, old]) => { changed.value = id === was && m !== 'fora' && m !== 'ignorada' }) // outra sessão: apaga
+watch([() => props.session.sessionId, mode], ([id, m], [was, old]) => { changed.value = id === was && !['fora', 'ignorada', 'auto'].includes(m) }) // outra sessão: apaga
 const pertoDone = (msg) => { pertoOpen.value = false; note.value = msg }
 async function stopPerto() {
   stopping.value = true
@@ -404,10 +420,10 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
         <div v-if="modeOpen" class="mode-menu" :class="{ wide: helpOpen }" :style="{ '--mt': menuTop + 'px' }" role="group" :aria-label="t('Jarbas mode in this session')">
           <p v-if="session.scope === 'ignorada'" class="mono mode-note">{{ t('Ignored folder: Jarbas does not touch it.') }}</p>
           <template v-else>
-            <p v-if="level === 'fora'" class="mono mode-note">{{ t('Ignored: Jarbas does not read or notify. Pick a level to bring it back.') }}</p>
-            <button v-for="[k, lb, hint] in LEVELS" :key="k" type="button" class="mode-opt" :aria-pressed="mode === k" :disabled="!canAnswer || !!perto" @click="setLevel(k)"><span class="rd" aria-hidden="true"></span><b>{{ lb }}</b><small>{{ hint }}</small></button>
-            <button type="button" class="mode-opt" :aria-pressed="mode === 'perto'" :disabled="!canAnswer" @click="pickPerto"><span class="rd" aria-hidden="true"></span><b>{{ t('Close watch') }}</b><small>{{ perto ? t('{time} left · adjust or stop', { time: left(perto.restanteMin) }) : t('Answers every stop right away, for a while') }}</small></button>
-            <button type="button" class="mode-opt" aria-pressed="false" :disabled="!canAnswer" @click="emit('mission', session.cwd)"><span class="rd" aria-hidden="true"></span><b>{{ t('Autonomous') }}</b><small>{{ t('You hand over a task, in a new session, and get the result') }}</small></button>
+            <p v-if="level === 'fora' && !dona" class="mono mode-note">{{ t('Ignored: Jarbas does not read or notify. Pick a level to bring it back.') }}</p>
+            <button v-for="[k, lb, hint] in LEVELS" :key="k" type="button" class="mode-opt" :aria-pressed="mode === k" :disabled="!canAnswer || !!perto || dona" @click="setLevel(k)"><span class="rd" aria-hidden="true"></span><b>{{ lb }}</b><small>{{ hint }}</small></button>
+            <button type="button" class="mode-opt" :aria-pressed="mode === 'perto'" :disabled="!canAnswer || dona" @click="pickPerto"><span class="rd" aria-hidden="true"></span><b>{{ t('Close watch') }}</b><small>{{ perto ? t('{time} left · adjust or stop', { time: left(perto.restanteMin) }) : t('Answers every stop right away, for a while') }}</small></button>
+            <button type="button" class="mode-opt" :aria-pressed="mode === 'auto'" :disabled="!canAnswer" @click="emit('mission', session)"><span class="rd" aria-hidden="true"></span><b>{{ t('Autonomous') }}</b><small>{{ missao ? t('This session already has a mission: open it') : t('Takes over this session and carries it to the end') }}</small></button>
           </template>
           <hr />
           <p class="mono mode-note">{{ t('Commit, push, deploy and delete stay with you.') }}</p>
@@ -451,7 +467,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
           <p class="you-q">{{ pending.question }}<small v-if="PROPOSAL.includes(pending.source) && pending.proposal" class="mono">{{ t('Jarbas proposes: “{text}”', { text: pending.proposal }) }}</small><small v-else-if="pending.context" class="mono">{{ pending.context }}</small></p>
           <span class="you-acts">
             <template v-if="pending.proposal && PROPOSAL.includes(pending.source)">
-              <button v-if="draft === null" type="button" class="btn rec" :disabled="!!why || sending" :title="why" @click="send(pending.proposal)">{{ t('Send') }}</button>
+              <button v-if="draft === null" type="button" class="btn rec" :class="{ armed: armado === pending.proposal }" :disabled="!!why || sending || trocou" :title="why" @click="sendProposta(pending)">{{ sending ? t('Sending…') : armado === pending.proposal ? t('Click again to confirm') : t('Send') }}</button>
               <button type="button" class="btn ghost" :disabled="!!why || sending" @click="draft === null ? escrever(pending.proposal) : mostrar()">{{ t('Edit') }}</button>
             </template>
             <button v-else type="button" class="btn rec" @click="emit('explain', pending)">{{ t('Answer') }}</button>
@@ -507,7 +523,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
             <p v-else-if="view" class="tl dim">{{ t('Could not find this session’s terminal (it must be in Rex or tmux).') }}</p>
             <p v-else class="tl dim">{{ loadErr || t('Reading the terminal…') }}</p>
           </div>
-          <div v-if="typing" class="keybar">
+          <div v-if="typing" class="keybar" data-livre>
             <button v-for="[k, lb] in KEYBAR" :key="k" type="button" class="mono" :class="{ go: k === 'enter' }" @pointerdown.prevent @click="queue({ key: k })">{{ lb }}</button>
           </div>
         </div>
@@ -552,10 +568,10 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
           <section class="block nudges" aria-labelledby="sp-move">
             <h3 id="sp-move" class="eyebrow">{{ t('Get it moving') }}</h3>
             <form v-if="draft !== null" class="goal-edit" @submit.prevent="send(draft)">
-              <textarea ref="draftEl" v-model="draft" rows="4" maxlength="2000" :aria-label="t('Text for the session')"></textarea>
+              <textarea ref="draftEl" v-model="draft" :readonly="sending" rows="4" maxlength="2000" :aria-label="t('Text for the session')"></textarea>
               <div class="goal-edit-actions">
                 <button type="submit" class="btn rec" :disabled="!draft.trim() || !!why || sending">{{ sending ? t('Sending…') : t('Send') }}</button>
-                <button type="button" class="btn text" @click="draft = null">{{ t('Cancel') }}</button>
+                <button type="button" class="btn text" :disabled="sending" @click="draft = null">{{ t('Cancel') }}</button>
               </div>
             </form>
             <template v-else>

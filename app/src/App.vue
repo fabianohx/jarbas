@@ -10,11 +10,12 @@ import SessionPage from './SessionPage.vue'
 import SettingsPage from './SettingsPage.vue'
 import ServersPage from './ServersPage.vue'
 import StateDot from './StateDot.vue'
-import { avisa, falhou, post } from './api.js'
+import { avisa, envia, falhou, motivo, post, recemTrocado } from './api.js'
 import { nowOf } from './status.js'
 import { locale, setIdioma, t, tn } from './i18n.js'
 
 const state = ref(null)
+const botsMudaram = recemTrocado(() => [...(state.value?.voltaram ?? []), ...(state.value?.prontos ?? [])].map((b) => b.id).join('|')) // um cartão saiu: o de baixo sobe para onde estava o dedo
 const live = ref(false)
 const tab = ref('pending')
 const now = ref(Date.now())
@@ -94,16 +95,10 @@ async function reply(p, body) {
   sending.value = k
   let res
   try {
-    const r = await fetch('/api/answer', {
-      method: 'POST',
-      keepalive: true, // a fila manda ao fechar a página, no meio dos 5 s do Desfazer
-      headers: { 'Content-Type': 'application/json', 'X-Jarbas': '1' },
-      body: JSON.stringify({ sessionId: p.sessionId, since: p.since, ...body }),
-    })
-    const data = await r.json().catch(() => ({}))
-    res = r.ok ? { ok: true, text: t('Sent. The session moved on.') } : { ok: false, text: data.error || t('Could not send.') }
-  } catch {
-    res = { ok: false, text: t('No connection to Jarbas.') }
+    await envia('/api/answer', { sessionId: p.sessionId, since: p.since, ...body }, { keepalive: true }) // a fila manda ao fechar a página, no meio dos 5 s do Desfazer
+    res = { ok: true, text: t('Sent. The session moved on.') }
+  } catch (e) {
+    res = { ok: false, text: e.message }
   }
   sending.value = null
   return res
@@ -174,7 +169,7 @@ async function postScope(body) {
   try {
     const r = await fetch('/api/scope', { method: 'POST', headers: appHeaders, body: JSON.stringify(body) })
     const data = await r.json().catch(() => ({}))
-    if (!r.ok) throw new Error(data.error || t('Could not change that.'))
+    if (!r.ok) throw new Error(motivo(data) || t('Could not change that.'))
     if (state.value) state.value = { ...state.value, scope: data.scope }
     return true
   } catch (err) {
@@ -230,7 +225,7 @@ const levelOf = (sid) => { const s = sessions.value.find((x) => x.sessionId === 
 const setLevelOf = (sid, l) => { const s = sessions.value.find((x) => x.sessionId === sid); if (s) setLevel(s, l) }
 async function addIgnore() {
   const path = ignorePath.value.trim()
-  if (path && (await postScope({ ignore: path, on: true }))) ignorePath.value = ''
+  if (path && (await postScope({ ignore: path, on: true })) && ignorePath.value.trim() === path) ignorePath.value = ''
 }
 const removeIgnore = (path) => postScope({ ignore: path, on: false })
 const scopeOpen = ref(false)
@@ -303,11 +298,12 @@ function onKey(e) {
   else if (sessionOpen.value) sessionOpen.value = null
 }
 // painel aberto por cima: a página de trás não rola
-watch([scopeOpen, sessionOpen], ([sc, so]) => { document.body.style.overflow = sc || so ? 'hidden' : '' })
+watch([scopeOpen, openSession], ([sc, so]) => { document.body.style.overflow = sc || so ? 'hidden' : '' })
 
 // Para você · Feito · Sessões: cada aba é uma tela (no Mac e no celular); Servidores abre por Ajustes
 function go(name) {
   moreOpen.value = false
+  sessionOpen.value = null // a que fechou no terminal some da tela, mas seguia aberta aqui
   if (name === 'bots') botOpen.value = null
   if (name === 'missao') missaoOpen.value = null
   tab.value = name
@@ -327,10 +323,19 @@ const missaoStatus = computed(() => {
   const m = missaoAtiva.value
   return { pensando: t('thinking'), iniciando: t('starting'), trabalhando: t('step {n} of {total}', { n: Math.min(m.etapa || 1, m.plano?.etapas.length || 1), total: m.plano?.etapas.length || 1 }), pausada: t('paused'), pronta: t('ready') }[m.estado] ?? t('needs you')
 })
-const missaoDe = (s) => missoes.value.find((m) => m.sessionId === s.sessionId && m.estado !== 'cancelada') ?? null
+const missaoDe = (s) => missoes.value.find((m) => m.sessionId === s.sessionId && m.estado !== 'cancelada' && !(m.assumida && m.estado === 'pronta')) ?? null
 watch(() => missoes.value.find((m) => m.id === missaoOpen.value)?.estado, (e) => { if (e === 'pronta') localStorage.setItem('jarbas.missaoVista', missaoVista.value = missaoOpen.value) })
-function openMissao(id) { sessionOpen.value = null; missaoOpen.value = id; tab.value = 'missao' }
-function newMissao(cwd = '') { sessionOpen.value = null; missaoProjeto.value = cwd; go('missao') }
+function openMissao(id) { assumir.value = null; sessionOpen.value = null; missaoOpen.value = id; tab.value = 'missao' }
+// assumir esta sessão, em vez de abrir outra (#/assumir/<sessão>): o id fica no endereço, e recarregar não vira uma tarefa nova
+const assumir = ref(null)
+const missaoSessao = computed(() => assumir.value && { id: assumir.value, name: sessions.value.find((s) => s.sessionId === assumir.value)?.name || '' })
+// também a que ainda está nas dúvidas ou no plano: a sessão segue sua, mas já tem uma missão a caminho
+const missaoAberta = (s) => missaoDe(s) ?? missoes.value.find((m) => m.assumida && m.alvo === s.sessionId && !['pronta', 'cancelada'].includes(m.estado)) ?? null
+const nomeDe = (s) => (missaoDe(s) && !missaoDe(s).assumida ? missaoDe(s).nome : s.name) // a assumida segue com o nome que você deu
+// voltou para "Assumir" de uma sessão que já tem missão: abre a missão, no lugar desta entrada do histórico
+watch(() => (assumir.value && missaoAberta({ sessionId: assumir.value })?.id) || '', (id) => { if (id) { history.replaceState(null, '', `#/missao/${id}`); openMissao(id) } }, { immediate: true })
+function tarefaNova() { missaoProjeto.value = sessions.value.find((s) => s.sessionId === assumir.value)?.cwd ?? ''; assumir.value = null }
+function newMissao(s = null) { if (s && missaoAberta(s)) return openMissao(missaoAberta(s).id); sessionOpen.value = null; assumir.value = s && s.sessionId; missaoProjeto.value = ''; go('missao') }
 const botOpen = ref(null) // #/bot/<id> ou #/bot/novo
 const botCount = computed(() => (state.value?.bots ?? []).length)
 const moreOpen = ref(false) // iPhone: "Mais" na barra de baixo
@@ -362,15 +367,17 @@ function fromHash() {
   botOpen.value = bt ? decodeURIComponent(bt[1]) : null
   const ms = h.match(/^missao\/([a-f0-9]{8})$/)
   missaoOpen.value = ms ? ms[1] : null
-  tab.value = ms ? 'missao' : m ? 'sessions' : sv || pd ? 'servers' : bt ? 'bots' : (Object.keys(HASH).find((k) => HASH[k] === h) ?? 'pending')
+  const as = h.match(/^assumir\/([\w-]+)$/)
+  assumir.value = as ? as[1] : null
+  tab.value = ms || as ? 'missao' : m ? 'sessions' : sv || pd ? 'servers' : bt ? 'bots' : (Object.keys(HASH).find((k) => HASH[k] === h) ?? 'pending')
 }
 function toHash() {
-  const want = settingsOpen.value ? '#/ajustes' : tab.value === 'missao' && missaoOpen.value && !sessionOpen.value ? `#/missao/${missaoOpen.value}` : sessionOpen.value ? `#/sessao/${encodeURIComponent(sessionOpen.value)}` : tab.value === 'servers' && serverOpen.value ? `#/servidores/${encodeURIComponent(serverOpen.value)}` : tab.value === 'servers' && pedidoOpen.value ? `#/pedido/${pedidoOpen.value}` : tab.value === 'bots' && botOpen.value ? `#/bot/${encodeURIComponent(botOpen.value)}` : HASH[tab.value] ? `#/${HASH[tab.value]}` : ''
+  const want = settingsOpen.value ? '#/ajustes' : tab.value === 'missao' && missaoOpen.value && !sessionOpen.value ? `#/missao/${missaoOpen.value}` : tab.value === 'missao' && assumir.value && !sessionOpen.value ? `#/assumir/${assumir.value}` : sessionOpen.value ? `#/sessao/${encodeURIComponent(sessionOpen.value)}` : tab.value === 'servers' && serverOpen.value ? `#/servidores/${encodeURIComponent(serverOpen.value)}` : tab.value === 'servers' && pedidoOpen.value ? `#/pedido/${pedidoOpen.value}` : tab.value === 'bots' && botOpen.value ? `#/bot/${encodeURIComponent(botOpen.value)}` : HASH[tab.value] ? `#/${HASH[tab.value]}` : ''
   if (location.hash !== want) history.pushState(null, '', want || location.pathname + location.search)
 }
 fromHash()
 watch(settingsOpen, (on) => { if (!on) settingsAt.value = '' })
-watch([tab, sessionOpen, settingsOpen, serverOpen, pedidoOpen, botOpen, missaoOpen], toHash)
+watch([tab, sessionOpen, settingsOpen, serverOpen, pedidoOpen, botOpen, missaoOpen, assumir], toHash)
 
 onMounted(async () => {
   window.addEventListener('popstate', fromHash)
@@ -397,6 +404,14 @@ onMounted(async () => {
 // O navegador desiste do EventSource quando o servidor responde com erro (ex.: 404 do proxy enquanto o Jarbas
 // reinicia) e a tela congela no retrato velho. Então a gente reconecta sozinho, e de novo ao voltar para o app.
 let retryTimer = null
+// a missão e a sessão cobrem o "reconectando…" do topo: sem isto a tela fica parada no tempo sem dizer
+const caiu = ref(false)
+let caiuTimer
+watch(live, (on) => {
+  clearTimeout(caiuTimer)
+  if (on) caiu.value = false
+  else caiuTimer = setTimeout(() => { caiu.value = true }, 4000)
+})
 function connect() {
   clearTimeout(retryTimer)
   source?.close()
@@ -471,8 +486,8 @@ onBeforeUnmount(() => {
   <ServersPage v-if="tab === 'servers'" :can-answer="me.canAnswer" :selected="serverOpen" :pedido="pedidoOpen"
                  @open="(n) => { serverOpen = n; pedidoOpen = null }" @pedido="(id) => { pedidoOpen = id; serverOpen = null }" />
 
-  <MissaoPage v-else-if="tab === 'missao'" :missoes="missoes" :lendo="!state || !!state.warming" :selected="missaoOpen" :projeto="missaoProjeto" :can-answer="me.canAnswer"
-              @open="openMissao" @leave="missaoOpen = null" @settings="settingsAt = 'auto'; settingsOpen = true" @projeto="(p) => { missaoProjeto = p }" />
+  <MissaoPage v-else-if="tab === 'missao'" :missoes="missoes" :lendo="!state || !!state.warming" :selected="missaoOpen" :projeto="missaoProjeto" :sessao="missaoSessao" :can-answer="me.canAnswer"
+              @open="openMissao" @leave="missaoOpen = null" @solta="tarefaNova" @settings="settingsAt = 'auto'; settingsOpen = true" @projeto="(p) => { missaoProjeto = p }" />
 
   <main v-else class="main" :class="{ solo: tab !== 'pending' }">
     <section id="pending" class="pending view" :class="{ on: tab === 'pending' }" :aria-label="t('Needs you')">
@@ -481,16 +496,16 @@ onBeforeUnmount(() => {
       <p v-if="pushMsg" class="mono note" role="status">{{ pushMsg }}</p>
       <p v-if="!state || state.warming" class="fq-empty-t">{{ t('Reading the sessions…') }}</p>
       <template v-else>
-      <BotPronto v-for="b in state.voltaram ?? []" :key="'v' + b.id + b.at" :back="b" :session-name="(id) => sessions.find((x) => x.sessionId === id)?.name ?? id.slice(0, 8)" :can-answer="me.canAnswer" />
-      <BotPronto v-for="b in state.prontos ?? []" :key="b.id + b.total" :bot="b" :alone="!pending.length" :can-answer="me.canAnswer" />
-      <Fila v-if="pending.length || !(state.prontos?.length || state.voltaram?.length)" :pending="pending" :can-answer="me.canAnswer" :active="tab === 'pending' && !sessionOpen && !scopeOpen && !settingsOpen && !askOpen"
+      <BotPronto :trocou="botsMudaram" v-for="b in state.voltaram ?? []" :key="'v' + b.id + b.at" :back="b" :session-name="(id) => sessions.find((x) => x.sessionId === id)?.name ?? id.slice(0, 8)" :can-answer="me.canAnswer" />
+      <BotPronto :trocou="botsMudaram" v-for="b in state.prontos ?? []" :key="b.id + b.total" :bot="b" :alone="!pending.length" :can-answer="me.canAnswer" />
+      <Fila :subiu="botsMudaram" v-if="pending.length || !(state.prontos?.length || state.voltaram?.length)" :pending="pending" :can-answer="me.canAnswer" :active="tab === 'pending' && !sessionOpen && !scopeOpen && !settingsOpen && !askOpen"
             :ago="ago" :blocked="blocked" :reply="reply" :auto-left="autoLeft" :cancel-auto="cancelAuto" :hide-close="hideClose"
             :send-label="SEND_LABEL" :focus="focus"
             @open-session="showSession" />
       </template>
     </section>
 
-    <BotsPage v-if="tab === 'bots'" :regras="state?.regras ?? []" :bots="state?.bots ?? []" :sessions="sessions" :retry-on="retryOn" :set-retry="setRetry"
+    <BotsPage :key="botOpen || ''" v-if="tab === 'bots'" :regras="state?.regras ?? []" :bots="state?.bots ?? []" :sessions="sessions" :retry-on="retryOn" :set-retry="setRetry"
               :login-on="state?.ajustes?.login !== false" :can-answer="me.canAnswer" :selected="botOpen" :learn="state?.aprender?.bots ?? null" :uso="state?.uso ?? null" @open="openBot" @ask="(text) => openAsk('', text)" />
 
     <aside v-if="tab === 'decided' || tab === 'sessions'" class="side">
@@ -505,11 +520,11 @@ onBeforeUnmount(() => {
         <template v-for="g in sessionGroups" :key="g.key">
           <h3 class="sg-h" :class="g.key">{{ g.label }} <span class="mono">{{ g.items.length }}</span></h3>
           <div class="sg-list" :class="{ out: g.key === 'fora' }">
-            <div v-for="s in g.items" :key="s.sessionId" class="sg-row" @click="rowClick($event, s)">
+            <div v-for="s in g.items" :key="s.sessionId" class="sg-row" data-toque @click="rowClick($event, s)">
               <StateDot :state="s.state" :api-wait="s.apiWait" />
               <div class="sg-body">
                 <div class="sg-top">
-                  <button type="button" class="name-btn sg-name" :aria-label="t('Open session {name}', { name: missaoDe(s)?.nome ?? s.name })">{{ missaoDe(s)?.nome ?? s.name }}</button>
+                  <button type="button" class="name-btn sg-name" :aria-label="t('Open session {name}', { name: nomeDe(s) })">{{ nomeDe(s) }}</button>
                   <span v-if="s.cwd" class="mono sg-where">
                     <button type="button" class="sg-dir" :class="{ open: dirOpen[s.sessionId] }" :title="tilde(s.cwd)" :aria-label="t('Folder {path}', { path: tilde(s.cwd) })" :aria-expanded="!!dirOpen[s.sessionId]" @click.stop="dirOpen = { ...dirOpen, [s.sessionId]: !dirOpen[s.sessionId] }"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z" /></svg><span>/{{ dirName(s) }}</span></button>
                     <span v-if="s.branch" class="sg-br" :class="{ feat: !MAIN_BRANCHES.includes(s.branch) }" :title="s.branch"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="7" r="2" /><path d="M6 7v10M18 9c0 5-12 3-12 8" /></svg><span>{{ s.branch }}</span></span>
@@ -575,7 +590,7 @@ onBeforeUnmount(() => {
               <div v-for="s in sessions" :key="s.sessionId" class="lvl-row" :class="{ ignored: lvl(s) === 'ignorada' }">
                 <div class="lvl-head">
                   <StateDot :state="s.state" :api-wait="s.apiWait" />
-                  <span class="name" :title="tilde(s.cwd)">{{ missaoDe(s)?.nome ?? s.name }}</span>
+                  <span class="name" :title="tilde(s.cwd)">{{ nomeDe(s) }}</span>
                   <span v-if="missaoDe(s)" class="mono sg-lvl auto">{{ t('Autonomous') }}</span>
                   <span v-else-if="lvl(s) === 'ignorada'" class="mono ign">{{ t('ignored folder') }}</span>
                   <span v-else class="seg" role="group" :aria-label="t('Level in {name}', { name: s.name })">
@@ -635,7 +650,7 @@ onBeforeUnmount(() => {
     <span v-if="missaoRoda" class="ms-ring" aria-hidden="true"></span><i v-else class="ms-pill-dot" aria-hidden="true"></i><span>{{ missaoAtiva.nome }} <small>{{ missaoStatus }}</small></span>
   </button>
 
-  <SessionPage v-if="openSession" :session="openSession" :pending="pending.find((p) => p.sessionId === openSession.sessionId) ?? null"
+  <SessionPage v-if="openSession" :key="openSession.sessionId" :session="openSession" :missao="missaoAberta(openSession)" :pending="pending.find((p) => p.sessionId === openSession.sessionId) ?? null"
                :decided="decided.filter((d) => d.sessionId === openSession.sessionId)" :can-answer="me.canAnswer" :ago="ago"
                :regras="state?.regras ?? []" :sessions="sessions"
                @close="sessionOpen = null" @mission="newMissao" @ask="openAsk" @explain="(p) => focusOn(p.sessionId)" />
@@ -643,6 +658,7 @@ onBeforeUnmount(() => {
   <AskJarbas v-if="askOpen" :sessions="sessions" :initial="askInitial" :prefill="askPrefill" :bots="(state?.bots ?? []).filter((b) => b.nome && b.ligada)" @close="askOpen = false" />
 
   <button v-if="falhou" type="button" class="falhou" role="alert" @click="falhou = ''">{{ falhou }}</button>
+  <p v-else-if="caiu && (missaoOpen || openSession)" class="falhou caiu" role="status">{{ t('No connection to Jarbas. Reconnecting…') }}</p>
 
   <SettingsPage v-if="settingsOpen" :inicio="settingsAt" :ajustes="state?.ajustes ?? null" :quota="state?.quota ?? null" :can-answer="me.canAnswer"
                 :ignored="scopeInfo.ignored" :paused="paused" :set-paused="setPaused" :default-level="defaultLevel" :set-default="setDefault"

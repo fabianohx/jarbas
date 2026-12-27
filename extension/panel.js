@@ -34,8 +34,14 @@ function tn(en, nodes) {
   return t(en).split(/(\{\w+\})/).map((p) => { const m = /^\{(\w+)\}$/.exec(p); return m && nodes[m[1]] ? nodes[m[1]] : p })
 }
 
+let semResposta = null // envio que ficou sem resposta: reenviar o mesmo leva o mesmo id, e o Jarbas não digita duas vezes
 async function api(path, body) {
-  const r = await fetch(JARBAS + path, { method: 'POST', headers: HEADERS, body: JSON.stringify(body || {}) })
+  const json = JSON.stringify(body || {})
+  const p = semResposta?.chave === path + json && Date.now() - semResposta.falhou < 60000 ? semResposta : { chave: path + json, id: crypto.randomUUID(), desde: Date.now() }
+  const envio = path === '/api/ext/pedido'
+  const r = await fetch(JARBAS + path, { method: 'POST', headers: envio ? { ...HEADERS, 'X-Pedido': p.id, 'X-Desde': String(Date.now() - p.desde) } : HEADERS, body: json })
+    .catch((e) => { if (envio) semResposta = { ...p, falhou: Date.now() }; throw e })
+  if (envio) semResposta = null
   let d = {}
   try { d = await r.json() } catch (e) { d = { error: t('Jarbas sent an unexpected response.') } }
   if (!r.ok) { const e = new Error(d.error || t('Error {status}', { status: r.status })); e.data = d; throw e }

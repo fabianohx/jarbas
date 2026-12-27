@@ -94,6 +94,10 @@ def start(agent, minutos, instrucao="", fim=None, now=None):
         if old and (_ts(old.get("ate")) or now) > now:  # ajustar: guarda o que já fez
             entry.update(inicio=old["inicio"], enviado=old.get("enviado"), respostas=old.get("respostas", 0),
                          retomadas=old.get("retomadas", 0), log=old.get("log", []))
+            if old.get("fim") == entry["fim"]:
+                entry.update({k: old[k] for k in ("loopRodadas", "loopVisto", "loopFim") if k in old})
+            else:  # pedido novo do fim: ainda não foi
+                entry["enviado"] = None
         entry["log"] = (entry["log"] + [{"at": now.isoformat(), "txt": _started(minutos, bool(old))}])[-LOG_KEPT:]
         data[agent["sessionId"]] = entry
         _save(data)
@@ -134,8 +138,8 @@ def sweep(now=None):
     return gone
 
 
-def note(session_id, txt, kind=None, now=None, visto=0):
-    """Registra o que o Jarbas fez de perto. kind "resposta" ou "retomada" conta no resumo; "fim" marca o envio;
+def note(session_id, txt, kind=None, now=None, visto=0, fim=None):
+    """Registra o que o Jarbas fez de perto. kind "resposta" ou "retomada" conta no resumo; "fim" marca o envio (fim: os pedidos que foram; se você os mudou enquanto iam, os novos ainda faltam);
     "loop" conta a insistência (visto: o último ciclo já relatado); "loopok"/"loopdesiste" encerram o loop."""
     now = _now(now)
     with _lock:
@@ -149,7 +153,8 @@ def note(session_id, txt, kind=None, now=None, visto=0):
         elif kind == "retomada":
             e["retomadas"] = e.get("retomadas", 0) + 1
         elif kind == "fim":
-            e["enviado"] = now.isoformat()
+            if fim is None or fim == (e.get("fim") or {}):
+                e["enviado"] = now.isoformat()
         elif kind == "loop":
             e["loopRodadas"] = e.get("loopRodadas", 0) + 1
             e["loopVisto"] = max(e.get("loopVisto", 0), int(visto or 0))

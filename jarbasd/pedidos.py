@@ -253,6 +253,7 @@ def recent(limit=20):
 # ---- fila: a sessão estava trabalhando; o Jarbas digita quando ela parar ----
 QUEUE = HOME / "pedidos-fila.json"
 QUEUE_TTL = 3 * 3600
+AVISA_ESPERA = 6 * 60  # parada com texto seu na caixa: você pode estar escrevendo agora; depois disto, avisa
 
 
 _lock = threading.RLock()  # a fila e o acompanhamento são gravados por mais de uma thread
@@ -294,11 +295,43 @@ def queued(now=None):
             _write_queue(keep)
     for e in q:
         if e not in keep:
-            erro = i18n.t("The session did not stop within 3 hours; the request was not sent.")
-            log({**{k: v for k, v in e.items() if k != "queuedAt"}, "ok": False, "error": erro})
+            erro = (e.get("espera") or {}).get("erro") or i18n.t("The session did not stop within 3 hours; the request was not sent.")
+            log({**{k: v for k, v in e.items() if k not in ("queuedAt", "espera", "tentou")}, "ok": False, "error": erro})
             if on_expire:
                 on_expire(e, erro)
     return keep
+
+
+def esperando(pid, erro, now=None):
+    """A sessão parou, mas o pedido ainda não pode entrar: guarda o motivo. True uma vez só, quando a espera passa de AVISA_ESPERA."""
+    now = now or time.time()
+    with _lock:
+        q = _read_queue()
+        e = next((x for x in q if x["id"] == pid), None)
+        if not e:
+            return False
+        antes = e.get("espera") or {}
+        if not erro:  # a sessão voltou a trabalhar: a próxima parada começa do zero
+            if e.pop("espera", None):
+                _write_queue(q)
+            return False
+        igual = antes.get("erro") == erro
+        e["espera"] = {"erro": erro, "desde": antes["desde"] if igual else now, "avisado": igual and antes["avisado"]}
+        avisa = not e["espera"]["avisado"] and now - e["espera"]["desde"] >= AVISA_ESPERA
+        e["espera"]["avisado"] = e["espera"]["avisado"] or avisa
+        if e["espera"] != antes:
+            _write_queue(q)
+        return avisa
+
+
+def tentou(pid, duvida):
+    """Marca na fila que este pedido começou a ser digitado. duvida: ainda não se sabe se entrou (também se o Jarbas cair no meio)."""
+    with _lock:
+        q = _read_queue()
+        for e in q:
+            if e["id"] == pid:
+                e["tentou"] = {"at": (e.get("tentou") or {}).get("at", time.time()), "duvida": duvida}
+        _write_queue(q)
 
 
 def unqueue(pid):
@@ -326,9 +359,9 @@ def _write_acomp(a):
     tmp.replace(ACOMP)
 
 
-def track(t):
-    """Começa (ou recomeça, no "não ficou") a acompanhar um pedido que acabou de entrar na sessão."""
-    e = {**t, "id": t.get("id") or secrets.token_hex(4), "status": "trabalhando", "sentAt": time.time()}
+def track(t, quando=None):
+    """Começa (ou recomeça, no "não ficou") a acompanhar um pedido que acabou de entrar na sessão. quando = antes do Enter: a sessão pode demorar a registrar."""
+    e = {**t, "id": t.get("id") or secrets.token_hex(4), "status": "trabalhando", "sentAt": quando or time.time()}
     with _lock:
         _write_acomp([x for x in acomp() if x["id"] != e["id"]] + [e])
     return e

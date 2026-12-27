@@ -288,6 +288,7 @@ class RotaPedidoTest(unittest.TestCase):
         from jarbasd import server
         self.server = server
         self.sent = []
+        self.deliver = server._deliver
         self.patches = [mock.patch.object(servers.sessions, "transcript_path", return_value=None),
                         mock.patch.object(servers, "srv_list", return_value=[srv("feat-x.nectar-reloaded", "s-dono"), srv("solto", "", OTHER, 4300)]),
                         mock.patch.object(server, "_deliver", side_effect=lambda a, t: self.sent.append((a["sessionId"], t)))]
@@ -367,6 +368,125 @@ class RotaPedidoTest(unittest.TestCase):
         with mock.patch.object(self.server.push, "send_all"):
             pedidos.queued(time.time() + pedidos.QUEUE_TTL + 5)
         self.assertEqual((pedidos.acomp()[0]["status"], pedidos.acomp()[0]["falta"]), ("conferir", "ainda torto"))
+
+    def test_fila_sem_terminal_avisa_na_hora(self):
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, status="busy")])
+        push = self.fila("terminal")
+        self.server.threading.Event().wait(.1)
+        push.assert_called_once()
+        self.assertEqual(pedidos.queued(), [])
+
+    def test_sessao_que_volta_a_trabalhar_no_meio_nao_perde_o_pedido(self):
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, status="busy")])
+        parada, andando = agent("s-dono", 10, OTHER, "variacoes"), agent("s-dono", 10, OTHER, "variacoes", status="busy")
+        with mock.patch.object(self.server, "_agents", side_effect=[[parada], [andando]]), \
+                mock.patch.object(self.server, "_foto_velha", return_value=False), mock.patch.object(self.server.push, "send_all") as push, \
+                mock.patch.object(self.server, "_deliver", side_effect=self.server.answer.Refused("já foi respondida")):
+            self.server._deliver_queue()
+        push.assert_not_called()
+        self.assertEqual(len(pedidos.queued()), 1)
+
+    def envia(self, erro, hand=False):
+        """A entrega de verdade, com o terminal respondendo `erro` (None = registrou)."""
+        parada = agent("s-dono", 10, OTHER, "variacoes")
+        foto = {"sessions": [{"sessionId": "s-dono", "name": "variacoes", "since": "t1"}], "pending": []}
+        demora = lambda *a, **k: (self.server.time.sleep(.05), erro and (_ for _ in ()).throw(erro))
+        with mock.patch.object(self.server, "_agents", return_value=[agent("s-dono", 10, OTHER, "variacoes", status="busy") if erro else parada]) as ags, \
+                mock.patch.object(self.server, "_foto_velha", return_value=False), mock.patch.object(self.server.push, "send_all") as push, \
+                mock.patch.object(self.server, "_snapshot", foto), mock.patch.object(self.server, "_deliver", self.deliver), \
+                mock.patch.object(self.server.answer, "send", side_effect=demora) as send:
+            ags.side_effect = lambda *a, **k: [parada] if not send.called else [agent("s-dono", 10, OTHER, "variacoes", status="busy")]
+            if hand:
+                return self.server._hand({"id": "h1", "sessionId": "s-dono", "text": "oi", "track": {"pedido": "oi"}}, parada), send
+            self.server._deliver_queue()
+        return push, send
+
+    def test_a_missao_fica_sabendo_de_tudo_o_que_entra_na_sessao_dela(self):
+        """Prévia, artefato e "Falar com o Jarbas" passam todos por _deliver: sem isto, a missão pronta deixava o push subir sem o pedido."""
+        foto = {"sessions": [{"sessionId": "s-dono", "name": "variacoes", "since": "t1"}], "pending": []}
+        for erro, avisa in ((None, 1), ("enviado", 1), ("digitado", 0), ("caixa", 0)):
+            falha = self.server.answer.Refused("não deu", erro) if erro else None
+            with self.subTest(erro=erro), mock.patch.object(self.server, "_snapshot", foto), mock.patch.object(self.server.answer, "send", side_effect=falha), \
+                    mock.patch.object(self.server.missao, "recebeu") as recebeu:
+                try:
+                    self.deliver(agent("s-dono", 10, OTHER, "variacoes"), "oi")
+                except self.server.answer.Refused:
+                    pass
+                self.assertEqual(recebeu.call_count, avisa)
+
+    def test_enter_dado_e_registro_lento_conta_como_entregue_uma_vez(self):
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, status="busy")])
+        antes = self.server.time.time()
+        push, send = self.envia(self.server.answer.Refused("ainda não registrou", "enviado"))
+        push.assert_not_called()
+        self.assertEqual((send.call_count, pedidos.queued()), (1, []))
+        self.assertTrue(pedidos.recent()[0]["ok"])
+        self.assertLess(pedidos.acomp()[0]["sentAt"] - antes, .05)  # a hora de antes do Enter: o turno dela já começou quando registrou
+
+    def test_digitado_sem_certeza_do_enter_sai_da_fila_com_aviso(self):
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, status="busy")])
+        push, send = self.envia(self.server.answer.Refused("Digitei, mas confira no terminal.", "digitado"))
+        self.assertEqual((send.call_count, pedidos.queued()), (1, []))  # ocupada depois de digitar: pode ser o próprio pedido rodando
+        push.assert_called_once()
+        self.assertFalse(pedidos.recent()[0]["ok"])
+
+    def test_jarbas_que_caiu_no_meio_do_envio_nao_digita_de_novo(self):
+        for chegou in (True, False):
+            with self.subTest(chegou=chegou):
+                fresh()
+                self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, status="busy")])
+                pedidos.tentou(pedidos.queued()[0]["id"], True)
+                texto = pedidos.queued()[0]["text"]
+                with mock.patch.object(self.server.sessions, "prompts_since", return_value=[("t", texto)] if chegou else []):
+                    push, send = self.envia(None)
+                self.assertEqual((send.call_count, pedidos.queued(), pedidos.recent()[0]["ok"], push.call_count), (0, [], chegou, 0 if chegou else 1))
+
+    def test_terminal_que_nao_recebeu_o_texto_tenta_de_novo(self):
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, status="busy")])
+        push, _ = self.envia(self.server.answer.Refused("O terminal não recebeu o texto.", "vazia"))
+        push.assert_not_called()
+        self.assertEqual([e["tentou"]["duvida"] for e in pedidos.queued()], [False])
+        push, send = self.envia(None)
+        self.assertEqual((send.call_count, pedidos.queued(), pedidos.recent()[0]["ok"]), (1, [], True))
+
+    def test_enter_dado_direto_na_sessao_parada_tambem_conta(self):
+        (status, resp), send = self.envia(self.server.answer.Refused("ainda não registrou", "enviado"), hand=True)
+        self.assertEqual((status, send.call_count), (200, 1))
+
+    def test_terminal_que_nao_respondeu_deixa_na_fila(self):
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, status="busy")])
+        push, _ = self.envia(TimeoutError("tmux"))
+        push.assert_not_called()
+        self.assertEqual(len(pedidos.queued()), 1)
+
+    def test_pedido_novo_nao_passa_na_frente_do_que_espera(self):
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, status="busy")])
+        pedidos.esperando(pedidos.queued()[0]["id"], "Há texto na caixa.")
+        resp = self.server._hand({"id": "h2", "sessionId": "s-dono", "text": "outro"}, agent("s-dono", 10, OTHER))[1]
+        self.assertEqual((resp["queued"], resp["atras"], resp["motivo"]), (True, True, "Há texto na caixa."))  # parada: não diz que está trabalhando
+        self.assertEqual((self.sent, [e["id"] for e in pedidos.queued()][-1]), ([], "h2"))
+
+    def test_motivo_da_espera_some_quando_a_sessao_volta_a_trabalhar(self):
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, status="busy")])
+        self.fila("caixa")
+        self.assertIn("espera", pedidos.queued()[0])
+        with mock.patch.object(self.server, "_agents", return_value=[agent("s-dono", 10, OTHER, status="busy")]):
+            self.server._deliver_queue()
+        self.assertNotIn("espera", pedidos.queued()[0])
+
+    def test_texto_esquecido_na_caixa_avisa_uma_vez_com_o_motivo(self):
+        self.server.pedido(self.body(), [agent("s-dono", 10, OTHER, status="busy")])
+        self.fila("caixa").assert_not_called()
+        self.assertEqual(pedidos.queued()[0]["espera"]["erro"], "não deu")
+        with mock.patch.object(pedidos, "AVISA_ESPERA", 0):
+            push = self.fila("caixa")
+            self.server.threading.Event().wait(.1)
+            push.assert_called_once()
+            self.assertIn("não deu", push.call_args[0][0]["body"])
+            self.fila("caixa").assert_not_called()
+        self.assertEqual(len(pedidos.queued()), 1)
+        self.fila()  # você limpou a caixa: entra
+        self.assertEqual((len(self.sent), pedidos.queued()), (1, []))
 
     def test_print_interrompido_pelo_reinicio_volta_a_ser_acompanhado(self):
         self.server.pedido(self.body(), [agent("s-dono", 10, OTHER)])

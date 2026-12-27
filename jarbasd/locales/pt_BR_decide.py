@@ -22,6 +22,7 @@ TEXTS = {
     "The dialog on screen is not the one you saw. Answer in the terminal.": "O diálogo na tela não é o que você viu. Responda no terminal.",
     "There is text in the terminal box. Answer there so they do not mix.": "Tem texto na caixa do terminal. Responda por lá para não misturar.",
     "I typed it, but the terminal box did not show the right text. It stayed there without Enter: check the terminal.": "Digitei, mas a caixa do terminal não mostrou o texto certo. Ele ficou lá sem Enter: confira no terminal.",
+    "The terminal did not take the text. Nothing was sent.": "O terminal não recebeu o texto. Nada foi enviado.",
     "I typed it, but the session has not recorded the answer yet. Check the terminal.": "Digitei, mas a sessão ainda não registrou a resposta. Confira no terminal.",
     "Unknown key.": "Tecla desconhecida.",
     "Text too large.": "Texto grande demais.",
@@ -122,6 +123,7 @@ TEXTS = {
     "the Haiku judged it is yours": "o Haiku julgou que é seu",
     "Claude did not mark a recommended option": "o Claude não marcou uma opção recomendada",
     "session on {level}, not on Age": "sessão em {level}, não em Age",
+    "your fix request goes in first": "o seu pedido de correção entra primeiro",
     "high quota: nothing on its own": "cota alta: nada sozinho",
     "I already tried {n} times in 30 min. Resume it yourself.": "Já tentei {n} vezes em 30 min. Retome você.",
     "It dropped {n} times in 30 min. Resume it yourself.": "Caiu {n} vezes em 30 min. Retome você.",
@@ -154,5 +156,7 @@ TEXTS = {
     "You got {n} next steps and the goal did not move. Stop here and tell me in up to 3 sentences what is blocking it and what you need from me.":
         "Você recebeu {n} próximos passos e o objetivo não andou. Pare aqui e me diga em até 3 frases o que está travando e o que precisa de mim.",
     "The goal stopped moving → told the session and stopped sending next steps": "O objetivo parou de andar → avisei a sessão e parei de mandar próximos passos",
+    "Something changed before the next try, so I did not send it.": "Algo mudou antes da nova tentativa, então não mandei.",
+    "You canceled and it did not go in: {error}": "Você cancelou e não entrou nada: {error}",
     "I tried {n} times and could not type: {error}": "Tentei {n} vezes e não consegui digitar: {error}",
 }

@@ -9,7 +9,7 @@ Nada de comando de shell, nada além dessas três, no máximo MAX_ACTIONS por pe
 import os
 import re
 
-from . import answer, bots, i18n, regras
+from . import answer, bots, i18n, regras, sessions
 from . import scope as scope_mod
 from .classify import call_haiku
 
@@ -209,6 +209,7 @@ def _bot(a, agent, deliver, read_turn, runner):
         out = {"mensagem": rule["faca"], "motivo": "", "fica_comigo": False}
     else:
         turn = read_turn(agent["sessionId"]) or {}
+        leu = sessions.turn_since(turn)
         doc = bots.document(agent, turn) + (f"\n\nPEDIDO DO USUÁRIO AGORA, PARA VOCÊ:\n<<<\n{a['text']}\n>>>" if a["text"] else "")
         try:
             out = (runner or bots.run_claude)(rule, agent.get("cwd"), doc, bool(rule.get("sombra")))
@@ -220,8 +221,13 @@ def _bot(a, agent, deliver, read_turn, runner):
         return {"ok": True, "label": label, "bot": {"mensagem": msg, "motivo": why, "enviada": False,
                                                     "porque": "fica" if mine else "sombra"}}
     try:
+        if rule.get("agente") and sessions.turn_since(read_turn(agent["sessionId"]) or {}) != leu:  # ele leva minutos: o "pode" dele era para outra pergunta
+            raise answer.Refused(i18n.t("The session moved on while the bot was thinking, so I did not send it."))
+        agora = regras.get(a["ruleId"])
+        if not agora or not agora.get("ligada", True) or agora.get("sombra"):
+            raise answer.Refused(i18n.t("You turned the bot off while it was thinking, so I did not send it."))
         deliver(agent, msg)
-    except answer.Refused as exc:
+    except Exception as exc:  # noqa: BLE001 — o que já foi nas outras ações não some da tela
         return {"ok": False, "label": label, "error": str(exc), "bot": {"mensagem": msg, "motivo": why, "enviada": False}}
     return {"ok": True, "label": label, "bot": {"mensagem": msg, "motivo": why, "enviada": True}}
 
@@ -238,27 +244,39 @@ def run(actions, agents, deliver, read_turn=None, runner=None):
         raise ValueError(i18n.t("Nothing to do."))
     if len(actions) > MAX_ACTIONS:
         raise ValueError(i18n.t("At most {max} actions at a time.", max=MAX_ACTIONS))
-    results = []
-    for raw in actions:
+    results = []  # um por sessão; "acao" diz de qual ação da lista ele é
+    for n, raw in enumerate(actions):
+        for r in results:
+            r.setdefault("acao", n - 1)
         a = _action(raw, by_id)
         if not a:
             results.append({"ok": False, "label": i18n.t("Action discarded"),
                             "error": i18n.t("That action is not valid or the session is no longer open.")})
         elif a["type"] == "bot":
-            results.append(_bot(a, by_id[a["sessionIds"][0]], deliver, read_turn or (lambda sid: None), runner))
+            try:
+                results.append(_bot(a, by_id[a["sessionIds"][0]], deliver, read_turn or (lambda sid: None), runner))
+            except Exception as exc:  # noqa: BLE001
+                results.append({"ok": False, "label": i18n.t("@{name} in {session}", name=a["nome"], session=a["names"][0]), "error": str(exc)[:300]})
         elif a["type"] == "send":
             for sid, name in zip(a["sessionIds"], a["names"]):
                 label = i18n.t("Sent to {name}", name=name)
                 try:
                     deliver(by_id[sid], a["text"])
-                    results.append({"ok": True, "label": label})
-                except answer.Refused as exc:
-                    results.append({"ok": False, "label": label, "error": str(exc)})
+                    results.append({"ok": True, "label": label, "nome": name})
+                except Exception as exc:  # noqa: BLE001 — uma que falha não esconde as que já foram
+                    results.append({"ok": False, "label": label, "nome": name, "error": str(exc)[:300]})
+            nomes = raw.get("names") if isinstance(raw.get("names"), list) else []
+            for k, sid in enumerate(raw["sessionIds"]):
+                if not _resolve(sid, by_id):  # fechou entre o plano e o seu OK
+                    results.append({"ok": False, "label": i18n.t("Action discarded"), "nome": str(nomes[k])[:80] if k < len(nomes) else "",
+                                    "error": i18n.t("That action is not valid or the session is no longer open.")})
         else:
             label = i18n.t("Instruction in {where} (shadow)", where=a["whereLabel"])
             try:
                 regras.add({"texto": "", "quando": a["quando"], "faca": a["faca"], "onde": a["where"], "sombra": True}, agents)
                 results.append({"ok": True, "label": label})
-            except ValueError as exc:
-                results.append({"ok": False, "label": label, "error": str(exc)})
+            except Exception as exc:  # noqa: BLE001
+                results.append({"ok": False, "label": label, "error": str(exc)[:300]})
+    for r in results:
+        r.setdefault("acao", len(actions) - 1)
     return {"results": results}

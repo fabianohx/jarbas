@@ -5,6 +5,7 @@ const rascunhos = guarda({})
 const erros = guarda({})
 const enviando = guarda({})
 const teto = guarda(10)
+const notas = guarda({}) // o que você escreveu para cada sessão: não se mistura com a tarefa nova
 const pedido = guarda(localStorage.getItem('jarbas.pedido') || '')
 vigia(pedido, (v) => localStorage.setItem('jarbas.pedido', v))
 </script>
@@ -22,15 +23,16 @@ const props = defineProps({
   missoes: { type: Array, default: () => [] },
   selected: { type: String, default: null },
   projeto: { type: String, default: '' }, // veio da tela de uma sessão: a pasta dela
+  sessao: { type: Object, default: null }, // { id, name }: assumir esta sessão, em vez de abrir outra
   canAnswer: Boolean,
 })
-const emit = defineEmits(['open', 'leave', 'settings', 'projeto'])
+const emit = defineEmits(['open', 'leave', 'settings', 'projeto', 'solta'])
 
 // ---- início ----
 const projetos = ref([])
 const proj = ref('')
-// o erro e a espera são de cada missão ('' é o início): trocar de missão no meio do envio não leva um nem outro
-const aqui = computed(() => props.selected || '')
+// o erro e a espera são de cada missão, ou da sessão a assumir ('' é a tarefa nova): trocar no meio do envio não leva um nem outro
+const aqui = computed(() => props.selected || props.sessao?.id || '')
 const msg = computed({ get: () => erros.value[aqui.value] || '', set: (v) => { erros.value[aqui.value] = v } })
 const busy = computed(() => !!enviando.value[aqui.value])
 const base = (p) => (p || '').split('/').filter(Boolean).pop() || ''
@@ -52,7 +54,7 @@ function escolheu() { // a escolha feita aqui vale mais que a pasta da sessão d
 }
 
 async function call(body) {
-  const id = body.id || ''
+  const id = body.id || body.sessao || ''
   if (enviando.value[id]) return null
   enviando.value[id] = true
   erros.value[id] = ''
@@ -64,13 +66,18 @@ async function call(body) {
     return missao
   } catch (e) { erros.value[id] = e.message; return null } finally { enviando.value[id] = false }
 }
+const extra = computed({ get: () => (props.sessao ? notas.value[props.sessao.id] || '' : pedido.value), set: (v) => { if (props.sessao) notas.value[props.sessao.id] = v; else pedido.value = v } })
+const podeIr = computed(() => props.canAnswer && !busy.value && (props.sessao ? true : !!extra.value.trim() && !!proj.value))
 async function start() {
-  if (!pedido.value.trim() || !proj.value || !props.canAnswer) return
-  const v = pedido.value
-  const m = await call({ acao: 'criar', pedido: v, projeto: proj.value, teto: teto.value })
+  if (!podeIr.value) return
+  const v = extra.value, onde = aqui.value, sid = props.sessao?.id
+  const m = await call(props.sessao ? { acao: 'criar', pedido: v, sessao: props.sessao.id, teto: teto.value } : { acao: 'criar', pedido: v, projeto: proj.value, teto: teto.value })
   if (!m) return
-  localStorage.setItem('jarbas.projeto', proj.value)
-  if (pedido.value === v) pedido.value = '' // o que você digitou depois de enviar fica
+  if (!sid) localStorage.setItem('jarbas.projeto', proj.value)
+  if (sid && notas.value[sid] === v) notas.value[sid] = '' // o que você digitou depois de enviar fica
+  if (!sid && pedido.value === v) pedido.value = ''
+  if (aqui.value !== onde) return // você já abriu outra: a nova aparece na lista e no botão da missão
+  emit('solta')
   emit('open', m.id)
 }
 const RUN = ['pensando', 'iniciando', 'trabalhando']
@@ -80,7 +87,7 @@ function status(m) {
   return {
     pensando: t('Thinking'), duvidas: t('Has questions for you'), aprovar: t('Waiting for your approval'), iniciando: t('Starting'),
     trabalhando: t('Step {n} of {total}', { n: Math.min(m.etapa || 1, n), total: n }), voce: t('Needs you'), pausada: t('Paused'), erro: t('Stopped by an error'),
-    pronta: m.push || m.semCommit ? t('Delivered') : t('Ready, waiting for the push'), cancelada: t('Cancelled'),
+    pronta: m.push || m.semCommit || m.semPush ? t('Delivered') : t('Ready, waiting for the push'), cancelada: t('Cancelled'),
   }[m.estado]
 }
 const tail = (m) => m.conversa.filter((c) => c.quem === 'jarbas').slice(-3).map((c) => c.txt).join('\n') || m.conversa[0]?.txt || ''
@@ -108,7 +115,8 @@ const narrow = window.matchMedia('(max-width: 820px)')
 const temTela = computed(() => m.value?.plano?.tem_tela !== false)
 const TABS = computed(() => [['conversa', t('Conversation'), true], ...(temTela.value ? [['previa', t('Preview')]] : []), ['terminal', t('Terminal')], ['mudancas', t('Changes')]])
 const visto = (id) => { if (!enviando.value[id || '']) erros.value[id || ''] = '' } // se o envio ainda corre, o erro espera você voltar
-onBeforeUnmount(() => visto(props.selected))
+onBeforeUnmount(() => visto(aqui.value))
+watch(() => props.sessao?.id, (_, saiu) => visto(saiu)) // o erro de assumir a sessão não é da tarefa nova
 const reset = (_, saiu) => {
   if (saiu !== undefined) visto(saiu)
   tab.value = narrow.matches ? 'conversa' : temTela.value ? 'previa' : 'terminal'
@@ -135,7 +143,7 @@ async function poll() {
       try {
         const r = await post('/api/session', { sessionId: m.value.sessionId })
         if (id === props.selected) { screen.value = r.screen || []; termErr.value = '' }
-      } catch (e) { termErr.value = e.message }
+      } catch (e) { if (id === props.selected) termErr.value = e.message }
     } else {
       try {
         const r = await fetch('/api/missao/' + id)
@@ -187,7 +195,17 @@ watch([() => props.selected, () => m.value?.conversa.at(-1)?.at, () => m.value?.
 }, { immediate: true })
 watch(tab, (k) => { if (k === 'conversa') down() })
 
-const act = (acao) => call({ acao, id: m.value.id })
+// visto: o OK vale para o plano ou a entrega que estava nesta tela
+const act = (acao) => call({ acao, id: m.value.id, ...(acao === 'aprovar' ? { visto: m.value.plano } : acao === 'push' ? { visto: m.value.pronta } : {}) })
+// Os botões trocam de lugar quando algo é respondido ou chega: "Dar push" nasce onde estava "Pausar", e a próxima dúvida ou licença
+// onde estava a que você respondeu. Um toque atrasado não pode decidir outra coisa.
+const mudou = ref(false)
+let assenta = null
+watch(() => [m.value?.id, m.value?.estado, doubt.value?.pergunta, items.value[lastAsk.value]?.key, m.value?.estado === 'aprovar' && JSON.stringify(m.value.plano), ...(m.value?.licencas || []).filter((l) => !l.resposta).map((l) => l.id)].join('|'), (e, antes) => { // texto: só dispara quando muda, e não a cada estado novo
+  clearTimeout(assenta)
+  mudou.value = e.split('|')[0] === antes.split('|')[0]
+  if (mudou.value) assenta = setTimeout(() => { mudou.value = false }, m.value.estado === 'pronta' ? 1500 : 1000)
+})
 async function say(txt) {
   const duvida = doubt.value ? m.value.duvidas.indexOf(doubt.value) : undefined
   if (await call({ acao: 'dizer', id: m.value.id, texto: txt, duvida })) return true
@@ -225,14 +243,16 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
   <main v-if="!m && selected && lendo" class="main solo"><p class="fq-empty-t">{{ t('Reading the sessions…') }}</p></main>
   <main v-else-if="!m" class="main solo ms-home">
     <section class="ms-hero">
-      <h1>{{ t('What do you want done?') }}</h1>
+      <h1>{{ sessao ? t('Take over {name}', { name: sessao.name || '…' }) : t('What do you want done?') }}</h1>
+      <p v-if="sessao" class="ms-sub">{{ t('Jarbas reads the conversation and shows you the plan before starting. Same session, same branch.') }}</p>
       <form class="ms-box" @submit.prevent="start">
-        <textarea v-model="pedido" :aria-label="t('Task')" :placeholder="t('Describe the result. Jarbas clears up its questions before starting.')" maxlength="8000" @keydown="enter($event, start)"></textarea>
+        <textarea v-model="extra" :aria-label="t('Task')" :placeholder="sessao ? t('Anything to add? You can leave it empty.') : t('Describe the result. Jarbas clears up its questions before starting.')" maxlength="8000" @keydown="enter($event, start)"></textarea>
         <div class="ms-bar">
-          <label class="ms-pk"><span>{{ t('Project: {name}', { name: nomeProj(proj) || '…' }) }}</span><select v-model="proj" :aria-label="t('Project')" @change="escolheu"><option v-for="p in projetos" :key="p" :value="p">{{ nomeProj(p) }}</option></select></label>
+          <button v-if="sessao" type="button" class="ms-pk" @click="emit('solta')">{{ t('Start a new task instead') }}</button>
+          <label v-else class="ms-pk"><span>{{ t('Project: {name}', { name: nomeProj(proj) || '…' }) }}</span><select v-model="proj" :aria-label="t('Project')" @change="escolheu"><option v-for="p in projetos" :key="p" :value="p">{{ nomeProj(p) }}</option></select></label>
           <label class="ms-pk"><span>{{ t('Up to {n}% of the week', { n: teto }) }}</span><select v-model.number="teto" :aria-label="t('Weekly quota limit')"><option v-for="n in [3, 5, 10, 20, 30]" :key="n" :value="n">{{ n }}%</option></select></label>
           <button type="button" class="ms-pk" @click="emit('settings')">{{ t('Skills by task type') }}</button>
-          <button class="ms-snd" :aria-label="t('Start')" :disabled="!canAnswer || busy || !pedido.trim() || !proj"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>
+          <button class="ms-snd" :aria-label="t('Start')" :disabled="!podeIr"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>
         </div>
       </form>
       <p v-if="msg" class="ms-err" role="status">{{ msg }}</p>
@@ -260,9 +280,9 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
       </div>
       <div class="ms-r">
         <span v-if="worked && m.teto">{{ t('used {n}% of {limit}%', { n: (m.gasto || 0).toLocaleString(locale()), limit: m.teto }) }}</span>
-        <button v-if="!['pronta', 'cancelada'].includes(m.estado)" type="button" class="btn text sm" :disabled="!canAnswer || busy" @click="cancel" @blur="cancelAsk = false">{{ cancelAsk ? t('Cancel it?') : t('Cancel') }}</button>
-        <button v-if="['trabalhando', 'pausada'].includes(m.estado)" type="button" class="btn text sm" :disabled="!canAnswer || busy" @click="act('pausar')">{{ m.estado === 'pausada' ? t('Continue') : t('Pause') }}</button>
-        <button v-if="m.estado === 'pronta' && !m.push && !m.semCommit" type="button" class="btn rec sm" :disabled="!canAnswer || busy" @click="act('push')">{{ t('Push') }}</button>
+        <button v-if="!['pronta', 'cancelada'].includes(m.estado)" type="button" class="btn text sm" :disabled="!canAnswer || busy || mudou" @click="cancel" @blur="cancelAsk = false">{{ cancelAsk ? t('Cancel it?') : t('Cancel') }}</button>
+        <button v-if="['trabalhando', 'pausada'].includes(m.estado)" type="button" class="btn text sm" :disabled="!canAnswer || busy || mudou" @click="act('pausar')">{{ m.estado === 'pausada' ? t('Continue') : t('Pause') }}</button>
+        <button v-if="m.estado === 'pronta' && !m.push && !m.semCommit && !m.semPush" type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou" @click="act('push')">{{ t('Push') }}</button>
       </div>
     </header>
 
@@ -277,11 +297,11 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
             <p>{{ x.txt }}</p>
             <p v-if="licenca(x.licenca).motivo" class="ms-why">{{ licenca(x.licenca).motivo }}</p>
             <code class="ms-cmd">{{ licenca(x.licenca).o_que }}</code>
-            <div v-if="['trabalhando', 'voce', 'pausada'].includes(m.estado)" class="ms-op"><button v-for="[k, l] in LICENCA" :key="k" type="button" :class="{ rc: k === 'missao' }" :disabled="!canAnswer || busy" @click="libera(x.licenca, k)">{{ t(l, { name: base(m.projeto) }) }}</button></div>
+            <div v-if="['trabalhando', 'voce', 'pausada'].includes(m.estado)" class="ms-op"><button v-for="[k, l] in LICENCA" :key="k" type="button" :class="{ rc: k === 'missao' }" :disabled="!canAnswer || busy || mudou" @click="libera(x.licenca, k)">{{ t(l, { name: base(m.projeto) }) }}</button></div>
           </div>
           <div v-else-if="i === lastAsk" class="ms-ask">
             <Texto :txt="x.txt" />
-            <div v-if="x.opcoes" class="ms-op"><button v-for="(o, k) in x.opcoes" :key="k" type="button" :class="{ rc: k === 0 }" :disabled="!canAnswer || busy" @click="say(o)">{{ o }}</button></div>
+            <div v-if="x.opcoes" class="ms-op"><button v-for="(o, k) in x.opcoes" :key="k" type="button" :class="{ rc: k === 0 }" :disabled="!canAnswer || busy || mudou" @click="say(o)">{{ o }}</button></div>
           </div>
           <div v-else-if="x.quem === 'voce'" class="ms-me">{{ x.txt }}</div>
           <Texto v-else class="ms-ja" :txt="x.txt" />
@@ -289,7 +309,7 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
         <div v-if="m.estado === 'pensando'" class="ms-think"><span class="ms-ring" aria-hidden="true"></span>{{ m.duvidas.length || m.plano ? t('Putting the plan together') : t('Reading the project') }}</div>
         <div v-if="doubt" class="ms-ask">
           <Texto :txt="doubt.pergunta" />
-          <div class="ms-op"><button v-for="(o, k) in doubt.opcoes" :key="k" type="button" :class="{ rc: k === doubt.recomendada }" :disabled="!canAnswer || busy" @click="say(o)">{{ o }}</button></div>
+          <div class="ms-op"><button v-for="(o, k) in doubt.opcoes" :key="k" type="button" :class="{ rc: k === doubt.recomendada }" :disabled="!canAnswer || busy || mudou" @click="say(o)">{{ o }}</button></div>
         </div>
         <div v-if="m.estado === 'aprovar'" class="ms-pc">
           <h3>{{ t('Can I start?') }}</h3>
@@ -302,9 +322,9 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
             <template v-if="m.teto"><dt>{{ t('Spend') }}</dt><dd>{{ t('Up to {n}% of the week', { n: m.teto }) }}</dd></template>
           </dl>
           <ol><li v-for="(e, k) in m.plano.etapas" :key="k">{{ k + 1 }}. {{ e }}</li></ol>
-          <div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy" @click="act('aprovar')">{{ t('Approve and start') }}</button><button type="button" class="btn text sm" :disabled="!canAnswer" @click="input?.focus()">{{ t('Change something') }}</button></div>
+          <div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou" @click="act('aprovar')">{{ t('Approve and start') }}</button><button type="button" class="btn text sm" :disabled="!canAnswer" @click="input?.focus()">{{ t('Change something') }}</button></div>
         </div>
-        <div v-if="m.estado === 'erro'" class="ms-ask"><p>{{ m.erro }}</p><div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy" @click="act('tentar')">{{ t('Try again') }}</button></div></div>
+        <div v-if="m.estado === 'erro'" class="ms-ask"><p>{{ m.erro }}</p><div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou" @click="act('tentar')">{{ t('Try again') }}</button></div></div>
         <p v-if="m.estado === 'trabalhando' && m.espera" class="ms-wait">{{ t('Waiting: {why}', { why: m.espera }) }}</p>
         <p v-if="m.fila && !['voce', 'cancelada'].includes(m.estado)" class="ms-wait">{{ m.estado === 'pausada' ? t('Your message goes in when you continue.') : m.estado === 'erro' ? t('Your message goes in when you try again.') : t('Your message goes in when the current step ends.') }}</p>
       </div>
@@ -357,7 +377,9 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
 <style scoped>
 .ms-home { max-width: none; padding: 0 32px 90px; display: block; }
 .ms-hero { max-width: 760px; margin: 0 auto; padding-top: clamp(56px, 17vh, 150px); }
+.ms-sub { margin: 0 0 26px; color: var(--muted); text-align: center; text-wrap: balance; }
 .ms-hero h1 { margin: 0 0 26px; font-size: clamp(30px, 4vw, 44px); line-height: 1.1; font-weight: 400; letter-spacing: -1.4px; text-align: center; }
+.ms-hero h1:has(+ .ms-sub) { margin-bottom: 10px; }
 .ms-box { background: var(--card); border: 1px solid var(--line); border-radius: 26px; padding: 18px 18px 14px; }
 .ms-box:focus-within { border-color: var(--orange); }
 .ms-box textarea { display: block; box-sizing: border-box; width: 100%; min-height: 92px; border: 0; outline: 0; background: none; resize: none; color: var(--ink); font: inherit; font-size: 18px; line-height: 27px; padding: 2px 4px; }

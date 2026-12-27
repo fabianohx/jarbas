@@ -1,5 +1,9 @@
 <script>
-const guardados = new Map() // pergunta → o que você escreveu ou marcou e ainda não foi: sobrevive a trocar de pergunta e a sair desta tela
+import { reactive } from 'vue'
+
+// pergunta → o que você está respondendo nela: { texto, original } ou { respostas }. Existir quer dizer que você assumiu.
+// É o único lugar: vive aqui trocando de pergunta, saindo da tela e nos 5 s do Desfazer; some quando a resposta entra ou no Cancelar.
+const rascunhos = reactive(new Map())
 </script>
 
 <script setup>
@@ -13,6 +17,7 @@ import { locale, t, tn } from './i18n.js'
 const hm = (iso) => new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 const props = defineProps({
+  subiu: Boolean, // um cartão de bot saiu de cima e a fila mudou de lugar
   pending: { type: Array, required: true },
   canAnswer: Boolean,
   active: Boolean, // a tela está à vista: o teclado vale
@@ -39,6 +44,12 @@ const curKey = ref(null)
 const isOpen = (k) => byKey.value.has(k) && !sent.value.has(k) && queued.value?.key !== k
 const openKeys = computed(() => order.value.filter(isOpen))
 
+let cardName = '' // de quem é o cartão na tela
+let dispensada = '' // esta sai porque você dispensou
+let mudoDe = '' // a pergunta que saiu: se for ela que voltou, as teclas são dela mesmo
+let mudo = '' // teclas sem efeito até um clique, uma seta ou Esc
+const noCartao = () => document.activeElement?.closest?.('.fq-item') && document.activeElement
+const mexendo = () => !!(noCartao() || armed.value || temAlgo(rascunhos.get(curKey.value))) // você já está nesta pergunta
 function sync() {
   const m = byKey.value
   let o = order.value.filter((k) => m.has(k) || sent.value.has(k))
@@ -46,6 +57,10 @@ function sync() {
   if (!m.size && !queued.value) { o = []; sent.value = new Set() } // fila zerou: recomeça limpa
   order.value = o
   if (!curKey.value || !isOpen(curKey.value)) {
+    // a pergunta saiu sozinha com você nela (resposta começada ou foco no cartão): o que ainda vem do teclado era para ela
+    if (cardName && !m.has(curKey.value) && !sent.value.has(curKey.value)) {
+      if (curKey.value !== dispensada && mexendo()) [mudo, mudoDe] = [cardName, curKey.value]
+    }
     const was = order.value.indexOf(curKey.value)
     curKey.value = order.value.slice(Math.max(0, was)).find(isOpen) ?? openKeys.value[0] ?? null
   }
@@ -53,14 +68,16 @@ function sync() {
 watch(byKey, sync, { immediate: true })
 
 const cur = computed(() => (curKey.value ? byKey.value.get(curKey.value) ?? null : null))
+watch(cur, (p) => { if (p) cardName = p.name }, { immediate: true, flush: 'post' })
 const pos = computed(() => order.value.indexOf(curKey.value) + 1)
 const left = computed(() => Math.max(0, openKeys.value.length - (cur.value ? 1 : 0)))
 const all = computed(() => order.value.filter((k) => byKey.value.has(k)).map((k) => ({ k, p: byKey.value.get(k) })))
 
 // por item: opção armada (arriscada, espera o 2º clique), escrever, detalhes, retorno
 const armed = ref('')
-const writing = ref(false)
-const draft = ref('')
+const meu = computed(() => rascunhos.get(curKey.value))
+const writing = computed(() => meu.value?.texto !== undefined)
+const draft = computed({ get: () => meu.value?.texto ?? '', set: (v) => { if (meu.value) meu.value.texto = v } })
 const draftEl = ref(null)
 const more = ref(false)
 const listOpen = ref(false)
@@ -68,14 +85,12 @@ const note = ref(null) // { ok, text }
 const busy = ref('')
 function reset() {
   armed.value = ''
-  writing.value = false
-  draft.value = ''
   more.value = false
   note.value = null
 }
 // depois de trocar de pergunta, um toque duplo não pode responder a próxima sem ler
 let lockedUntil = 0
-const locked = () => Date.now() < lockedUntil
+const locked = () => props.subiu || Date.now() < lockedUntil
 
 function go(k) {
   if (!isOpen(k)) return
@@ -106,44 +121,36 @@ const suggest = (p) => (p.questions || []).map((q) => {
   const pick = q.multi ? [...new Set([...recs, ...mine])] : (mine.length ? mine : recs).slice(0, 1)
   return pick.map((o) => o.label)
 })
-const picks = ref([]) // [{ labels: [], text: '' }] por pergunta
+const picks = computed(() => meu.value?.respostas ?? suggest(cur.value || {}).map((labels) => ({ labels, text: '' }))) // [{ labels: [], text: '' }] por pergunta
 const inicial = (p) => (p.options?.length ? '' : p.proposal || '')
-function guarda(k) {
-  const p = byKey.value.get(k)
-  if (!p) return
-  if (p.questions?.length) { if (picks.value.length) guardados.set(k, picks.value.map((a) => ({ ...a }))) }
-  else if (writing.value) {
-    if (draft.value.trim() && draft.value !== inicial(p)) guardados.set(k, draft.value)
-    else guardados.delete(k)
-  }
+const temAlgo = (r) => !!r && (!!r.respostas || !!r.texto.trim())
+function larga(k) { // saiu da pergunta sem mudar nada: não há o que guardar
+  const r = rascunhos.get(k)
+  if (r && (!temAlgo(r) || r.texto === r.original && !r.respostas)) rascunhos.delete(k)
 }
-function volta(k) {
-  const p = byKey.value.get(k)
-  const g = guardados.get(k)
-  reset()
-  picks.value = Array.isArray(g) ? g.map((a) => ({ ...a })) : suggest(p || {}).map((labels) => ({ labels, text: '' }))
-  if (typeof g === 'string') { draft.value = g; writing.value = true }
-}
-function desiste() {
-  writing.value = false
-  guardados.delete(curKey.value)
-}
-volta(curKey.value)
-watch(curKey, (k, antes) => { guarda(antes); volta(k); lockedUntil = Date.now() + 600 })
+const desiste = () => rascunhos.delete(curKey.value)
+watch(curKey, (k, antes) => { larga(antes); reset(); lockedUntil = Date.now() + 600; if (k === mudoDe) mudo = ''; if (mudo) note.value = { ok: false, text: t(props.pending.some((p) => p.sessionId === mudoDe.split('|')[0]) ? '{name} changed the question. Click, or press an arrow or Esc, to use the keys again.' : 'The question from {name} left the queue. Click, or press an arrow or Esc, to use the keys again.', { name: mudo }) } })
+const fala = () => { mudo = '' }
 const has = (qi, label) => picks.value[qi]?.labels.includes(label)
-const mexeu = ref('') // a pergunta de várias respostas em que você já mudou algo
+function resposta(qi) { // a primeira mudança sua transforma a sugestão em rascunho
+  if (!meu.value) rascunhos.set(curKey.value, { respostas: picks.value.map((a) => ({ labels: [...a.labels], text: a.text })) })
+  return meu.value.respostas[qi]
+}
 function pick(qi, label, multi) {
-  mexeu.value = curKey.value
-  const a = picks.value[qi]
-  if (multi) a.labels = has(qi, label) ? a.labels.filter((x) => x !== label) : [...a.labels, label]
+  const a = resposta(qi)
+  if (multi) a.labels = a.labels.includes(label) ? a.labels.filter((x) => x !== label) : [...a.labels, label]
   else { a.labels = [label]; a.text = '' }
 }
-function typed(qi, multi) { mexeu.value = curKey.value; if (!multi && picks.value[qi].text.trim()) picks.value[qi].labels = [] }
+function typed(qi, multi, text) {
+  const a = resposta(qi)
+  a.text = text
+  if (!multi && text.trim()) a.labels = []
+}
 const said = (p) => picks.value.map((a, i) => [...p.questions[i].options.filter((o) => a.labels.includes(o.label)).map((o) => o.label), ...(a.text.trim() ? [a.text.trim()] : [])].join(', '))
 const dialogReady = (p) => picks.value.length === p.questions.length && said(p).every(Boolean)
 function sendDialog(p) {
   if (props.blocked(p) || locked() || !dialogReady(p)) return
-  queue(p, { answers: picks.value.map((a) => ({ labels: a.labels, text: a.text.trim() })) }, said(p).join(' · '))
+  queue(p, { answers: picks.value.map((a) => ({ labels: [...a.labels], text: a.text.trim() })) }, said(p).join(' · '))
 }
 const RISK = computed(() => ({ apaga: t('deletes for good'), producao: t('goes to production'), remoto: t('leaves this machine') }))
 const riskOf = (p) => (p.options?.length ? primary(p)?.risk : p.risk) || ''
@@ -156,19 +163,24 @@ function choose(p, o) {
   queue(p, { label: o.label }, o.label)
 }
 const PROPOSAL = 'proposta' // armed guarda o label da opção ou isto
+// a mesma pergunta foi relida (Reavaliar) e o texto mudou: a confirmação era do outro, e um clique a caminho também
+watch(() => cur.value && JSON.stringify([qkey(cur.value), cur.value.question, cur.value.proposal, cur.value.risk, (cur.value.options || []).map((o) => [o.label, o.effect, o.risk])]), () => {
+  armed.value = ''
+  lockedUntil = Math.max(lockedUntil, Date.now() + 600)
+})
 function sendProposal(p) {
   if (props.blocked(p) || !p.proposal || locked()) return
   if (p.risk && armed.value !== PROPOSAL) return (armed.value = PROPOSAL)
   queue(p, { text: p.proposal }, p.proposal)
 }
 function sendDraft(p) {
+  if (locked()) return // a pergunta seguinte já abre com o texto guardado: o 2º clique não o manda
   const text = draft.value.trim()
   if (text) queue(p, { text }, text)
 }
 async function write(p) {
   if (props.blocked(p)) return
-  draft.value = inicial(p)
-  writing.value = true
+  rascunhos.set(qkey(p), { texto: inicial(p), original: inicial(p) })
   await nextTick()
   draftEl.value?.focus()
 }
@@ -189,13 +201,13 @@ async function flush() {
   queued.value = null
   sent.value = new Set([...sent.value, q.key])
   const res = await props.reply(q.p, q.body)
-  if (res?.ok) { guardados.delete(q.key); return }
+  if (res?.ok) { rascunhos.delete(q.key); return }
   const text = res?.text || t("Couldn't send.")
   sent.value = new Set([...sent.value].filter((k) => k !== q.key))
   sync()
-  const escrevendo = curKey.value !== q.key && ((writing.value && draft.value.trim()) || picks.value.some((a) => a.text.trim()))
+  const nesta = curKey.value !== q.key && mexendo()
   const deQuem = t('The answer to {name} was not sent: {error}', { name: q.p.name, error: text })
-  if (saiu || escrevendo) return avisa(deQuem) // não troca a pergunta em que você está
+  if (saiu || nesta || !isOpen(q.key)) return avisa(deQuem) // não troca a pergunta em que você está, nem volta para uma que já saiu
   curKey.value = q.key
   await nextTick()
   note.value = { ok: false, text }
@@ -204,11 +216,8 @@ async function flush() {
   noteEl.value?.scrollIntoView({ block: 'center' }) // no celular ele nasce abaixo da dobra, e o cartão volta sem explicar
 }
 // começou a editar ou mandou a sua (que ainda espera o Desfazer): a automática não pode sair antes
-const minha = computed(() => {
-  const ks = [queued.value?.key, writing.value || mexeu.value === curKey.value ? curKey.value : null]
-  return ks.map((k) => byKey.value.get(k)).filter((p) => p?.autoAt)
-})
-watch(() => minha.value.map((p) => qkey(p) + p.autoAt).join(), () => minha.value.forEach((p) => guard(() => props.cancelAuto(p, true))))
+const minha = computed(() => props.pending.filter((p) => p.autoAt && (queued.value?.key === qkey(p) || rascunhos.has(qkey(p)))))
+watch(() => minha.value.map((p) => qkey(p) + p.autoAt).join(), () => minha.value.forEach((p) => guard(() => props.cancelAuto(p, true))), { immediate: true })
 const noteEl = ref(null)
 let saiu = false
 function undo() {
@@ -217,7 +226,7 @@ function undo() {
   clearInterval(tick)
   queued.value = null
   sync()
-  curKey.value = q.key
+  if (isOpen(q.key)) curKey.value = q.key // pode ter saído da fila nesses 5 s
 }
 const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 // nome da sessão: cor fixa por nome (a mesma sessão tem sempre a mesma cor) e, no hover, a pasta principal
@@ -241,27 +250,48 @@ async function run(b, fn) {
   }
 }
 function reeval(p) {
+  if (busy.value === 'r') return
   note.value = null
   return run('r', async () => {
     const r = await post('/api/reevaluate', { sessionId: p.sessionId }, { retry: true })
-    note.value = { ok: true, text: r?.note || t('Rereading the session…') }
+    if (cur.value && qkey(cur.value) === qkey(p)) note.value = { ok: true, text: r?.note || t('Rereading the session…') } // você já passou para outra: o recado não é dela
   })
 }
-const dismiss = (p) => run('d', () => (p.source === 'fechamento' ? props.hideClose(p) : post('/api/goal', { sessionId: p.sessionId, hideCard: p.since })))
+function dismiss(p) {
+  if (locked() || busy.value === 'd') return // o 2º toque dispensaria a seguinte sem ler
+  dispensada = qkey(p)
+  return run('d', async () => {
+    try {
+      await (p.source === 'fechamento' ? props.hideClose(p) : post('/api/goal', { sessionId: p.sessionId, hideCard: p.since }))
+    } catch (e) {
+      dispensada = ''
+      throw e
+    }
+  })
+}
 
 function onKey(e) {
   if (!props.active || e.metaKey || e.ctrlKey || e.altKey) return
   if (e.target.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
   const p = cur.value
   const k = e.key.toLowerCase()
-  if (k === 'arrowright' || k === 'j') step(1)
+  if (mudo) {
+    if (!/^(arrow|escape$|tab$)/.test(k)) return
+    fala()
+  }
+  if (p && meu.value && /^([1-9a-z]|enter)$/.test(k)) { // há resposta sua aberta: nenhuma letra age no cartão
+    if (k === 'enter' && e.target !== document.body) return
+    if (!p.questions) draftEl.value?.focus()
+    else if (k === 'enter') sendDialog(p)
+    else return
+  } else if (k === 'arrowright' || k === 'j') step(1)
   else if (k === 'arrowleft' || k === 'k') step(-1)
   else if (!p || !props.canAnswer) return
   else if (p.questions && k === 'enter' && e.target === document.body) sendDialog(p)
   else if (p.questions && /^[1-9]$/.test(k)) return
-  else if (writing.value && /^([1-9]|e|enter)$/.test(k)) { if (k === 'enter' && e.target !== document.body) return; draftEl.value?.focus() } // há texto seu aberto: a tecla não manda outra coisa
   else if (/^[1-9]$/.test(k) && p.options[+k - 1]) choose(p, p.options[+k - 1])
   else if (k === 'enter' && !p.options.length && p.proposal && e.target === document.body) sendProposal(p)
+  else if (/^[erd]$/.test(k) && locked()) return
   else if (k === 'e' && !p.questions) write(p)
   else if (k === 'r') reeval(p)
   else if (k === 'd') dismiss(p)
@@ -271,12 +301,13 @@ function onKey(e) {
   e.preventDefault()
 }
 const onHide = () => flush() // fechar ou trocar de app no meio dos 5 s: manda (o fetch leva keepalive)
-onMounted(() => { window.addEventListener('keydown', onKey); window.addEventListener('pagehide', onHide) })
+onMounted(() => { window.addEventListener('keydown', onKey); window.addEventListener('pointerdown', fala); window.addEventListener('pagehide', onHide) })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
+  window.removeEventListener('pointerdown', fala)
   window.removeEventListener('pagehide', onHide)
   saiu = true
-  guarda(curKey.value)
+  larga(curKey.value)
   flush()
 })
 </script>
@@ -310,7 +341,8 @@ onBeforeUnmount(() => {
       <p class="fq-empty-t">{{ t('Nothing needs you.') }}</p>
     </div>
 
-    <article v-else class="fq-item" :aria-labelledby="`fq-q-${cur.sessionId}`">
+    <!-- key: cartão novo a cada pergunta, senão o foco do botão clicado passaria para o da seguinte -->
+    <article v-else :key="curKey" class="fq-item" :aria-labelledby="`fq-q-${cur.sessionId}`">
       <div class="fq-who">
         <button type="button" class="mono fq-name" :style="{ '--h': hue(cur.name) }" :title="mainPath(cur)" :aria-label="t('Open the session') + ' ' + cur.name" @click="emit('open-session', cur.sessionId)">{{ cur.name }}</button>
         <span class="mono">{{ ago(cur.since) }}</span>
@@ -359,7 +391,7 @@ onBeforeUnmount(() => {
               </label>
               <label v-if="q.options.length < 9" class="fq-dr" :class="{ on: picks[qi]?.text.trim() }">
                 <input :type="q.multi ? 'checkbox' : 'radio'" :name="`fq-d${qi}`" :checked="!!picks[qi]?.text.trim()" tabindex="-1" disabled />
-                <input v-if="picks[qi]" v-model="picks[qi].text" class="fq-dt" maxlength="500" :placeholder="t('Other answer')" :aria-label="t('Other answer') + ': ' + q.question" :disabled="!!blocked(cur)" @input="typed(qi, q.multi)" />
+                <input v-if="picks[qi]" :value="picks[qi].text" class="fq-dt" maxlength="500" :placeholder="t('Other answer')" :aria-label="t('Other answer') + ': ' + q.question" :disabled="!!blocked(cur)" @input="typed(qi, q.multi, $event.target.value)" />
               </label>
             </div>
           </fieldset>

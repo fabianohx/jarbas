@@ -1,4 +1,6 @@
 export default {
+  '{name} changed the question. Click, or press an arrow or Esc, to use the keys again.': '{name} mudou a pergunta. Para voltar a usar as teclas, clique, use uma seta ou Esc.',
+  'The question from {name} left the queue. Click, or press an arrow or Esc, to use the keys again.': 'A pergunta de {name} saiu da fila. Para voltar a usar as teclas, clique, use uma seta ou Esc.',
   'Answer for {name}': 'Resposta para {name}',
   'Answers for {name}': 'Respostas para {name}',
   'Click again to confirm': 'Clique de novo para confirmar',

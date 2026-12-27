@@ -71,11 +71,14 @@ const menu = ref('') // o menu aberto: more | page | play | comments | share | z
 const draft = ref(null) // {board, selector, text, fx, fy, body, claude}: o balão aberto no ponto do clique
 const popAt = ref(null) // onde o balão aparece (px na janela)
 const openN = ref(0) // o comentário cujo balão está aberto no quadro (clicou no pino)
-const popReply = ref('')
+// cada comentário guarda a resposta que você começou: abrir outro, ou fechar, não apaga
+const respostas = reactive({})
+const resposta = (cid) => computed({ get: () => respostas[cid()] || '', set: (v) => { if (cid()) respostas[cid()] = v } })
+const popReply = resposta(() => openC.value?.cid)
 let popWin = null // o iframe do balão aberto (fora do reativo: é uma janela de outra origem)
 let popXY = null // o ponto dentro desse iframe, em px dele
 const replyTo = ref(null)
-const replyBody = ref('')
+const replyBody = resposta(() => replyTo.value)
 const showDone = ref(false)
 const confirm = ref(null) // {kind, text, cids}: o texto exato que vai ser digitado na sessão
 const talk = ref('') // o que o dono escreve em Conversar
@@ -122,7 +125,8 @@ const items = computed(() => art.value?.comments ?? [])
 const open = computed(() => items.value.filter((c) => !c.resolved))
 const done = computed(() => items.value.filter((c) => c.resolved))
 const toClaude = (c) => c.claude !== false // com @Claude: vai para a sessão quando o dono mandar
-const unsent = computed(() => open.value.filter((c) => toClaude(c) && !c.sent))
+const foram = ref(new Set()) // já mandados desta tela, mesmo que a marca de enviado não tenha chegado ao Jarbas
+const unsent = computed(() => open.value.filter((c) => toClaude(c) && !c.sent && !foram.value.has(c.cid)))
 const session = computed(() => (art.value?.session && sessions.value ? sessions.value.find((s) => s.sessionId === art.value.session) ?? null : null))
 const shareUrl = computed(() => (art.value ? `${location.protocol === 'https:' ? location.origin : art.value.share || location.origin}/a/${encodeURIComponent(art.value.id)}` : ''))
 const linkNow = computed(() => (art.value?.shared && art.value.publicUrl ? art.value.publicUrl : shareUrl.value))
@@ -446,7 +450,8 @@ function onMessage(e) {
     openN.value = 0
     const keep = draft.value // trocou de ponto no meio do rascunho: mantém o texto e a menção
     draft.value = { board: legacy.value ? null : bid, selector: String(d.selector || '').slice(0, 300), text: String(d.text || '').slice(0, 80), fx: num(d.fx), fy: num(d.fy),
-      body: keep?.body || '', claude: keep ? keep.claude : true }
+      body: keep?.body || sobra, claude: keep ? keep.claude : true }
+    if (!keep?.body) sobra = ''
     sel.value = bid
     popWin = e.source
     place(Number(d.x) || 0, Number(d.y) || 0)
@@ -458,7 +463,6 @@ function onMessage(e) {
     const n = Number(d.n)
     if (!items.value.some((c) => c.n === n)) return
     draft.value = null
-    if (openN.value !== n) popReply.value = ''
     openN.value = n
     popWin = e.source
     place(Number(d.x) || 0, Number(d.y) || 0)
@@ -488,13 +492,12 @@ function outside(e) { // clique fora do balão aberto fecha, a não ser que tenh
 }
 function closePop() {
   openN.value = 0
-  popReply.value = ''
   tell()
 }
 async function sendPopReply() {
   const c = openC.value
   if (!c || !popReply.value.trim()) return
-  if (await op({ op: 'reply', cid: c.cid, body: popReply.value })) popReply.value = ''
+  await responde(c)
 }
 function focusComment(n) {
   const c = items.value.find((x) => x.n === n)
@@ -578,11 +581,11 @@ async function start() { // primeira carga: a vista lembrada, ou enquadrada; o h
   }
 }
 
-async function op(body) {
+async function op(body, opts) {
   msg.value = ''
   busy.value = true
   try {
-    const r = await post('/api/artifacts/comment', { id: art.value.id, ...body, ...(pub.value ? { name: name.value.trim() } : {}) })
+    const r = await post('/api/artifacts/comment', { id: art.value.id, ...body, ...(pub.value ? { name: name.value.trim() } : {}) }, opts)
     art.value = { ...art.value, comments: r.items }
     if (pub.value) {
       named.value = true
@@ -610,13 +613,21 @@ async function setShared(on) {
     sharing.value = false
   }
 }
+let sobra = '' // o comentário novo que fechou sem enviar (Esc, sair do quadro): volta no próximo ponto
+let indo = null
+watch(draft, (d, antes) => { if (!d && antes !== indo) guardaSobra(antes?.body) })
+const guardaSobra = (txt) => { sobra = [sobra, txt].filter(Boolean).join('\n') }
 async function saveDraft() {
   const d = draft.value
-  if (!d?.body.trim()) return
+  if (!d?.body.trim() || busy.value) return
+  indo = d
   draft.value = null // já sai do rascunho: clicar noutro item enquanto salva começa um rascunho limpo
   tell()
   const ok = await op({ op: 'add', version: shown.value, ...(d.board ? { board: d.board } : {}), selector: d.selector, text: d.text, fx: d.fx, fy: d.fy, claude: d.claude, body: d.body })
-  if (!ok && !draft.value) draft.value = d // falhou: devolve o texto
+  indo = null
+  if (ok) return
+  if (draft.value) guardaSobra(d.body)
+  else draft.value = d // falhou: devolve o texto
 }
 function cancelDraft() {
   draft.value = null
@@ -624,15 +635,18 @@ function cancelDraft() {
 }
 function startReply(c) {
   replyTo.value = c.cid
-  replyBody.value = ''
   nextTick(() => cpanel.value?.querySelector('.ap-replybox textarea')?.focus())
 }
 async function sendReply(c) {
   if (!replyBody.value.trim()) return
-  if (await op({ op: 'reply', cid: c.cid, body: replyBody.value })) {
-    replyTo.value = null
-    replyBody.value = ''
-  }
+  if ((await responde(c)) && replyTo.value === c.cid) replyTo.value = null
+}
+async function responde(c) {
+  if (busy.value) return false // o atalho do teclado não vê o botão desligado
+  const foi = respostas[c.cid]
+  if (!(await op({ op: 'reply', cid: c.cid, body: foi }))) return false
+  if (respostas[c.cid] === foi) delete respostas[c.cid]
+  return true
 }
 
 // ---- mandar para a sessão (o dono confirma o texto exato) ----
@@ -659,9 +673,13 @@ function commentsText() {
   }
   return { text: text + tail, cids, left: unsent.value.length - cids.length }
 }
+const mandando = ref(false) // a confirmação fica na tela até a resposta: fechar e abrir de novo não pode mandar duas vezes
+const largaConf = () => { if (!mandando.value) confirm.value = null }
+watch(() => session.value?.sessionId, largaConf) // a confirmação dizia o nome da outra sessão
 function askSend(kind, extra) {
-  msg.value = ''
   menu.value = 'talk'
+  if (mandando.value) return
+  msg.value = ''
   if (kind === 'comments') confirm.value = { kind, ...commentsText() }
   else if (kind === 'fix') confirm.value = { kind, cids: [], left: 0,
     text: t(isDir.value ? 'Board "{title}" ({file}) of the artifact "{art}" has a script error in Jarbas: {err}. Fix it and republish the same folder with artifact_publish.'
@@ -677,19 +695,21 @@ function askSend(kind, extra) {
 }
 async function doSend() {
   const c = confirm.value
-  if (!c || !session.value) return
-  busy.value = true
+  if (!c || !session.value || busy.value) return
+  busy.value = mandando.value = true
   msg.value = ''
   try {
     await post('/api/nudge', { sessionId: art.value.session, text: c.text })
   } catch (e) {
-    busy.value = false
+    busy.value = mandando.value = false
+    if (!draft.value && !openC.value) menu.value = 'talk' // fechou o painel enquanto ia: a falha não pode ficar escondida
     return (msg.value = e.message)
   }
-  busy.value = false
-  if (c.cids.length) await op({ op: 'sent', cids: c.cids })
+  busy.value = mandando.value = false
   confirm.value = null
+  foram.value = new Set([...foram.value, ...c.cids])
   if (c.kind === 'talk') talk.value = ''
+  if (c.cids.length) await op({ op: 'sent', cids: c.cids }, { retry: 10 })
   const sn = { name: session.value.name }
   msg.value = { comments: tn(c.cids.length, 'Sent {n} comment to session {name}.', 'Sent {n} comments to session {name}.', sn), claude: t('Asked session {name} to publish to Claude.', sn),
     fix: t('Asked session {name} to fix the board.', sn), talk: t('Sent to session {name}.', sn) }[c.kind]
@@ -733,7 +753,7 @@ function closeMenus(e) {
 }
 function escape() {
   if (menu.value) {
-    if (menu.value === 'talk') confirm.value = null
+    if (menu.value === 'talk') largaConf()
     return (menu.value = '')
   }
   if (draft.value) return cancelDraft()
@@ -750,7 +770,7 @@ function onKey(e) {
   if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); return focus.value ? null : zoomBy(1.25) }
   if (mod && e.key === '-') { e.preventDefault(); return focus.value ? null : zoomBy(0.8) }
   if (mod && e.key === '0') { e.preventDefault(); return focus.value ? null : zoomTo(1) }
-  if (mod && e.key === 'Enter') { e.preventDefault(); const b = interactive.value[0] || boards.value[0]; return b && openFocus(b.id, { play: true }) }
+  if (mod && e.key === 'Enter') { e.preventDefault(); if (menu.value || draft.value || openN.value || busy.value) return; const b = interactive.value[0] || boards.value[0]; return b && openFocus(b.id, { play: true }) }
   if (mod || e.altKey) return
   if (e.code === 'Space' && !spaceDown.value) { spaceDown.value = true; e.preventDefault() }
   else if (e.shiftKey && e.code === 'Digit1') { focus.value || fitAll(); zoomed.value = true }
@@ -867,7 +887,7 @@ const svg = (n) => ICONS[n] || ''
         <span class="ap-sp"></span>
         <span v-if="!conn" class="ap-off" role="status"><ErrorArt kind="inline" />{{ t('No connection') }}</span>
         <span v-if="owner" class="ap-wrap">
-          <button type="button" class="ap-ghost" data-menu :aria-expanded="menu === 'talk'" @click="confirm = null; toggle('talk')"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('comment')"></svg><span class="ap-hide-s">{{ t('Chat') }}</span></button>
+          <button type="button" class="ap-ghost" data-menu :aria-expanded="menu === 'talk'" @click="largaConf(); toggle('talk')"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('comment')"></svg><span class="ap-hide-s">{{ t('Chat') }}</span></button>
           <div v-if="menu === 'talk'" class="ap-menu ap-talk" role="dialog" :aria-label="t('Chat with the session')">
             <template v-if="confirm">
               <p class="ap-mh">{{ t('Will be typed into session {name}', { name: session?.name }) }}</p>
@@ -875,7 +895,7 @@ const svg = (n) => ICONS[n] || ''
               <p v-if="confirm.left" class="ap-note">{{ tn(confirm.left, '{n} comment did not fit (2000 character limit). It goes in the next send.', '{n} comments did not fit (2000 character limit). They go in the next send.') }}</p>
               <p v-if="msg" class="ap-err" role="alert"><ErrorArt kind="inline" /><span>{{ msg }}</span></p>
               <div class="ap-acts">
-                <button type="button" class="ap-btn" @click="confirm = null">{{ t('Cancel') }}</button>
+                <button type="button" class="ap-btn" @click="largaConf" :disabled="mandando">{{ t('Cancel') }}</button>
                 <button type="button" class="ap-btn p" :disabled="busy" @click="doSend">{{ busy ? t('Sending…') : t('Send') }}</button>
               </div>
             </template>
@@ -964,7 +984,7 @@ const svg = (n) => ICONS[n] || ''
                 <input v-if="pub && !named" v-model="name" class="ap-name" maxlength="40" :placeholder="t('Your name')" :aria-label="t('Your name')" />
                 <textarea v-model="replyBody" rows="2" :placeholder="t('Reply')" @keydown.meta.enter="sendReply(c)" @keydown.ctrl.enter="sendReply(c)"></textarea>
                 <div class="ap-acts">
-                  <button type="button" class="ap-btn" @click="replyTo = null">{{ t('Cancel') }}</button>
+                  <button type="button" class="ap-btn" :disabled="busy" @click="replyBody = ''; replyTo = null">{{ t('Cancel') }}</button>
                   <button type="button" class="ap-btn p" :disabled="busy || !replyBody.trim() || noName" @click="sendReply(c)">{{ t('Reply') }}</button>
                 </div>
               </div>
@@ -1063,7 +1083,7 @@ const svg = (n) => ICONS[n] || ''
           <button type="button" class="ap-tool" :class="{ on: tool === 'hand' && mode === 'ver' }" :title="t('Hand (H)')" :aria-label="t('Hand')" @click="tool = 'hand'; mode = 'ver'"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('hand')"></svg></button>
           <button type="button" class="ap-tool" :class="{ on: mode === 'comentar' }" :title="t('Comment (C)')" :aria-label="t('Comment')" @click="mode = mode === 'comentar' ? 'ver' : 'comentar'"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('comment')"></svg></button>
           <span class="ap-tsep"></span>
-          <button type="button" class="ap-tool ask" data-menu @click="confirm = null; menu = 'talk'"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('claude')"></svg>{{ t('Ask Claude') }}</button>
+          <button type="button" class="ap-tool ask" data-menu @click="largaConf(); menu = 'talk'"><svg viewBox="0 0 24 24" aria-hidden="true" v-html="svg('claude')"></svg>{{ t('Ask Claude') }}</button>
         </div>
         <p v-if="mode === 'comentar' && !draft && !openC" class="ap-hint" role="status"><template v-for="x in [t('Click an item or anywhere on a board to comment. {key} exits.').split('{key}')]">{{ x[0] }}<kbd>Esc</kbd>{{ x[1] }}</template></p>
       </div>
@@ -1100,7 +1120,7 @@ const svg = (n) => ICONS[n] || ''
         <p v-else class="ap-note">{{ draft.claude ? t('Goes to the session when you send it.') : t('Stays a plain comment, for whoever opens the link.') }}</p>
         <p v-if="msg" class="ap-err" role="alert"><ErrorArt kind="inline" /><span>{{ msg }}</span></p>
         <div class="ap-acts">
-          <button type="button" class="ap-btn" @click="cancelDraft">{{ t('Cancel') }}</button>
+          <button type="button" class="ap-btn" @click="draft.body = ''; cancelDraft()">{{ t('Cancel') }}</button>
           <button type="button" class="ap-btn p" :disabled="busy || !draft.body.trim() || noName" @click="saveDraft">{{ t('Comment') }}</button>
         </div>
       </div>

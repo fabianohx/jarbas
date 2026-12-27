@@ -87,6 +87,7 @@ export default {
   'Send {n} points': 'Mandar {n} pontos',
   'Send': 'Mandar',
   '{session} is working: I will send it when it stops.': '{session} está trabalhando: mando quando ela parar.',
+  'It goes in after the request already waiting for {session}.': 'Entra depois do pedido que já espera em {session}.',
   'Sent to {session}. I will let you know when it is ready to check.': 'Mandei para {session}. Te aviso quando der para conferir.',
   // antes e depois
   'This request is no longer in the list.': 'Esse pedido não está mais na lista.',

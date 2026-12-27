@@ -6,6 +6,7 @@ export default {
   'Sending a test notification…': 'Mandando um aviso de teste…',
   'Test notification sent.': 'Aviso de teste enviado.',
   'The push service refused: {status}': 'O serviço de push recusou: {status}',
+  'No connection to Jarbas. Reconnecting…': 'Sem conexão com o Jarbas. Reconectando…',
   'No connection to Jarbas.': 'Sem conexão com o Jarbas.',
   'you answered the same': 'você respondeu igual',
   'Only the owner of this machine can answer from the app.': 'Só o dono desta máquina responde pelo app.',

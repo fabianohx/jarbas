@@ -11,6 +11,7 @@ const props = defineProps({
   back: { type: Object, default: null }, // { id, nome, at, sessionId, answer } no lugar de bot: voltou para a sombra
   sessionName: { type: Function, default: (id) => id },
   alone: Boolean,
+  trocou: Boolean, // a lista de cartões acabou de mudar
   canAnswer: Boolean,
 })
 const open = ref(props.alone && !props.back)
@@ -18,7 +19,7 @@ watch(() => props.alone, (v) => { if (v) open.value = true })
 const busy = ref(false)
 const msg = ref('')
 async function send(body) {
-  if (busy.value || !props.canAnswer) return
+  if (busy.value || props.trocou || !props.canAnswer) return
   busy.value = true
   msg.value = ''
   try {
@@ -36,8 +37,8 @@ const q = () => props.back ? t('@{name} went back to shadow: you cancelled its a
     <div class="bp-top">
       <p class="bp-t">{{ q() }}</p>
       <span class="bp-acts">
-        <button type="button" class="btn text bp-sm" :disabled="busy || !canAnswer" @click="send({ ligada: true, sombra: false })">{{ t('Let it act again') }}</button>
-        <button type="button" class="btn rec bp-sm" :disabled="busy || !canAnswer" @click="send({ voltou: null })">{{ t('Got it') }}</button>
+        <button type="button" class="btn text bp-sm" :disabled="busy || trocou || !canAnswer" @click="send({ ligada: true, sombra: false })">{{ t('Let it act again') }}</button>
+        <button type="button" class="btn rec bp-sm" :disabled="busy || trocou || !canAnswer" @click="send({ voltou: null })">{{ t('Got it') }}</button>
       </span>
     </div>
     <p class="bp-n">{{ t('It would have sent: “{answer}”. It acts again after it matches you 5 times.', { answer: back.answer }) }}</p>
@@ -48,8 +49,8 @@ const q = () => props.back ? t('@{name} went back to shadow: you cancelled its a
       <p class="bp-t">{{ q() }}</p>
       <span class="bp-acts">
         <button v-if="!open" type="button" class="btn text bp-sm" @click="open = true">{{ t('See matches') }}</button>
-        <button type="button" class="btn text bp-sm" :disabled="busy || !canAnswer" @click="send({ adiado: bot.total })">{{ t('Not yet') }}</button>
-        <button type="button" class="btn rec bp-sm" :disabled="busy || !canAnswer" @click="send({ ligada: true, sombra: false })">{{ t('Let it act') }}</button>
+        <button type="button" class="btn text bp-sm" :disabled="busy || trocou || !canAnswer" @click="send({ adiado: bot.total })">{{ t('Not yet') }}</button>
+        <button type="button" class="btn rec bp-sm" :disabled="busy || trocou || !canAnswer" @click="send({ ligada: true, sombra: false })">{{ t('Let it act') }}</button>
       </span>
     </div>
     <template v-if="open">

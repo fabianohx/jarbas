@@ -1,7 +1,21 @@
+<script>
+import { ref as guarda } from 'vue'
+// fora do diálogo: fechar sem querer (Esc, toque fora) não perde o que você escreveu, e o que está indo não pode ir de novo
+const rascunhos = guarda({}) // o "@Bot " da tela de um bot tem o seu, e não mexe no que você já escrevia
+const actions = guarda(null) // null = ainda escrevendo; lista = plano na tela
+const note = guarda('')
+const results = guarda(null) // um por sessão: a mesma ação pode ter vários (`acao` diz de qual ela é)
+const busy = guarda('')
+const err = guarda('')
+let chave = ''
+const tentou = guarda(false) // já saiu daqui sem resposta: o plano fica como foi
+let aberto = false
+</script>
+
 <script setup>
 // Ask Jarbas (mockup C, docs/mockups/de-perto-falar): um pedido em texto, o plano em ações, e nada acontece antes do "Do it".
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { post } from './api.js'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { falhou, post } from './api.js'
 import { t, tn } from './i18n.js'
 
 const props = defineProps({
@@ -15,7 +29,14 @@ const emit = defineEmits(['close'])
 const first = computed(() => props.sessions.find((s) => s.sessionId === props.initial) ?? null)
 const scope = ref(first.value ? 'initial' : 'all') // initial | pick | all
 const picked = ref([])
-const text = ref(props.prefill)
+aberto = true
+if (!busy.value && !results.value && !tentou.value) { // senão, reabre no pedido que ainda está indo, ou no resultado que você não viu
+  chave = props.prefill
+  actions.value = null
+  err.value = ''
+}
+const text = ref(rascunhos.value[chave] || props.prefill)
+watch(text, (v) => { rascunhos.value[chave] = v })
 // "@" no começo: os bots que casam com o que já foi escrito (o bot roda numa sessão só)
 const mention = computed(() => {
   const m = text.value.match(/^@([\wÀ-ÿ]*)$/)
@@ -25,11 +46,7 @@ function useBot(b) {
   text.value = '@' + b.nome + ' '
   nextTick(() => area.value?.focus())
 }
-const actions = ref(null) // null = ainda escrevendo; lista = plano na tela
-const note = ref('')
-const results = ref(null) // um item por ação, na mesma ordem
-const busy = ref('')
-const err = ref('')
+const saiu = (i) => results.value?.filter((r) => r.acao === i) ?? []
 const box = ref(null)
 const area = ref(null)
 
@@ -45,7 +62,7 @@ function togglePick(id) {
 }
 
 async function plan() {
-  if (!canSend.value) return
+  if (!canSend.value || actions.value) return
   busy.value = 'plan'
   err.value = ''
   try {
@@ -61,6 +78,7 @@ async function plan() {
 
 // volta ao texto, mantendo o pedido
 function edit() {
+  tentou.value = false
   actions.value = null
   err.value = ''
   nextTick(() => area.value?.focus())
@@ -71,8 +89,13 @@ async function run() {
   busy.value = 'do'
   err.value = ''
   try {
-    const r = await post('/api/ask/do', { actions: actions.value })
+    tentou.value = true
+    const r = await post('/api/ask/do', { actions: actions.value }, { retry: 30 })
+    tentou.value = false
     results.value = r.results || []
+    const nao = results.value.filter((x) => !x.ok || (x.bot && !x.bot.enviada))
+    if (results.value.some((x) => x.ok)) delete rascunhos.value[chave] // nada foi: o pedido fica para você tentar de novo
+    if (!aberto && nao.length) falhou.value = nao.map((x) => (x.nome ? `${x.nome}: ` : '') + (x.error || (x.bot.porque === 'sombra' ? t('In shadow: not sent.') : t('Left with you: not sent.')))).join('\n')
   } catch (e) {
     err.value = e.message
   } finally {
@@ -85,7 +108,7 @@ function onAreaKey(e) {
 }
 const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); emit('close') } } // preventDefault: não fecha também a sessão de trás
 onMounted(() => { document.addEventListener('keydown', onKey); nextTick(() => area.value?.focus()) })
-onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
+onBeforeUnmount(() => { aberto = false; if (results.value) { results.value = actions.value = null } document.removeEventListener('keydown', onKey) })
 </script>
 
 <template>
@@ -93,9 +116,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
     <div class="ak-scrim" aria-hidden="true" @click="emit('close')"></div>
     <section ref="box" class="ak" role="dialog" aria-modal="true" :aria-label="t('Ask Jarbas')">
       <div class="ak-scope" role="group" :aria-label="t('Applies to')">
-        <button v-if="first" type="button" :aria-pressed="scope === 'initial'" :disabled="planning || !!results" @click="scope = 'initial'"><span class="d" aria-hidden="true"></span>{{ first.name }}</button>
-        <button type="button" :aria-pressed="scope === 'pick'" :disabled="planning || !!results" @click="scope = 'pick'">{{ t('Pick sessions…') }}</button>
-        <button type="button" :aria-pressed="scope === 'all'" :disabled="planning || !!results" @click="scope = 'all'">{{ t('All sessions') }}</button>
+        <button v-if="first" type="button" :aria-pressed="scope === 'initial'" :disabled="!!busy || planning || !!results" @click="scope = 'initial'"><span class="d" aria-hidden="true"></span>{{ first.name }}</button>
+        <button type="button" :aria-pressed="scope === 'pick'" :disabled="!!busy || planning || !!results" @click="scope = 'pick'">{{ t('Pick sessions…') }}</button>
+        <button type="button" :aria-pressed="scope === 'all'" :disabled="!!busy || planning || !!results" @click="scope = 'all'">{{ t('All sessions') }}</button>
       </div>
       <div v-if="scope === 'pick' && !planning && !results" class="ak-pick" role="group" :aria-label="t('Pick sessions…')">
         <label v-for="s in sessions" :key="s.sessionId" class="ak-pk">
@@ -105,7 +128,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
         <p v-if="!sessions.length" class="ak-empty">{{ t('No open sessions.') }}</p>
       </div>
 
-      <textarea ref="area" v-model="text" rows="2" maxlength="2000" :readonly="planning || !!results" :aria-label="t('What should Jarbas do?')"
+      <textarea ref="area" v-model="text" rows="2" maxlength="2000" :readonly="!!busy || planning || !!results" :aria-label="t('What should Jarbas do?')"
         :placeholder="t('What should Jarbas do?')" @keydown="onAreaKey"></textarea>
       <div v-if="mention.length && !planning && !results" class="ak-bots" role="group" :aria-label="t('Bots')">
         <button v-for="b in mention" :key="b.id" type="button" @click="useBot(b)"><b>@{{ b.nome }}</b><span v-if="b.titulo">{{ b.titulo }}</span></button>
@@ -127,10 +150,12 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
             <template v-if="a.type === 'bot'">{{ t('@{name} works now in {session}', { name: a.nome, session: a.names[0] }) }}<small>{{ a.modo === 'sombra' ? t('In shadow: shows what it would send, sends nothing') : t('Act: sends it to the session, unless the decision is yours') }}</small><q v-if="a.text">{{ a.text }}</q></template>
             <template v-else-if="a.type === 'send'">{{ t('Send to {names}', { names: (a.names || []).join(', ') }) }}<q>{{ a.text }}</q></template>
             <template v-else>{{ t('New rule for {where}', { where: a.whereLabel }) }}<small>{{ t('Settings → Rules, starts in shadow') }}</small><q>{{ t('When {quando} → {faca}', { quando: a.quando, faca: a.faca }) }}</q></template>
-            <span v-if="results?.[i]?.bot" class="ak-bot"><q>{{ results[i].bot.mensagem }}</q><small v-if="results[i].bot.motivo">{{ results[i].bot.motivo }}</small><small>{{ results[i].bot.enviada ? t('Sent to the session.') : results[i].bot.porque === 'sombra' ? t('In shadow: not sent.') : t('Left with you: not sent.') }}</small></span>
-            <span v-if="results?.[i]" class="ak-res" :class="results[i].ok ? 'ok' : 'bad'" role="status">{{ results[i].ok ? '✓' : '✕' }} {{ results[i].ok ? results[i].label : results[i].error }}</span>
+            <template v-for="(r, k) in saiu(i)" :key="k">
+              <span v-if="r.bot" class="ak-bot"><q>{{ r.bot.mensagem }}</q><small v-if="r.bot.motivo">{{ r.bot.motivo }}</small><small>{{ r.bot.enviada ? t('Sent to the session.') : r.bot.porque === 'sombra' ? t('In shadow: not sent.') : t('Left with you: not sent.') }}</small></span>
+              <span class="ak-res" :class="r.ok ? 'ok' : 'bad'" role="status">{{ r.ok ? '✓ ' + r.label : '✕ ' + (r.nome && a.names?.length > 1 ? r.nome + ': ' : '') + r.error }}</span>
+            </template>
           </span>
-          <button v-if="!results" type="button" class="ak-x" :aria-label="t('Remove from the plan')" @click="actions.splice(i, 1)">
+          <button v-if="!results" type="button" class="ak-x" :disabled="busy === 'do' || tentou" :aria-label="t('Remove from the plan')" @click="actions.splice(i, 1)">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </div>
@@ -187,6 +212,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 .ak-res.ok { color: var(--ink); }
 .ak-res.bad { color: var(--err); }
 .ak-x { width: 28px; height: 28px; flex: none; border-radius: 50%; border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.ak-x:disabled { opacity: 0.45; cursor: default; }
 .ak-x:hover { background: var(--tint); color: var(--ink); }
 .ak-bots { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 6px; }
 .ak-bots button { display: inline-flex; gap: 8px; align-items: baseline; height: 30px; padding: 0 12px; border-radius: 30px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }

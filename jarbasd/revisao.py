@@ -57,9 +57,15 @@ def _entry(acao, r, now, **extra):
 def diary(limit=60):
     """As linhas do diário, mais novas primeiro, com "desfeita": true quando você desfez."""
     try:
-        rows = [json.loads(x) for x in DIARY.read_text().splitlines() if x.strip()]
-    except (OSError, ValueError):
+        linhas = DIARY.read_text(errors="replace").splitlines()
+    except OSError:
         return []
+    rows = []
+    for x in linhas:
+        try:
+            rows.append(json.loads(x))
+        except ValueError:  # linha cortada: só ela se perde
+            pass
     undone = {r["desfaz"] for r in rows if r.get("desfaz")}
     out = [{**r, "desfeita": r["id"] in undone} for r in rows if r.get("acao")]
     return out[::-1][:limit]

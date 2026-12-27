@@ -73,6 +73,36 @@ class Run(unittest.TestCase):
         self.assertEqual([r["ok"] for r in res], [True, False])
         self.assertEqual(res[1]["error"], "ocupada")
 
+    def test_cada_resultado_diz_de_qual_acao_e_sessao_ele_e(self):
+        def deliver(agent, text):
+            if agent is A:
+                raise OSError("terminal sumiu")
+        acts = [{"type": "send", "sessionIds": [A["sessionId"], "fechou", B["sessionId"]], "names": ["a", "Fechada", "b"], "text": "oi"}, {"type": "send", "sessionIds": [B["sessionId"]], "text": "dois"}]
+        res = ask.run(acts, AGENTS, deliver)["results"]
+        self.assertEqual([(r["acao"], r["ok"]) for r in res], [(0, False), (0, True), (0, False), (1, True)])
+        self.assertEqual((res[0]["error"], res[2]["nome"]), ("terminal sumiu", "Fechada"))
+
+    def _com_bot(self, turnos, deliver):
+        regra = {"id": "r1", "nome": "Zeca", "agente": {"modelo": "haiku"}, "sombra": False, "ligada": True, "faca": "x"}
+        acts = [{"type": "send", "sessionIds": [B["sessionId"]], "text": "rode a migração"}, {"type": "bot", "ruleId": "r1", "sessionIds": [A["sessionId"]], "text": ""}]
+        with mock.patch.object(ask.regras, "get", return_value=regra), mock.patch.object(ask.bots, "document", return_value="doc"):
+            return ask.run(acts, AGENTS, deliver, read_turn=lambda sid: turnos.pop(0) if len(turnos) > 1 else turnos[0],
+                           runner=lambda *a: {"mensagem": "Sim, pode.", "motivo": "", "fica_comigo": False})["results"]
+
+    def test_bot_nao_responde_a_outra_pergunta(self):
+        foi = []
+        res = self._com_bot([{"at": "1", "text": "Posso renomear?"}, {"at": "2", "text": "Posso dar push?"}], lambda a, t: foi.append(t))
+        self.assertEqual((foi, [r["ok"] for r in res]), (["rode a migração"], [True, False]))
+        foi.clear()
+        self.assertTrue(self._com_bot([{"at": "1"}], lambda a, t: foi.append(t))[1]["bot"]["enviada"])
+        self.assertEqual(foi, ["rode a migração", "Sim, pode."])
+
+    def test_falha_no_envio_do_bot_nao_esconde_o_que_ja_foi(self):
+        def deliver(agent, text):
+            if agent is A:
+                raise OSError("terminal fechou")
+        self.assertEqual([r["ok"] for r in self._com_bot([{"at": "1"}], deliver)], [True, False])
+
     def test_rule_cai_em_sombra(self):
         with mock.patch.object(regras, "add", return_value={}) as add:
             acts = [{"type": "rule", "where": {"tipo": "sessao", "sessionId": A["sessionId"]}, "quando": "q", "faca": "f"}]

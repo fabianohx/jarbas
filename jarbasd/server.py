@@ -9,6 +9,8 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import Future
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -88,6 +90,13 @@ def _retry(due, gave_up):
         _refresh_now.set()
 
 
+def _avisa_fim(p, row):
+    """De perto: chegou no que é seu, e os pedidos do fim entraram mesmo."""
+    if row and row["ok"] and row.get("what") == "deperto-fim":
+        push.send_all({"title": p["name"], "body": i18n.t("Close watch: only your part is left. I sent the closing requests; I'll tell you on the card when it stops."),
+                       "tag": p["sessionId"], "url": f"/?open={p['sessionId']}"})
+
+
 def _answer_auto(items):
     """Responder sozinho: o prazo de 1 min venceu sem você cancelar."""
     for p in items:
@@ -102,9 +111,7 @@ def _answer_auto(items):
             if row and not row["ok"] and not row.get("again"):  # passageiro: tenta de novo e só avisa se esgotar
                 push.send_all({"title": p["name"], "body": i18n.t("I could not answer on my own: {error}", error=row.get("error")),
                                "tag": p["sessionId"], "url": f"/?open={p['sessionId']}"})
-            elif row and row.get("what") == "deperto-fim":  # de perto: chegou no que é seu
-                push.send_all({"title": p["name"], "body": i18n.t("Close watch: only your part is left. I sent the closing requests; I'll tell you on the card when it stops."),
-                               "tag": p["sessionId"], "url": f"/?open={p['sessionId']}"})
+            _avisa_fim(p, row)
         except Exception as exc:
             print(f"jarbasd: falha ao responder {p['name']}: {exc}", file=sys.stderr, flush=True)
         finally:
@@ -115,6 +122,11 @@ def _answer_auto(items):
 
 def _redo(items, gave_up):
     """Resposta ou passo que não pegou por motivo passageiro: tenta de novo; esgotou, avisa você no celular."""
+    for p in gave_up:  # antes das tentativas: uma sessão lenta ali faria a próxima volta desistir (e avisar) de novo
+        row = decide.redo_give_up(p)
+        if row:
+            push.send_all({"title": p["name"], "body": row["error"], "tag": p["sessionId"], "url": f"/?open={p['sessionId']}"})
+            print(f"jarbasd: desisti em {p['name']}: {row['error']}", flush=True)
     for p in items:
         with _retry_lock:
             if p["sessionId"] in _retrying:
@@ -124,16 +136,15 @@ def _redo(items, gave_up):
             row = decide.redo(p)
             if row:
                 print(f"jarbasd: tentei de novo em {p['name']} ({row['tentativa']}): {'ok' if row['ok'] else row.get('error')}", flush=True)
+            _avisa_fim(p, row)
+            if row and not row["ok"] and not row.get("again") and (row.get("avisa") or not row.get("largou")):  # esta não se repete: fica com você
+                push.send_all({"title": p["name"], "body": i18n.t("I could not answer on my own: {error}", error=row.get("error")),
+                               "tag": p["sessionId"], "url": f"/?open={p['sessionId']}"})
         except Exception as exc:
             print(f"jarbasd: falha ao tentar de novo em {p['name']}: {exc}", file=sys.stderr, flush=True)
         finally:
             with _retry_lock:
                 _retrying.discard(p["sessionId"])
-    for p in gave_up:
-        row = decide.redo_give_up(p)
-        if row:
-            push.send_all({"title": p["name"], "body": row["error"], "tag": p["sessionId"], "url": f"/?open={p['sessionId']}"})
-            print(f"jarbasd: desisti em {p['name']}: {row['error']}", flush=True)
     _refresh_now.set()
 
 
@@ -170,6 +181,8 @@ def _reeval_note(snap, sid):
         return p["login"]["doing"] + "."
     if p.get("autoAnswer"):
         return i18n.t("Reread and I will answer: “{answer}”.", answer=p["autoAnswer"][:160])
+    if p.get("redoAt") and decide.proposals({"pending": [p]}):
+        return i18n.t("Reread. The answer did not get in before; I will try again in a moment.")
     on = {x["sessionId"] for x in snap.get("sessions", []) if x.get("auto")}
     why = p.get("autoHeld") or decide.why_not(p, on, quota.held(snap.get("quota")))
     return i18n.t("Reread: “{question}”. Left to you: {why}.", question=p.get("question") or "", why=why or i18n.t("there is no safe answer"))
@@ -217,9 +230,13 @@ def _refresh_forever():
             if decide.promote_rules():  # instrução que você confirmou 3 vezes passa a valer na próxima volta
                 _refresh_now.set()
             due, gave_up = decide.retry_due(snap, retry_on)
+            fila = {e["sessionId"] for e in pedidos.queued()}
+            due = [s for s in due if s["sessionId"] not in fila]  # o seu pedido na fila já retoma a sessão
             if due or gave_up:
                 threading.Thread(target=_retry, args=(due, gave_up), daemon=True).start()
             answer_now = decide.schedule(snap)  # marca "vou responder X" nos cards; devolve os que venceram
+            for p in decide.trocadas(snap):
+                threading.Thread(target=push.send_all, args=(push.message_for(p),), daemon=True).start()
             if answer_now:
                 threading.Thread(target=_answer_auto, args=(answer_now,), daemon=True).start()
             for e in deperto.sweep():  # acabou o tempo de perto: volta ao nível de antes e avisa
@@ -231,8 +248,8 @@ def _refresh_forever():
                 artifacts.sync()  # o Claude editou o .html de um artefato sem republicar: vira a próxima versão
             except Exception as exc:  # noqa: BLE001 — artefato nunca derruba a volta
                 print(f"artifacts.sync: {exc}", file=sys.stderr)
-            missao.tick(_agents(), read_turn, hold=quota.held(snap.get("quota")), fator=(snap.get("uso") or {}).get("fator"))
-            if pedidos.queued():
+            missao.tick(_agents(fresh=missao.digitando()), read_turn, hold=quota.held(snap.get("quota")), fator=(snap.get("uso") or {}).get("fator"))
+            if (fila or pedidos.queued()) and not _snapshot.get("warming"):  # logo ao subir ainda não há foto: fica para a próxima volta
                 threading.Thread(target=_deliver_queue, daemon=True).start()
             if any(e.get("status") == "trabalhando" for e in pedidos.acomp()):
                 threading.Thread(target=_check_done, daemon=True).start()
@@ -244,7 +261,7 @@ def _refresh_forever():
                 threading.Thread(target=_login, args=(login_now,), daemon=True).start()
             if new:
                 snap["decided"] = [{**d, "reply": None, "verdict": "pendente"} for d in reversed(new)] + snap["decided"]
-            if revisao.due() and i18n.known():  # revisão diária: com o idioma já conhecido; marca antes, para não rodar duas vezes
+            if revisao.due() and i18n.known() and not (snap.get("scope") or {}).get("paused"):  # revisão diária: com o idioma já conhecido; marca antes, para não rodar duas vezes
                 revisao.mark()
                 threading.Thread(target=_review, daemon=True).start()
             if summary.due():
@@ -275,7 +292,8 @@ def _refresh_forever():
 
 
 def _deliver(agent, text):
-    """Digita um pedido seu na sessão (o mesmo caminho do "Mandar" da tela da sessão). Levanta answer.Refused."""
+    """Digita um pedido seu na sessão (o mesmo caminho do "Mandar" da tela da sessão) e devolve a hora de antes do Enter.
+    Levanta answer.Refused só se não entrou: Enter dado e sessão lenta para registrar conta como entregue (mandar de novo dobraria)."""
     sid = agent["sessionId"]
     with _cond:
         row = next((s for s in _snapshot.get("sessions", []) if s["sessionId"] == sid), None)
@@ -287,7 +305,35 @@ def _deliver(agent, text):
     if open_p and not (open_p.get("source") in {"texto", "proximo", "circulo", "contexto", "fechamento", "regra"} and open_p.get("answerable")):
         raise answer.Refused(i18n.t("That session is waiting for something in the terminal (a permission, for example). Answer there."), "ocupada")
     item = {"sessionId": sid, "name": row["name"], "since": row.get("since"), "answerable": True, "source": "texto", "options": []}
-    answer.send(item, agent, text=text, missao=sid in missao.sessoes())  # pedido seu na tela da missão: o nível da sessão não se aplica
+    antes = time.time()
+    try:
+        answer.send(item, agent, text=text, missao=sid in missao.sessoes())  # pedido seu na tela da missão: o nível da sessão não se aplica
+    except answer.Refused as exc:
+        if exc.code != "enviado":
+            raise
+    missao.recebeu(sid)
+    return antes
+
+
+_NO_AR = time.monotonic()
+SO_LEITURA = {"/api/session", "/api/session/screen", "/api/tela", "/api/validation/shot", "/api/ask/plan"}
+_pedidos_feitos = {}  # id do pedido do app -> (hora, Future com a resposta), por 10 min: a conexão que cai depois de o pedido chegar não o faz duas vezes
+_pedidos_lock = threading.Lock()
+
+
+def _pedido_unico(chave):
+    """(é a primeira vez, o Future da resposta). A repetição espera e recebe a mesma resposta."""
+    with _pedidos_lock:
+        if chave in _pedidos_feitos:
+            return False, _pedidos_feitos[chave][1]
+        for velho, (quando, fut) in list(_pedidos_feitos.items()):
+            if time.monotonic() - quando < 600:
+                break
+            if fut.done():
+                del _pedidos_feitos[velho]
+        fut = Future()
+        _pedidos_feitos[chave] = time.monotonic(), fut
+        return True, fut
 
 
 _queue_lock = threading.Lock()
@@ -311,60 +357,91 @@ def _deliver_queue():
         done = set()
         for e in pedidos.queued():
             agent = by_id.get(e["sessionId"])
-            if e["sessionId"] in done or (agent and agent.get("status") not in _STOPPED):
+            if agent and agent.get("status") not in _STOPPED:
+                pedidos.esperando(e["id"], None)  # voltou a trabalhar: o motivo da outra parada não vale mais
+                continue
+            if e["sessionId"] in done:
                 continue
             done.add(e["sessionId"])
-            entry = {k: v for k, v in e.items() if k != "queuedAt"}
+            entry = {k: v for k, v in e.items() if k not in ("queuedAt", "espera", "tentou")}
+            antes = e.get("tentou")
             try:
                 if not agent:
                     raise answer.Refused(i18n.t("The session closed before it stopped."))
                 if _foto_velha(e["sessionId"]):
                     continue
-                _deliver(agent, e["text"])
-                pedidos.unqueue(e["id"])  # já entrou: nada daqui para baixo pode mandá-lo de novo
-                _sent({**entry, "name": agent.get("name") or entry.get("name")})  # o nome de agora (a sessão pode ter sido renomeada)
-                pedidos.log({**entry, "ok": True, "late": True})
+                if antes and answer.chegou(e["sessionId"], datetime.fromtimestamp(antes["at"], timezone.utc).isoformat(), e["text"]):
+                    _entrou(entry, agent, antes["at"])  # entrou depois, pelo Jarbas ou pelo seu Enter: não vai de novo
+                    continue
+                if antes and antes["duvida"]:
+                    raise answer.Refused(i18n.t("Jarbas restarted while writing in the session, and the text may not have gone in. Check the terminal."), "digitado")
+                pedidos.tentou(e["id"], True)  # antes de digitar: se o Jarbas cair no meio, não digita de novo
+                missao.avulso(e["sessionId"], e["text"])
+                _entrou(entry, agent, _deliver(agent, e["text"]))
             except answer.Refused as exc:
-                if agent and agent.get("status") not in _STOPPED:
-                    continue  # voltou a trabalhar no meio: tenta na próxima
-                if exc.code in {"ocupada", "caixa"}:
+                pedidos.tentou(e["id"], False)
+                agora = agent and exc.code != "digitado" and next((a for a in _agents(fresh=True) if a.get("sessionId") == e["sessionId"]), None)
+                if agora and agora.get("status") not in _STOPPED:
+                    continue  # voltou a trabalhar no meio: tenta na próxima. O que já foi digitado nunca volta: iria duas vezes
+                if exc.code in {"ocupada", "caixa", "vazia"}:
+                    if pedidos.esperando(e["id"], str(exc)) and exc.code != "ocupada":  # a pergunta aberta já tem o aviso dela
+                        _avisa_pedido(entry, i18n.t("Your fix request is waiting: {error}", error=str(exc)))
                     continue  # parou perguntando algo, ou tem texto na caixa: entra quando você resolver
                 pedidos.log({**entry, "ok": False, "error": str(exc)})
                 _nao_entrou(entry, str(exc))
+            except Exception as exc:  # noqa: BLE001 — terminal que não respondeu: este fica para a próxima volta e os outros seguem
+                pedidos.tentou(e["id"], False)  # depois de digitar nada sobe como exceção: parou antes
+                print(f"jarbasd: falha ao entregar pedido da fila: {exc}", file=sys.stderr, flush=True)
+                continue
             pedidos.unqueue(e["id"])
             _refresh_now.set()
     finally:
         _queue_lock.release()
 
 
+def _entrou(entry, agent, quando):
+    pedidos.unqueue(entry["id"])  # primeiro: nada daqui para baixo pode mandá-lo de novo
+    _sent({**entry, "name": agent.get("name") or entry.get("name")}, quando)  # o nome de agora (a sessão pode ter sido renomeada)
+    pedidos.log({**entry, "ok": True, "late": True})
+    _refresh_now.set()
+
+
 def _nao_entrou(entry, erro):
     """O pedido saiu da fila sem entrar na sessão: avisa você; o "não ficou" volta para conferir, com o que você escreveu."""
     if (entry.get("track") or {}).get("id"):
         pedidos.acomp_set(entry["track"]["id"], status="conferir", naoFoi=erro, falta=entry.get("falta"))
+    _avisa_pedido(entry, i18n.t("Your fix request did not go in: {error}", error=erro))
+
+
+def _avisa_pedido(entry, texto):
     threading.Thread(target=push.send_all, args=({"title": entry.get("name") or "Jarbas", "tag": "pedido-fila", "url": "/#/servidores",
-                     "body": i18n.t("Your fix request did not go in: {error}", error=erro)[:300]},), daemon=True).start()
+                     "body": texto[:300]},), daemon=True).start()
 
 
 pedidos.on_expire = _nao_entrou
 
 
-def _sent(entry):
+def _sent(entry, quando):
     """O pedido entrou na sessão: passa a ser acompanhado até você conferir."""
+    missao.recebeu(entry["sessionId"])  # de novo aqui: pode ter entrado antes de o Jarbas reiniciar
     if entry.get("track"):
-        pedidos.track({**entry["track"], "sessionId": entry["sessionId"], "name": entry.get("name")})
+        pedidos.track({**entry["track"], "sessionId": entry["sessionId"], "name": entry.get("name")}, quando)
 
 
 def _hand(entry, agent):
     """Entrega agora (sessão parada) ou põe na fila (trabalhando) → (status, resposta)."""
-    if agent.get("status") not in _STOPPED:
+    parada = agent.get("status") in _STOPPED
+    antes = next((e for e in pedidos.queued() if e["sessionId"] == entry["sessionId"]), None)
+    if not parada or antes:  # o que já espera entra antes
         e = pedidos.enqueue(entry)
-        return 200, {"ok": True, "queued": True, "id": e["id"], "session": agent.get("name"), "prints": entry.get("prints") or {}}
+        return 200, {"ok": True, "queued": True, "atras": parada, "motivo": parada and (antes.get("espera") or {}).get("erro") or "", "id": e["id"], "session": agent.get("name"), "prints": entry.get("prints") or {}}
     try:
-        _deliver(agent, entry["text"])
+        missao.avulso(entry["sessionId"], entry["text"])
+        quando = _deliver(agent, entry["text"])
     except answer.Refused as exc:
         pedidos.log({**entry, "ok": False, "error": str(exc)})
         return 409, {"error": str(exc), "prints": entry.get("prints") or {}}
-    _sent(entry)
+    _sent(entry, quando)
     pedidos.log({**entry, "ok": True})
     _refresh_now.set()
     return 200, {"ok": True, "session": agent.get("name"), "prints": entry.get("prints") or {}}
@@ -607,6 +684,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _json(self, code, body):
+        if self._pedido and not self._pedido.done():
+            self._pedido.set_result((code, body))
         self._send(code, json.dumps(body, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
     def _events(self):
@@ -684,7 +763,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": i18n.t("Invalid JSON.")})
             if path == "/api/ext/servers":
                 return self._json(200, servers_view())
-            return self._servers_post("/api/servers/bind" if path == "/api/ext/bind" else "/api/pedido", body)
+            if path == "/api/ext/bind":
+                return self._servers_post("/api/servers/bind", body)
+            return self._uma_vez(path, lambda: self._servers_post("/api/pedido", body))
         if path == "/api/ext/next":
             from urllib.parse import unquote
             return self._json(200, {"job": browser.next_job(bid=bid, name=unquote(self.headers.get("X-Jarbas-Browser-Name") or ""),
@@ -725,7 +806,7 @@ class Handler(BaseHTTPRequestHandler):
         # lê o corpo sempre, senão as sobras viram o próximo pedido na mesma conexão
         length = int(self.headers.get("Content-Length") or 0)
         big = {"/api/ext/result", "/api/ext/pedido", "/api/pedido"}  # print vem da extensão ou do app
-        limit = 12 * 1024 * 1024 if self.path.split("?", 1)[0] in big else 16384
+        limit = 12 * 1024 * 1024 if self.path.split("?", 1)[0] in big else 256 * 1024 if self.path == "/api/missao" else 16384  # aprovar devolve o plano que a tela mostrava
         if length > limit:
             self.close_connection = True
             return self._json(413, {"error": i18n.t("Request too large.")})
@@ -736,7 +817,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/browser":
             return self._browser(raw)
         if path == "/api/artifacts/comment":
-            return self._artifact_comment(raw)
+            return self._uma_vez(path, lambda: self._artifact_comment(raw))
         if path == "/api/artifacts/share":
             return self._artifact_share(raw)
         if path not in {"/api/answer", "/api/push/subscribe", "/api/push/test", "/api/scope", "/api/ajustes", "/api/regras", "/api/reevaluate", "/api/goal", "/api/auto", "/api/deperto",
@@ -746,6 +827,31 @@ class Handler(BaseHTTPRequestHandler):
         ok, why = self._may_answer()
         if not ok:
             return self._json(403, {"error": i18n.t("Refused: {why}.", why=why)})
+        return self._uma_vez(path, lambda: self._atende(path, raw))
+
+    _pedido = None  # o Future do pedido com id que esta conexão está atendendo
+
+    def _uma_vez(self, path, atende):
+        """O app manda um id em cada pedido (X-Pedido) e há quantos ms foi a 1ª tentativa (X-Desde)."""
+        pid = str(self.headers.get("X-Pedido") or "")[:64]
+        if not pid or path in SO_LEITURA:
+            return atende()
+        meu, fut = _pedido_unico(path + pid)
+        if not meu:
+            return self._json(*fut.result())
+        desde = str(self.headers.get("X-Desde") or "")
+        if desde.isdigit() and int(desde) > max(100, (time.monotonic() - _NO_AR - .3) * 1000):  # a primeira tentativa foi no Jarbas de antes do reinício: não dá para saber se ela entrou
+            fut.set_result((409, {"error": i18n.t("Jarbas restarted in the middle of this. Check whether it was already sent before sending again.")}))
+            return self._json(*fut.result())
+        self._pedido = fut
+        try:
+            return atende()
+        finally:
+            self._pedido = None
+            if not fut.done():
+                fut.set_result((500, {"error": i18n.t("It failed halfway and I cannot tell whether it went in. Check before sending again.")}))
+
+    def _atende(self, path, raw):
         try:
             body = json.loads(raw or b"{}")
         except ValueError:
@@ -773,7 +879,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._missao(body)
         if path == "/api/ajustes":  # {"reset": true} | {chave: valor, ...}
             try:
-                out = ajustes.reset() if body.get("reset") is True else ajustes.update(body)
+                out = ajustes.reset() if body.get("reset") is True else ajustes.update(body, da_tela=True)
             except ValueError as exc:
                 return self._json(400, {"error": str(exc)})
             missao.licencas_mudaram()
@@ -803,19 +909,23 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(200, {"ok": True})
 
     def _missao(self, body):
-        """Modo Autônomo: {acao: "criar", pedido, projeto, teto?} | {acao: "dizer", id, texto} | {acao: "licenca", id, licenca, resposta: uma|missao|sempre|nao}
+        """Modo Autônomo: {acao: "criar", pedido, projeto, teto?, sessao?: assume essa sessão} | {acao: "dizer", id, texto} | {acao: "licenca", id, licenca, resposta: uma|missao|sempre|nao}
         | {acao: aprovar|tentar|pausar|push|cancelar, id}."""
         mid, acao = str(body.get("id") or ""), body.get("acao")
         simple = {"aprovar": missao.aprovar, "tentar": missao.tentar, "pausar": missao.pausar, "push": missao.push, "cancelar": missao.cancelar}
         try:
             if acao == "criar":
-                m = missao.criar(body.get("pedido"), body.get("projeto"), body.get("teto"))
+                sid = body.get("sessao")
+                sessao = next((a for a in _agents(fresh=True) if a.get("sessionId") == sid), None) if sid else None
+                if sid and not sessao:
+                    raise missao.Fora(i18n.t("That session is no longer open."))
+                m = missao.criar(body.get("pedido"), body.get("projeto"), body.get("teto"), sessao and {"sessionId": sid, "name": str(sessao.get("name") or sid[:8]), "cwd": sessao["cwd"], "status": sessao.get("status")})
             elif acao == "dizer":
                 m = missao.dizer(mid, body.get("texto"), body.get("duvida"))
             elif acao == "licenca":
                 m = missao.licenca(mid, body.get("licenca"), body.get("resposta"))
             elif acao in simple:
-                m = simple[acao](mid)
+                m = simple[acao](mid, body.get("visto")) if acao in {"aprovar", "push"} else simple[acao](mid)
             else:
                 raise missao.Fora(i18n.t("Unknown action."))
         except missao.Fora as exc:
@@ -1069,8 +1179,9 @@ class Handler(BaseHTTPRequestHandler):
         """/api/goal {sessionId, text} | {sessionId, keep}; /api/auto {sessionId, on} | {sessionId, since, cancel}."""
         sid = body.get("sessionId")
         if path == "/api/auto" and body.get("cancel"):
-            if not decide.cancel(sid, body.get("since"), assumiu=bool(body.get("assumiu"))):
-                return self._json(409, {"error": i18n.t("There was no answer marked for that question.")})
+            foi = decide.cancel(sid, body.get("since"), assumiu=bool(body.get("assumiu")))
+            if not foi:
+                return self._json(409, {"error": i18n.t("Too late: I was already sending it.") if foi is None else i18n.t("There was no answer marked for that question.")})
             _refresh_now.set()
             return self._json(200, {"ok": True})
         if path == "/api/deperto" and body.get("parar"):  # parar vale mesmo com a sessão já fechada
@@ -1085,6 +1196,8 @@ class Handler(BaseHTTPRequestHandler):
                 e = deperto.start(agent, body.get("minutos"), body.get("instrucao") or "", body.get("fim"))
             except (ValueError, TypeError) as exc:
                 return self._json(400, {"error": str(exc) if isinstance(exc, ValueError) else i18n.t("Invalid request.")})
+            goals.hide_card(agent, "")  # De perto de novo: o card dispensado antes não cala o próximo passo nem os pedidos do fim
+            goals.hide_close(agent, "")
             if str(body.get("alvo") or "").strip():  # "escrever outro": vira o objetivo da sessão
                 goals.edit(agent, str(body["alvo"]))
             _refresh_now.set()
@@ -1098,6 +1211,10 @@ class Handler(BaseHTTPRequestHandler):
             _drop_pending(lambda p: p["sessionId"] == agent["sessionId"] and p.get("since") == body.get("hideCard"))
         elif "hideClose" in body:
             goals.hide_close(agent, str(body.get("hideClose") or ""))
+            with _cond:  # e a parada de agora: a resposta já a caminho e a insistência do loop não olham o objetivo
+                since = next((p.get("since") for p in _snapshot.get("pending", []) if p["sessionId"] == agent["sessionId"] and p.get("source") == "fechamento"), None)
+            if since:
+                goals.hide_card(agent, since)
             _drop_pending(lambda p: p["sessionId"] == agent["sessionId"] and p.get("source") == "fechamento")
         else:
             goals.edit(agent, str(body.get("text") or ""))

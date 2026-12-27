@@ -138,7 +138,7 @@ async function save(direct) {
   const ok = await call(f.id ? { id: f.id, ...body, ...(direct ? { sombra: false } : {}) } : { ...body, sombra: !direct, ...(f.sugestao ? { sugestao: f.sugestao } : {}) })
   saving.value = false
   if (ok && f.sugestao && !f.id) gone.value = new Set(gone.value).add(f.sugestao) // veio de "Editar" numa sugestão: sai da lista na hora
-  if (ok) form.value = null
+  if (ok && form.value === f) form.value = null // você já abriu outra: o texto dela fica
 }
 async function toggle(r) {
   want.value = { ...want.value, [r.id]: !r.ligada }
@@ -166,7 +166,7 @@ const canSave = computed(() => form.value && form.value.quando.trim() && form.va
   <div class="rl" :class="{ 'rl-session': session }">
     <p v-if="!session" class="rl-intro">{{ t('Tell Jarbas how to act, the way you would say it. Applies to all sessions, one project or one session. It starts in shadow: Jarbas only notes what it would do until it gets it right {n} times, the same as you.', { n: PROMOTE }) }}</p>
 
-    <form v-if="form" ref="formEl" class="rl-form" @submit.prevent="save(false)">
+    <form v-if="form" ref="formEl" class="rl-form" :inert="saving || (thinking && form.understood)" @submit.prevent="save(false)">
       <textarea v-model="form.texto" rows="3" maxlength="600" :aria-label="form.id ? t('Rule') : t('New rule')"
                 :placeholder="t('E.g.: Whenever the session brings “Findings”, check whether they are errors that can be fixed; if so, fix and test.')"
                 @keydown.meta.enter.prevent="understand"></textarea>

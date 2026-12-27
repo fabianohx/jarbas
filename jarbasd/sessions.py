@@ -45,6 +45,14 @@ def _only_shells(agent):
     return s.get("status") == "shell" and s.get("sessionId") == agent.get("sessionId")
 
 
+def do_pid(pid):
+    """A sessão desse processo do Claude Code, ou None."""
+    try:
+        return json.loads((STATUS_DIR / f"{int(pid)}.json").read_text(encoding="utf-8")).get("sessionId")
+    except (OSError, ValueError):
+        return None
+
+
 def transcript_path(session_id):
     matches = list(PROJECTS_DIR.glob(f"*/{session_id}.jsonl"))
     return max(matches, key=lambda p: p.stat().st_mtime) if matches else None
@@ -200,6 +208,18 @@ def _read_turn(path, tail):
             "artifact": artifact, "startedAt": started, "tool": tool}
 
 
+def digitado(e):
+    """O que você digitou nesta entrada da conversa, ou "" (aviso, agente, resultado de ferramenta)."""
+    a = e.get("attachment") or {}
+    if _is_real_prompt(e):
+        text = _prompt_text(e)
+    elif a.get("type") == "queued_command" and (a.get("origin") or {}).get("kind") == "human" and not e.get("isSidechain"):
+        text = _prompt_text({"message": {"content": a.get("prompt") or ""}})
+    else:
+        return ""
+    return "" if not text or NAO_DIGITADO.match(text) or text.startswith("[Request interrupted") or from_agent(text) else text
+
+
 def prompts_since(session_id, since):
     """Tudo o que foi digitado na sessão depois de `since`, em ordem: [(quando, texto)]. Inclui o que ela recebeu no meio de um turno,
     que o Claude Code grava como anexo e não como mensagem."""
@@ -212,20 +232,7 @@ def prompts_since(session_id, since):
         if (entries and entries[0]["timestamp"] <= since) or tail >= PROMPTS_MAX or tail >= os.path.getsize(path):
             break
         tail *= 4
-    out = []
-    for e in entries:
-        a = e.get("attachment") or {}
-        if e["timestamp"] <= since:
-            continue
-        if _is_real_prompt(e):
-            text = _prompt_text(e)
-        elif a.get("type") == "queued_command" and (a.get("origin") or {}).get("kind") == "human" and not e.get("isSidechain"):
-            text = _prompt_text({"message": {"content": a.get("prompt") or ""}})
-        else:
-            continue
-        if text and not NAO_DIGITADO.match(text) and not text.startswith("[Request interrupted") and not from_agent(text):
-            out.append((e["timestamp"], text))
-    return out
+    return [(e["timestamp"], text) for e in entries if e["timestamp"] > since and (text := digitado(e))]
 
 
 def turn_since(turn):

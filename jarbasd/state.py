@@ -331,9 +331,12 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
     turns = {a["sessionId"]: read_fn(a["sessionId"]) or {} for a in agents}
     sigs = {a["sessionId"]: signals_fn(a) for a in agents if where[a["sessionId"]] == "atua"}
 
+    suas = {}  # o objetivo que você escreveu, como foi para a leitura
+
     def context(a):  # o objetivo fixo (editado ou /goal), o recap e os últimos pedidos
         sig = sigs.get(a["sessionId"]) or {}
         text, source = goals_mod.anchor(a, sig)
+        suas[a["sessionId"]] = text if source == "voce" else ""
         mine = regras_mod.for_agent(a, projects[a["sessionId"]], rules)
         return {"goal": text, "source": source, "recap": sig.get("recap", ""), "prompts": sig.get("prompts", []),
                 "rules": [{"id": x["id"], "quando": x["quando"], "faca": x["faca"], **({"nome": x.get("nome"), "agente": True, "proposito": (x.get("proposito") or "")[:160]} if x.get("agente") else {})}
@@ -470,6 +473,8 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
     hidden = goals_mod.hidden_cards()  # "Dispensar": o card some até a sessão parar de novo
     pending = [p for p in pending if not p.get("since") or hidden.get(p["sessionId"]) != p["since"]]
     for p in pending:  # o app só liga os botões onde o envio vai passar
+        if p["sessionId"] in suas:
+            p["metaSua"] = suas[p["sessionId"]]  # trocou depois da leitura: o passo é velho (decide._vale)
         p["canSend"] = bool(p.get("answerable"))  # só sessões no escopo chegam aqui
         for o in p.get("options") or []:  # o app pede segundo clique nas arriscadas
             o["risk"] = decide_mod.risk_of(f"{o.get('label', '')} {o.get('effect', '')}")

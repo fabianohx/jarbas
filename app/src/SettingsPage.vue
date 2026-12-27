@@ -1,7 +1,10 @@
+<script>
+const want = ref({}) // mudança enviada e ainda não confirmada pelo retrato novo; de módulo: sair de Ajustes no meio não perde o que está indo
+</script>
 <script setup>
 // Ajustes: tudo o que o Jarbas faz sozinho, para todas as sessões. Cada mudança salva na hora (~/.jarbas/ajustes.json).
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { post } from './api.js'
+import { post, recemTrocado } from './api.js'
 import RulesPanel from './RulesPanel.vue'
 import { LANGS, idioma, setIdioma, t } from './i18n.js'
 
@@ -37,7 +40,6 @@ const NUM = {
   compact: [10, 95, 5, '%'], circulo: [2, 20, 1, '×'], resumoHora: [0, 23, 1, 'h'],
 }
 
-const want = ref({}) // mudança enviada e ainda não confirmada pelo retrato novo
 const v = computed(() => ({ ...(props.ajustes ?? {}), ...want.value }))
 const msg = ref('')
 const resetAsk = ref(false)
@@ -54,7 +56,7 @@ watch(() => props.ajustes, (a) => {
   const left = {}
   for (const [k, x] of Object.entries(want.value)) if (JSON.stringify(a[k]) !== JSON.stringify(x)) left[k] = x
   want.value = left
-})
+}, { immediate: true })
 
 async function save(changes) {
   if (!props.canAnswer) return
@@ -62,9 +64,12 @@ async function save(changes) {
   want.value = { ...want.value, ...changes }
   try {
     await post('/api/ajustes', changes)
+    setTimeout(() => { // já valeu: daqui em diante manda o retrato, que pode ter mudado noutro aparelho
+      want.value = Object.fromEntries(Object.entries(want.value).filter(([k, x]) => !(k in changes) || x !== changes[k]))
+    }, 10000)
   } catch (e) {
     const rest = { ...want.value }
-    for (const k of Object.keys(changes)) delete rest[k]
+    for (const k of Object.keys(changes)) if (rest[k] === changes[k]) delete rest[k] // a mudança seguinte na mesma chave ainda está indo
     want.value = rest
     msg.value = e.message
   }
@@ -97,7 +102,7 @@ function typedWait(i, e) {
 }
 // Autônomo: as skills que a missão leva, por tipo de tarefa
 const TIPOS = [['funcionalidade', 'New feature'], ['correcao', 'Bug fix'], ['tela', 'Screen'], ['pesquisa', 'Research'], ['outro', 'Anything else']]
-const LIVRE = { srv: 'Restart servers', npm: 'Install global npm packages', docker: 'Start and stop Docker containers' }
+const LIVRE = { srv: 'Restart servers', npm: 'Install global npm packages', docker: 'Start and stop Docker containers', commit: 'Commit' }
 const livres = computed(() => Object.entries(v.value.missaoLivre || {}).flatMap(([proj, tipos]) => tipos.map((tipo) => ({ proj, tipo, nome: proj.split('/').pop() }))))
 const tirar = (l) => save({ missaoLivre: { ...v.value.missaoLivre, [l.proj]: v.value.missaoLivre[l.proj].filter((x) => x !== l.tipo) } })
 const skills = ref([])
@@ -113,6 +118,7 @@ const cota = computed(() => cotaDraft.value ?? v.value.cota ?? 80)
 const weekly = computed(() => props.quota?.weekly ?? null)
 const holding = computed(() => weekly.value !== null && weekly.value >= cota.value)
 const raiseTo = computed(() => (weekly.value === null || weekly.value >= 100 ? null : Math.min(100, Math.max(95, Math.ceil((weekly.value + 1) / 5) * 5))))
+const outroLimite = recemTrocado(raiseTo)
 function cotaDone() {
   if (cotaDraft.value !== null && cotaDraft.value !== v.value.cota) save({ cota: cotaDraft.value })
   cotaDraft.value = null
@@ -180,7 +186,7 @@ const PUSH_NOTE = {
         <template v-else>
           <div v-if="holding" class="aj-alert" role="status">
             <p v-html="t('Weekly quota at <b>{weekly}%</b>. Above the <b>{cota}%</b> limit, Jarbas holds back what it would do on its own.', { weekly, cota })"></p>
-            <button v-if="raiseTo && raiseTo > cota" type="button" class="btn rec" :disabled="!canAnswer" @click="save({ cota: raiseTo })">{{ t('Raise limit to {n}%', { n: raiseTo }) }}</button>
+            <button v-if="raiseTo && raiseTo > cota" type="button" class="btn rec" :disabled="!canAnswer || outroLimite" @click="save({ cota: raiseTo })">{{ t('Raise limit to {n}%', { n: raiseTo }) }}</button>
           </div>
 
           <section id="aj-ins" aria-labelledby="aj-h-ins">

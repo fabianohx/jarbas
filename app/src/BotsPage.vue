@@ -113,7 +113,7 @@ async function setMode(b, m) {
   if (!props.canAnswer || modeOf(b) === m) return
   want.value = { ...want.value, [b.id]: m }
   const ok = await call(m === 'off' ? { id: b.id, ligada: false } : { id: b.id, ligada: true, sombra: m === 'sombra' })
-  if (!ok) {
+  if (!ok && want.value[b.id] === m) { // outra mudança já pode estar indo
     const rest = { ...want.value }
     delete rest[b.id]
     want.value = rest
@@ -212,12 +212,12 @@ async function saveCase() {
   busy.value = 'case'
   const ok = await call(editing.value === 'novo' ? { bot: bot.value.id, quando: c.quando, faca: c.faca } : { id: editing.value, quando: c.quando, faca: c.faca })
   busy.value = ''
-  if (ok) editing.value = null
+  if (ok && cform.value === c) editing.value = null // você já abriu outro caso: o texto dele fica
 }
 async function removeCase(r) {
   if (delCase.value !== r.id) return (delCase.value = r.id)
   delCase.value = ''
-  if (await call({ id: r.id, apagar: true })) editing.value = null
+  if ((await call({ id: r.id, apagar: true })) && editing.value === r.id) editing.value = null
 }
 const ownShadow = (r) => bot.value && modeOf(bot.value) === 'age' && r.sombra
 function caseStat(r) {
@@ -274,9 +274,10 @@ async function makeDraft() {
   if (!para.value.trim() || busy.value) return
   busy.value = 'draft'
   msg.value = ''
+  const antes = JSON.stringify(draft.value)
   try {
     const d = (await post('/api/regras', { rascunhoBot: para.value })).bot
-    draft.value = { ...d, assumir: withFrom(d.assumir) }
+    if (JSON.stringify(draft.value) === antes) draft.value = { ...d, assumir: withFrom(d.assumir) } // começou a escrever na mão enquanto a IA montava: vale o seu
   } catch (e) {
     msg.value = e.message
   }
@@ -351,7 +352,7 @@ function outcome(x) {
         <template v-if="k === 'age' || items.length || (k === 'off' && factory.some((f) => !f.on))">
           <h3 class="bt-g">{{ label }} <span class="mono">{{ items.length + factory.filter((f) => (k === 'age' ? f.on : k === 'off' && !f.on)).length }}</span></h3>
           <div class="bt-list" :class="{ dim: k === 'off' }">
-            <div v-for="b in items" :key="b.id" class="bt-row bt-link" @click="emit('open', b.id)">
+            <div v-for="b in items" :key="b.id" class="bt-row bt-link" data-toque @click="emit('open', b.id)">
               <span class="bt-who"><button type="button" class="bt-nm" @click.stop="emit('open', b.id)">{{ at(b) }}</button><span>{{ b.titulo }}</span></span>
               <span class="bt-tag mono">{{ tag(b) }}<b v-if="usoOf(b)" class="bt-pct">{{ pct(usoOf(b).pct) }}</b></span>
               <ul class="bt-what bt-cases"><li v-for="r in casesOf(b)" :key="r.id">{{ r.quando }}</li></ul>
@@ -410,7 +411,7 @@ function outcome(x) {
       </div>
       <p v-if="msg" class="mono note err" role="alert">{{ msg }}</p>
 
-      <div v-if="draft" class="bt-draft">
+      <div v-if="draft" class="bt-draft" :inert="busy === 'create'">
         <div class="bt-dtop">
           <label class="bt-at bt-dat"><span aria-hidden="true">@</span><input v-model="draft.nome" maxlength="24" :placeholder="t('Name')" :aria-label="t('Bot name')" autocapitalize="off" autocorrect="off" spellcheck="false" /></label>
           <input v-model="draft.titulo" class="bt-title" maxlength="40" :placeholder="t('What it does, in a few words')" :aria-label="t('Task')" />
@@ -419,7 +420,7 @@ function outcome(x) {
         <label class="bt-f"><span class="bt-k">{{ t('What it is for') }}</span>
           <textarea v-model="draft.proposito" rows="2" maxlength="400"></textarea></label>
         <div class="bt-f"><span class="bt-k">{{ t('Cases') }}</span>
-          <div v-for="(c, i) in draft.casos" :key="i" class="bt-case bt-dcase">
+          <div v-for="(c, i) in draft.casos" :key="c" class="bt-case bt-dcase">
             <label class="bt-cq"><span>{{ t('When') }}</span><textarea v-model="c.quando" rows="1" maxlength="200" :aria-label="t('When')"></textarea></label>
             <textarea v-model="c.faca" rows="2" maxlength="400" :aria-label="t('What it does')"></textarea>
             <button type="button" class="bt-lx" :aria-label="t('Remove case')" @click="draft.casos.splice(i, 1)">×</button>
@@ -465,7 +466,7 @@ function outcome(x) {
             <small>{{ t('Jarbas reads this to pick the bot, and it goes into the bot’s prompt.') }}</small></label>
           <div class="bt-f"><span class="bt-k">{{ t('Cases') }} <span class="mono bt-n">{{ cases.length }}</span></span>
             <div class="bt-cases-l">
-              <div v-for="r in cases" :key="r.id" class="bt-case">
+              <div v-for="r in cases" :key="r.id" class="bt-case" :inert="busy === 'case'">
                 <template v-if="editing === r.id">
                   <label class="bt-cq"><span>{{ t('When') }}</span><textarea v-model="cform.quando" rows="2" maxlength="200" :aria-label="t('When')"></textarea></label>
                   <textarea v-model="cform.faca" rows="3" maxlength="400" :aria-label="t('What it does')"></textarea>
@@ -488,7 +489,7 @@ function outcome(x) {
                   </span>
                 </template>
               </div>
-              <div v-if="editing === 'novo'" class="bt-case">
+              <div v-if="editing === 'novo'" class="bt-case" :inert="busy === 'case'">
                 <label class="bt-cq"><span>{{ t('When') }}</span><textarea v-model="cform.quando" rows="2" maxlength="200" :aria-label="t('When')" :placeholder="t('E.g.: the session asks whether it can commit')"></textarea></label>
                 <textarea v-model="cform.faca" rows="3" maxlength="400" :aria-label="t('What it does')" :placeholder="t('E.g.: Read the diff, run the tests and say what is broken before the commit.')"></textarea>
                 <span class="bt-cft">
@@ -560,7 +561,7 @@ function outcome(x) {
       <p v-if="msg" class="mono note err" role="alert">{{ msg }}</p>
       <div class="bt-save">
         <button type="button" class="btn rec" :disabled="!canSave || !canAnswer" @click="save">{{ busy === 'save' ? t('Saving…') : t('Save') }}</button>
-        <button v-if="changed" type="button" class="btn text" @click="fill">{{ t('Undo changes') }}</button>
+        <button v-if="changed" type="button" class="btn text" :disabled="busy === 'save'" @click="fill">{{ t('Undo changes') }}</button>
         <span class="rl-grow"></span>
         <button type="button" class="btn text bt-del" :disabled="!canAnswer" @click="remove">{{ delAsk ? t('Really delete?') : t('Delete') }}</button>
       </div>

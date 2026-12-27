@@ -169,10 +169,16 @@ def notify_new(pending, sender=None):
         sent = sent or []
         new = [p for p, k in zip(pending, keys) if k not in sent and p.get("question")]
         SENT.parent.mkdir(parents=True, exist_ok=True)
-        SENT.write_text(json.dumps((sent + [k for p, k in zip(pending, keys) if k not in sent])[-500:]))
+        _grava_sent(sent + [k for p, k in zip(pending, keys) if k not in sent])
     if first:
         return []
     return [(p, sender(message_for(p))) for p in new]
+
+
+def _grava_sent(keys):
+    tmp = SENT.with_suffix(".tmp")  # cortado no meio, pareceria a 1ª vez e a pergunta nova sairia sem aviso
+    tmp.write_text(json.dumps(keys[-500:]))
+    tmp.replace(SENT)
 
 
 def mark_seen(keys):
@@ -180,4 +186,4 @@ def mark_seen(keys):
     with _lock:
         sent = _sent() or []
         SENT.parent.mkdir(parents=True, exist_ok=True)
-        SENT.write_text(json.dumps((sent + [k for k in keys if k not in sent])[-500:]))
+        _grava_sent(sent + [k for k in keys if k not in sent])

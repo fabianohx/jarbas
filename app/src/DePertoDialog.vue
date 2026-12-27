@@ -59,17 +59,18 @@ function step(which, d) {
 async function start() {
   if (!canStart.value) return
   busy.value = 'start'
+  const [minutos, hora] = [tempo.value, ate.value] // o que foi enviado, mesmo que a escolha mude durante a espera
   err.value = ''
   try {
     await post('/api/deperto', {
       sessionId: props.session.sessionId,
-      minutos: tempo.value || null,
+      minutos: minutos || null,
       alvo: alvo.value === 'outro' ? alvoText.value.trim() : '',
       instrucao: parada.value === 'minha' ? instrucao.value.trim() : '',
       fim: { testes: pedidos.value.testes, design: pedidos.value.design, clareza: pedidos.value.clareza,
         loop: pedidos.value.loop ? { limpos: limpos.value, max: maxC.value } : null },
     })
-    emit('done', on.value ? t('Saved. Jarbas keeps watching closely.') : tempo.value ? t('Watching closely until {time}.', { time: ate.value }) : t('Watching closely until done.'))
+    emit('done', on.value ? t('Saved. Jarbas keeps watching closely.') : minutos ? t('Watching closely until {time}.', { time: hora }) : t('Watching closely until done.'))
   } catch (e) {
     err.value = e.message
   } finally {
@@ -91,15 +92,16 @@ async function stop() {
 }
 
 const box = ref(null)
-const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); emit('close') } } // preventDefault: não fecha também a sessão de trás
+const fecha = () => { if (!busy.value) emit('close') } // no meio do envio, fechar pareceria desistir
+const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); fecha() } } // preventDefault: não fecha também a sessão de trás
 onMounted(() => { document.addEventListener('keydown', onKey); nextTick(() => box.value?.querySelector('.dp-seg [aria-pressed="true"]')?.focus()) })
 onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 </script>
 
 <template>
   <div class="dp-wrap">
-    <div class="dp-scrim" aria-hidden="true" @click="emit('close')"></div>
-    <section ref="box" class="dp" role="dialog" aria-modal="true" aria-labelledby="dp-t">
+    <div class="dp-scrim" aria-hidden="true" @click="fecha"></div>
+    <section ref="box" class="dp" :inert="!!busy" role="dialog" aria-modal="true" aria-labelledby="dp-t">
       <header class="dp-top">
         <div>
           <h2 id="dp-t" class="dp-title">{{ on ? t('Adjust watching closely') : t('Watch closely') }}</h2>

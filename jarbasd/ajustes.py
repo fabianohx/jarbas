@@ -27,7 +27,7 @@ SPEC = {
     "resumoHora": (18, 0, 23),        # hora do resumo do dia
     "artefatos": (False, None, None), # mockups das sessões vão para o Jarbas (/a/<id>); desligado, para o Claude Artifacts
     "missaoSkills": ({"funcionalidade": ["brainstorming"], "correcao": ["diagnosing-bugs"], "tela": [], "pesquisa": [], "outro": []}, 5, None),  # skills que a missão usa, por tipo de tarefa (até 5)
-    "missaoLivre": ({}, ("srv", "npm", "docker"), None),  # licenças que você deu "sempre", por projeto (raiz do repositório): {projeto: [tipos]}
+    "missaoLivre": ({}, ("srv", "npm", "docker", "commit"), None),  # licenças que você deu "sempre", por projeto (raiz do repositório): {projeto: [tipos]}
     "idioma": ("auto", ("auto", "en", "pt-BR"), None),  # auto: o idioma do navegador que abriu o app
 }
 DEFAULTS = {k: v[0] for k, v in SPEC.items()}
@@ -96,8 +96,9 @@ def _save(data):
     _cache["mtime"] = None
 
 
-def update(changes):
-    """Grava as mudanças ({chave: valor}); ValueError na primeira chave ou valor inválido, sem gravar nada."""
+def update(changes, da_tela=False):
+    """Grava as mudanças ({chave: valor}); ValueError na primeira chave ou valor inválido, sem gravar nada.
+    da_tela: Ajustes só TIRA licença "sempre" (quem dá é a missão): uma tela atrasada não devolve a que você já tirou."""
     from . import i18n  # tardio: i18n importa ajustes
     if not isinstance(changes, dict) or not changes:
         raise ValueError(i18n.t("No setting to change."))
@@ -112,7 +113,11 @@ def update(changes):
                              else i18n.t("Value out of range for {key}.", key=k))
         clean[k] = ok
     with _lock:
-        data = {**_read(), **clean}
+        atual = _read()
+        if da_tela and "missaoLivre" in clean:
+            tem = atual.get("missaoLivre") or {}
+            clean["missaoLivre"] = {p: so for p, ts in clean["missaoLivre"].items() if (so := [t for t in ts if t in tem.get(p, [])])}
+        data = {**atual, **clean}
         _save({k: v for k, v in data.items() if v != DEFAULTS[k]})
     return load()
 

@@ -52,6 +52,20 @@ class DePertoTest(unittest.TestCase):
         self.assertEqual((e["respostas"], e["inicio"]), (1, NOW.isoformat()))
         self.assertEqual([x["txt"] for x in e["log"]], ["Começou: 1 h", "x", "Ajustado: 2 h"])
 
+    def test_ajustar_so_o_tempo_nao_refaz_o_fim_e_pedido_novo_do_fim_sai(self):
+        deperto.start(AGENT, 60, fim=FIM, now=NOW)
+        deperto.note("dp1", "x", kind="fim", now=NOW)
+        deperto.note("dp1", "x", kind="loop", visto=2, now=NOW)
+        deperto.note("dp1", "x", kind="loopok", now=NOW)
+        e = deperto.start(AGENT, 120, fim=FIM, now=NOW)
+        self.assertEqual((e["loopRodadas"], e["loopVisto"], e["loopFim"], bool(e["enviado"])), (1, 2, "loopok", True))
+        e = deperto.start(AGENT, 120, fim={"clareza": True}, now=NOW)
+        self.assertEqual((e.get("loopFim"), e["enviado"]), (None, None))
+        deperto.note("dp1", "x", kind="fim", now=NOW, fim=deperto._fim(FIM))  # os antigos ainda estavam sendo digitados
+        self.assertIsNone(deperto.get("dp1", NOW)["enviado"])
+        deperto.note("dp1", "x", kind="fim", now=NOW, fim=e["fim"])
+        self.assertTrue(deperto.get("dp1", NOW)["enviado"])
+
     def test_recusa_instrucao_perigosa_e_tempo_invalido(self):
         with self.assertRaises(ValueError):
             deperto.start(AGENT, 60, instrucao="Quando acabar, faz o commit e o push", now=NOW)

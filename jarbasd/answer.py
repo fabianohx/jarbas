@@ -1,6 +1,7 @@
 """Responder uma sessão pelo app, conferindo tudo de novo na hora de digitar."""
 import json
 import re
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -22,7 +23,7 @@ class Refused(Exception):
         self.code = code
 
 
-AGAIN = {"digitando", "caixa", "terminal"}  # passageiros: tentar de novo depois não digita em dobro
+AGAIN = {"digitando", "caixa", "terminal", "vazia"}  # passageiros: tentar de novo depois não digita em dobro
 
 
 def clean(text, slash=False):
@@ -156,9 +157,25 @@ def _type_dialog(target, dialog):
     return "; ".join(", ".join([o["label"] for o in p] + ([t] if t else [])) for _, p, t in dialog)
 
 
+def _tenta(fn):
+    """O terminal ou o transcript não respondeu (tempo esgotado, painel fechado): None em vez de derrubar o envio no meio."""
+    try:
+        return fn()
+    except Exception as exc:  # noqa: BLE001
+        print(f"jarbasd: falha durante o envio: {exc}", file=sys.stderr, flush=True)
+        return None
+
+
 def _junto(text):
     """Sem espaço nenhum: a caixa parte ao meio a palavra que não cabe na linha (um endereço, um caminho), e nada mais bateria."""
     return "".join((text or "").split())
+
+
+def chegou(sid, desde, texto):
+    """A sessão recebeu este texto depois de `desde`? Quem diz é o transcript, tenha o Enter sido do Jarbas ou seu."""
+    palavras = (texto or "").split()
+    inteiras = re.compile(r"(?<!\w)" + r"\s*".join(map(re.escape, palavras)) + r"(?!\w)")  # "botão 2" não é "botão 20"
+    return any(_junto(texto) == _junto(d) or (len(palavras) > 1 and inteiras.search(d or "")) for _, d in sessions.prompts_since(sid, desde))  # uma palavra só ("Sim") vale sozinha: solta, ela aparece em qualquer resposta
 
 
 def _wait(cond, seconds=10.0, step=0.4):
@@ -173,6 +190,7 @@ def _wait(cond, seconds=10.0, step=0.4):
 def send(item, agent, label=None, text=None, auto=False, slash=False, answers=None, missao=False):
     """item: a pendência como o app mostrou; agent: a linha atual do `claude agents`. auto: quem digita é o Jarbas.
     missao: a sessão é de uma missão do modo Autônomo e quem digita é o gerente dela; o nível da sessão não se aplica.
+    item["vale"]: função conferida já com a vez de digitar na mão; False = você desligou, cancelou ou trocou enquanto esperava.
     answers: o diálogo de opções inteiro, [{labels, text}] por pergunta (várias perguntas, várias respostas ou escrita)."""
     sid, since, name = item["sessionId"], item.get("since"), item.get("name")
     entry = {"sessionId": sid, "name": name, "since": since, "label": label, "text": text, "ok": False, "auto": auto}
@@ -184,6 +202,8 @@ def send(item, agent, label=None, text=None, auto=False, slash=False, answers=No
                 raise Refused(i18n.t("Jarbas is off. Turn it on in “Acts on”, at the top."))
             if not missao and not scope.acts(agent):  # confere de novo na hora: o escopo pode ter mudado
                 raise Refused(i18n.t("Jarbas does not act on this session. Turn on its switch in Sessions."))
+            if item.get("vale") and not item["vale"]():
+                raise Refused(i18n.t("Something changed before the next try, so I did not send it."), "mudou")
             if auto and sessionview.typing(sid):
                 raise Refused(i18n.t("You are typing in this session from the app; Jarbas is waiting."), "digitando")
             if not item.get("answerable"):
@@ -233,21 +253,28 @@ def send(item, agent, label=None, text=None, auto=False, slash=False, answers=No
             else:
                 if terminal.input_box(vt) != "":
                     raise Refused(i18n.t("There is text in the terminal box. Answer there so they do not mix."), "caixa")
-                terminal.type_text(target, typed)
+                aceito = _tenta(lambda: (terminal.type_text(target, typed), True))  # daqui em diante nada escapa como exceção: quem chamou tentaria de novo e iria duas vezes
                 same = lambda: _junto(terminal.input_box(terminal.screen(target))) == _junto(typed)
-                if not _wait(same, 3):
-                    raise Refused(i18n.t("I typed it, but the terminal box did not show the right text. It stayed there without Enter: check the terminal."))
-                terminal.press(target, "enter")
+                vazia = lambda: _tenta(lambda: terminal.input_box(terminal.screen(target))) == ""
+                if not _wait(lambda: _tenta(same), 3) and not (vazia() and _wait(lambda: _tenta(same))):  # terminal lento: espera mais antes de dizer que não pegou
+                    if not aceito and vazia():  # não digitou e nenhum Enter foi dado: tentar de novo não dobra. Aceito, o texto ainda pode aparecer
+                        raise Refused(i18n.t("The terminal did not take the text. Nothing was sent."), "vazia")
+                    raise Refused(i18n.t("I typed it, but the terminal box did not show the right text. It stayed there without Enter: check the terminal."), "digitado")
+                _tenta(lambda: terminal.press(target, "enter"))  # pode falhar com o Enter já dado: quem diz se entrou é a sessão
                 if typed.startswith("/"):  # comando não vira pedido no transcript: basta a caixa esvaziar
-                    ok = _wait(lambda: not same())
+                    ok = _wait(lambda: _tenta(lambda: not same()))
                 else:
-                    ok = _wait(lambda: (sessions.read_turn(path) or {}).get("prompt") == typed)
+                    def entrou():
+                        t = sessions.read_turn(path) or {}
+                        return t.get("prompt") == typed and str(t.get("startedAt") or "") > str(since)  # o mesmo texto do pedido anterior não prova nada
+                    ok = _wait(lambda: _tenta(entrou))
             if not ok:
-                raise Refused(i18n.t("I typed it, but the session has not recorded the answer yet. Check the terminal."))
+                foi = item["source"] != "ask" and not typed.startswith("/") and vazia()  # o Enter pegou: só demora a registrar. Texto diferente na caixa (um @arquivo completado) ou tela sem resposta não é envio
+                raise Refused(i18n.t("I typed it, but the session has not recorded the answer yet. Check the terminal."), "enviado" if foi else "digitado")
             entry["ok"] = True
             return {"ok": True}
         except Refused as exc:
             entry["error"] = str(exc)
             raise
         finally:
-            _log(entry)
+            _tenta(lambda: _log(entry))  # o disco falhou só no diário: o texto já entrou, e um erro aqui faria mandar de novo
