@@ -50,6 +50,8 @@ async function api(path, body) {
 const hostOf = (u) => { try { return new URL(u).host.toLowerCase() } catch (e) { return '' } }
 
 async function load() {
+  S.off = !(await consented())
+  if (S.off) return render()
   try {
     await findJarbas()
     S.data = await api('/api/ext/servers')
@@ -60,6 +62,7 @@ async function load() {
   render()
 }
 async function refreshTab() {
+  if (!(await consented())) return
   const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true })
   S.tab = t || null
   render()
@@ -294,9 +297,11 @@ function checkRow(e) {
     h('span', { class: 'st ' + e.status }, ST[e.status] || e.status))
 }
 const waiting = () => ((S.data && S.data.acomp) || []).filter((e) => e.status !== 'ok' && e.status !== 'fechou')
+const OFF = () => [h('div', { class: 'empty' }, h('p', {}, t('Jarbas is off until you allow it to read pages.')), h('button', { type: 'button', class: 'btn p', onclick: askConsent }, t('See the notice and allow')))]
 function renderServers() {
   const cur = current()
   const out = []
+  if (S.off) return OFF()
   if (S.err) return [h('div', { class: 'msg err' }, S.err)]
   if (!S.data) return [h('div', { class: 'empty' }, t('Loading…'))]
   if (S.points.length) out.push(composer(cur))
@@ -326,6 +331,7 @@ function renderServers() {
   return out
 }
 function renderPedidos() {
+  if (S.off) return OFF()
   if (!S.data) return [h('div', { class: 'empty' }, t('Loading…'))]
   const out = []
   const acomp = S.data.acomp || []
@@ -378,5 +384,6 @@ document.addEventListener('paste', (e) => { // um print colado vira o "deveria f
   if (f) { e.preventDefault(); refFile(f) }
 })
 chrome.runtime.sendMessage({ jarbas: 'pick-last' }).then((last) => { if (last && last.shots && !S.points.length) addPoint(last) }).catch(() => {})
+chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.consent) { refreshTab(); load() } })
 refreshTab()
 load()

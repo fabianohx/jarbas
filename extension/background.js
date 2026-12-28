@@ -1951,6 +1951,7 @@ async function loop() {
   if (running) return
   running = true
   try {
+    if (!(await consented())) return // sem o seu "Permitir" (consent.html), nem procura o Jarbas
     await findJarbas()
     for (const end = Date.now() + 10 * 60 * 1000; Date.now() < end && !draining;) { // ~10 min (por tempo: a tela ao vivo gasta vários pedidos por segundo); o alarme recomeça
       if (active >= LANES) { await sleep(50); continue }
@@ -1971,7 +1972,8 @@ async function loop() {
 chrome.alarms.create('jarbas', { periodInMinutes: 0.5 })
 chrome.alarms.onAlarm.addListener(loop)
 chrome.runtime.onStartup.addListener(loop)
-chrome.runtime.onInstalled.addListener(loop)
+chrome.runtime.onInstalled.addListener(async () => { if (await consented()) loop(); else askConsent() })
+chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.consent) loop() })
 loop()
 
 
@@ -1979,7 +1981,9 @@ loop()
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {})
 const pick = { tab: null, last: null }
 
+const OFF = () => t('Jarbas is off until you allow it to read pages.')
 async function pickStart(tabId) {
+  if (!(await consented())) return { error: OFF() }
   pick.tab = tabId
   pick.last = null
   try {
@@ -2037,6 +2041,7 @@ async function vueFile(tabId, frameId, selector) {
   } catch (e) { return null }
 }
 async function shoot(tabId, desc, frameId) {
+  if (!(await consented())) throw new Error(OFF())
   const tab = await chrome.tabs.get(tabId)
   const off = await frameOffset(tabId, frameId, desc && desc.url)
   if (desc && !desc.vue) desc.vue = await vueFile(tabId, frameId, desc.selector)

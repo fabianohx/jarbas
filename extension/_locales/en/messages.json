@@ -1,6 +1,6 @@
 {
   "extDescription": {
-    "message": "Jarbas browser: opens, reads, clicks, measures and signs in to local screens (localhost) and, for Claude Code sessions, any site, in their own tabs and without touching your mouse."
+    "message": "Lets your Claude Code sessions open, read and click web pages in their own Chrome tabs. Requires the Jarbas app on your computer."
   },
   "actionTitle": {
     "message": "Jarbas: servers and fix requests (⌥⇧J)"

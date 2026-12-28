@@ -99,6 +99,22 @@ const PT = {
   "Cannot select in this tab (Chrome page, store or local file).": "Não dá para selecionar nesta aba (página do Chrome, loja ou arquivo local).",
   "Jarbas is using this tab": "Jarbas está usando esta aba",
   "Stop": "Parar",
+  "Jarbas will read pages in your Chrome": "O Jarbas vai ler páginas no seu Chrome",
+  "This is how your Claude Code sessions check screens and click for you. It only starts if you allow it.": "É assim que as sessões do Claude Code conferem telas e clicam por você. Só começa se você permitir.",
+  "Allow and turn on": "Permitir e ligar",
+  "Not now": "Agora não",
+  "Allowed. You can close this tab.": "Permitido. Pode fechar esta aba.",
+  "Privacy policy": "Política de privacidade",
+  "What it reads": "O que ele lê",
+  "Text, address, screenshots, console and network of the tabs in the Jarbas group. Of your other tabs, only the one you point at in the panel.": "Texto, endereço, prints, console e rede das abas do grupo Jarbas. Das suas outras abas, só a que você apontar no painel.",
+  "Where it goes": "Para onde vai",
+  "To the Jarbas program on this computer. The Claude Code session that asked receives the content and sends it to Anthropic, like the rest of the conversation.": "Para o programa Jarbas neste computador. A sessão do Claude Code que pediu recebe o conteúdo e o envia à Anthropic, como faz com o resto da conversa.",
+  "Passwords": "Senhas",
+  "It does not type passwords on websites. On local pages (localhost), it can sign in with the login you set up or the password saved in Chrome.": "Ele não digita senhas em sites. Em telas locais (localhost), pode entrar com o login que você configurou ou a senha salva no Chrome.",
+  "How to turn it off": "Como desligar",
+  "Remove the extension or close the Jarbas program. Without it, nothing leaves Chrome.": "Remova a extensão ou feche o programa Jarbas. Sem ele, nada sai do Chrome.",
+  "Jarbas is off until you allow it to read pages.": "O Jarbas fica desligado até você permitir que ele leia páginas.",
+  "See the notice and allow": "Ver o aviso e permitir",
 }
 
 function lang() { // o idioma da interface do Chrome
@@ -111,4 +127,13 @@ function t(en, params) {
   let s = lang() === 'pt-BR' && Object.hasOwn(PT, en) ? PT[en] : en
   if (params) s = s.replace(/\{(\w+)\}/g, (m, k) => (Object.hasOwn(params, k) ? String(params[k]) : m))
   return s
+}
+
+// o aviso de dados (consent.html): mudou o que a extensão lê ou para onde manda, suba o número e ela pergunta de novo
+const CONSENT = 1
+const consented = async () => (await chrome.storage.local.get('consent').catch(() => ({}))).consent === CONSENT
+async function askConsent() {
+  const url = chrome.runtime.getURL('consent.html')
+  const [open] = await chrome.tabs.query({ url })
+  if (open) { await chrome.tabs.update(open.id, { active: true }); await chrome.windows.update(open.windowId, { focused: true }) } else await chrome.tabs.create({ url })
 }
