@@ -234,6 +234,42 @@ class MissaoTest(unittest.TestCase):
         with self.assertRaises(missao.Fora):
             missao.push(mid)
 
+    def test_login_em_tela_local_o_jarbas_entra_sozinho(self):
+        url = "http://uso.projeto.localhost"
+        pede = {**gerente("chamar", "Você pode entrar com e-mail e senha?"), "login": url}
+        mid = self.rodando()
+        self.calls.clear()
+        srv = [{"name": "uso", "url": url, "dir": missao.get(mid)["pasta"]}]
+        entrar = mock.Mock(return_value="logou")
+        with mock.patch.object(missao.servers, "srv_list", lambda **k: srv), mock.patch.object(missao.login, "sign_in", entrar):
+            m, _ = self.para(mid, pede, "t1")
+            self.assertEqual((m["estado"], self.calls, entrar.call_args.args[0]["host"]), ("trabalhando", [], "uso.projeto.localhost"))
+            self.assertIn("uso.projeto.localhost", self.sent[-1])
+            self.assertNotIn("Andou.", [c["txt"] for c in m["conversa"]])  # o resumo diria que o login espera você
+            missao._change(mid, lambda x: x.update(licencas=[{"id": "a", "tipo": "srv", "o_que": "srv restart", "motivo": "", "resposta": ""}]))
+            self.assertEqual(self.para(mid, {**pede, "acao": "esperar"}, "t2")[0]["estado"], "trabalhando")  # licença pendente não segura o login
+            self.para(mid, pede, "t3")
+            m, _ = self.para(mid, pede, "t4")  # entrou 3 vezes e ela continua pedindo
+            self.assertEqual((m["estado"], entrar.call_count, len(self.calls)), ("voce", 3, 1))
+            missao.dizer(mid, "Tente de novo")
+            self.para(mid, [], "t4")
+            self.assertEqual(self.para(mid, pede, "t5")[0]["estado"], "trabalhando")
+            entrar.side_effect = missao.login.Failed("a extensão não está ligada")
+            m, _ = self.para(mid, pede, "t6")
+            self.assertEqual(m["estado"], "voce")
+            self.assertIn("a extensão não está ligada", self.calls[-1])
+
+    def test_login_que_nao_e_da_missao_fica_com_voce(self):
+        for url, ligado in (("https://app.exemplo.com", True), ("http://outro.localhost", True), ("http://uso.localhost", False)):
+            mid = self.rodando()
+            srv = [{"name": "uso", "url": "http://uso.localhost", "dir": missao.get(mid)["pasta"]}]
+            real = missao.ajustes.get
+            with self.subTest(url=url), mock.patch.object(missao.servers, "srv_list", lambda **k: srv), mock.patch.object(missao.login, "sign_in") as entrar, \
+                    mock.patch.object(missao.ajustes, "get", lambda k: ligado if k == "login" else real(k)):
+                m, _ = self.para(mid, {**gerente("chamar", "Pode entrar?"), "login": url}, "t1")
+                self.assertEqual((m["estado"], entrar.call_count), ("voce", 0))
+            missao.cancelar(mid)
+
     def recebe_apos(self, mid, n, got):
         """A fila entrega o seu pedido à sessão depois de n decisões do modelo nesta parada."""
         ask = mock.Mock(side_effect=got)
