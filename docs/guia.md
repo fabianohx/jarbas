@@ -365,7 +365,7 @@ Tools, by type:
 What the browser does not do:
 
 - It only opens `http` and `https` on regular sites. Never `chrome://`, `file://`, the Chrome Web Store or `user:password@host`.
-- It only acts on tabs of the "Jarbas" group, never yours. Auto login and the servers panel only open local pages (`localhost`, `127.0.0.1`, `*.localhost`).
+- It only acts on tabs of the "Jarbas" group, never yours. They close on their own when the session ends, when a validation cycle ends clean or after 30 min unused, with at most 5 per session. The one in front never closes. Auto login and the servers panel only open local pages (`localhost`, `127.0.0.1`, `*.localhost`).
 - It does not type in password fields. Login with a saved password only works on local pages.
 - It blocks downloads (they come back in `downloads`); it only downloads with `browser_click` and `download: true`, after asking you.
 - It does not upload a file that looks like a secret (`.env`, key, credential) in `browser_file_upload`.

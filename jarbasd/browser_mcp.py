@@ -30,7 +30,7 @@ INSTRUCTIONS = ("Navegador do Jarbas: controla abas do Chrome do usuário em qua
                 "login com senha salva só em telas locais. Iframes visíveis entram na leitura com refs fNeM (use como qualquer ref). "
                 "Download é bloqueado e vem em downloads; baixar só com browser_click download:true, depois de pedir ao usuário. "
                 "Subagentes em paralelo: dê a cada um um nome e peça browser_open com aba=<nome>, nunca new=true; a aba de outra sessão é só para ler, "
-                "e as abas da sessão fecham sozinhas quando ela termina. Com mais de um Chrome conectado: browser_list_browsers / browser_select_browser.")
+                "e as abas da sessão fecham sozinhas quando ela termina ou depois de 30 min sem uso. Terminou o teste? Feche a sua com browser_close. Com mais de um Chrome conectado: browser_list_browsers / browser_select_browser.")
 FIND = {"find": {"type": "string", "maxLength": 100, "description": "no lugar do ref: descrição curta ('botão Salvar', 'campo de busca') resolvida na hora pela busca local; empate recusa com os candidatos"}}
 TOOLS = [
     ("browser_tabs", "tabs", "Lista as abas do Jarbas (id, url, título e dono: esta sessão, livre, outra sessão ou tela ao vivo). create_if_empty=true abre uma aba em branco do grupo quando não há nenhuma.",

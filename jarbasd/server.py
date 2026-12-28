@@ -200,11 +200,17 @@ def _review():
 _faxina_lock = threading.Lock()
 
 
-def _faxina_abas():
-    """Fecha as abas do navegador das sessões que acabaram; uma por vez."""
+def _faxina_abas(snap):
+    """Fecha as abas do navegador que já não servem (sessão que acabou, ciclo que terminou bem, sem uso); uma por vez."""
     if not _faxina_lock.acquire(blocking=False):
         return
     try:
+        for s in snap.get("sessions") or []:
+            if s.get("cicloLimpo"):
+                browser.terminou(s["sessionId"], s.get("since"))
+        for m in missao.todas():
+            if m["estado"] == "pronta":
+                browser.terminou(m.get("sessionId"), m.get("pronta"))
         browser.faxina()
     except browser.Failed as exc:
         print(f"faxina das abas: {exc}", file=sys.stderr)
@@ -268,7 +274,7 @@ def _refresh_forever():
                 summary.mark()
                 threading.Thread(target=push.send_all, args=({"title": i18n.t("Daily summary"), "body": summary.text(snap), "tag": "resumo", "url": "/"},),
                                  daemon=True).start()
-            threading.Thread(target=_faxina_abas, daemon=True).start()
+            threading.Thread(target=_faxina_abas, args=(snap,), daemon=True).start()
             uso.refresh(on_done=_refresh_now.set)  # quanto da semana é de cada bot
             quota_now = snap.get("quota") or {}
             if decide.quota_crossed(quota_now):
@@ -791,6 +797,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": i18n.t("Invalid request.")})
         args, wait = body.get("args") or {}, min(int(body.get("timeout") or 60), 120)
         try:
+            browser.ainda_aberta(args)
             m = missao.do_dono(body.get("owner"))
             if m:  # sessão do modo Autônomo: clica e digita só na tela dela
                 missao.pode_navegar(m, op, args)

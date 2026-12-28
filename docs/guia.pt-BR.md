@@ -365,7 +365,7 @@ Ferramentas, por tipo:
 O que o navegador não faz:
 
 - Só abre `http` e `https` de sites comuns. Nunca `chrome://`, `file://`, a Chrome Web Store nem `usuário:senha@host`.
-- Só age nas abas do grupo "Jarbas", nunca nas suas. O login automático e o painel de servidores só abrem telas locais (`localhost`, `127.0.0.1`, `*.localhost`).
+- Só age nas abas do grupo "Jarbas", nunca nas suas. Elas fecham sozinhas quando a sessão termina, quando um ciclo de validação fecha limpo ou depois de 30 min sem uso, no máximo 5 por sessão. A que está na frente não fecha. O login automático e o painel de servidores só abrem telas locais (`localhost`, `127.0.0.1`, `*.localhost`).
 - Não digita em campo de senha. O login com senha salva só vale em telas locais.
 - Bloqueia downloads (vêm em `downloads`); só baixa com `browser_click` com `download: true`, depois de pedir a você.
 - Não envia arquivo que pareça segredo (`.env`, chave, credencial) em `browser_file_upload`.

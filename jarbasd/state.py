@@ -377,6 +377,8 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
         base["rules"] = [x["id"] for x in rules if regras_mod.applies(x, a, projects[sid])]
         if base["level"] == "age":
             base["levelAt"] = next((e.get("at") for e in cfg["levels"] if scope_mod._match(a, e)), None)
+        if deperto_mod.ciclo_limpo(turn.get("text")):
+            base["cicloLimpo"] = True  # as abas que ele usou já podem fechar (browser.faxina)
         if shadow.get(base["name"]):
             base["shadow"] = shadow[base["name"]]
         status = a.get("status") or a.get("state")

@@ -189,6 +189,7 @@ def _own(data, bid):
     for r in rows:
         if isinstance(r, dict) and isinstance(r.get("tab"), int):
             _ext["owner"][r["tab"]] = bid
+            _sumidas.pop(r["tab"], None)  # existe: o Chrome reaproveitou o número
     if len(_ext["owner"]) > 500:
         for k in list(_ext["owner"])[:100]:
             del _ext["owner"][k]
@@ -200,6 +201,15 @@ SO_LER = {"screenshot", "console", "network", "performance", "page_text"}  # o q
 DE_OUTRA = "Essa aba é de outra sessão: nela você só pode ler (print, texto, console, rede). Abra a sua com browser_open."
 SEM_DONO_S = 120  # sessão que fechou: espera isto antes de fechar as abas dela (quem retoma pega de volta)
 _mortos = {}  # dono -> quando se viu que a sessão dele fechou (bloqueio e faxina contam o mesmo prazo)
+OCIOSA_S = 1800  # aba sem uso há tanto tempo fecha, mesmo com a sessão aberta
+OLHA_S = 60  # de quanto em quanto tempo a faxina pergunta ao Chrome quais abas existem
+MAX_ABAS = 5  # por sessão; passou disso, fecham as paradas há mais tempo
+EM_USO_S = 300  # usada há menos que isto não fecha por causa do limite: com mais agentes que o limite, cada um fica com a sua
+FOLGA_S = 120  # terminou um ciclo: a aba que o agente ainda está usando espera isto
+_uso = {}  # aba -> último pedido nela (ou a última vez vista na frente); quem não tem conta a partir de quando a faxina a vê
+_olhou = {"em": None}
+_ciclos = {}  # sessão -> (qual ciclo, quando se viu que terminou bem)
+_sumidas = {}  # aba que a faxina fechou com a sessão viva -> {"dono", "nome", "url"}, para o agente saber e voltar a ela
 _owners_lock = threading.Lock()
 
 
@@ -346,6 +356,8 @@ def _open_for(url, owner, timeout, browser, go, aba):
         out = {"tab": hits[0]["tab"], **(call("navigate", {"tab": hits[0]["tab"], "url": url}, timeout=timeout, web=True, browser=browser) or {}),
                "reused": True}
     else:
+        if aba and not go:  # pediu a aba dela pelo nome e a faxina tinha fechado: volta onde estava
+            url = next((x["url"] for x in reversed(list(_sumidas.values())) if (x["dono"], x["nome"]) == (owner, aba)), url)
         out = call("open", {"url": url}, timeout=timeout, web=True, browser=browser)
         if owner is not None:
             _set_owner(out["tab"], [owner, aba] if aba else owner, alive=alive | {str(out["tab"])}, antes=antes)
@@ -451,9 +463,56 @@ def _lista(args, owner, timeout, browser):
     return out
 
 
+def ainda_aberta(args):
+    """Recusa (Failed) o pedido numa aba que a faxina fechou, dizendo como voltar a ela: os refs antigos já não valem."""
+    x = next((_sumidas[t] for t in _tabs(args) if t in _sumidas), None)
+    if x:
+        com = f' e aba="{x["nome"]}"' if x["nome"] and x["nome"] != "popup" and not x["nome"].startswith("nova-") else ""
+        raise Failed(f"O Jarbas fechou esta aba porque ela estava sem uso. Se ainda precisar dela, chame browser_open com url={x['url']}{com} e tire um snapshot novo.")
+
+
+def terminou(sid, ciclo, now=None):
+    """A sessão terminou bem um ciclo: na próxima faxina fecham as abas dela que não foram usadas depois disso. O mesmo ciclo só conta uma vez."""
+    if sid and (_ciclos.get(sid) or (None,))[0] != ciclo:
+        _ciclos[sid] = (ciclo, now or time.monotonic())
+
+
+def _ocupada(tab):
+    with _cond:
+        return any(tab in _tabs(j.get("args") or j) for j in [*_ext["jobs"], *(v["job"] for v in _ext["taken"].values())])
+
+
+def _paradas(tabs, d, now):
+    """As abas de sessão viva (ou sem dono conhecido) que já podem fechar: sem uso há OCIOSA_S, de um ciclo que terminou ou além de
+    MAX_ABAS. Nunca a da frente, a tela ao vivo nem página da internet que nenhum agente abriu (pode ser sua)."""
+    from . import sessions
+    from .servers import where
+    donos = _donos_das(tabs, d)
+    for t in tabs:
+        if t.get("active"):
+            _uso[t["tab"]] = now
+        _uso.setdefault(t["tab"], now)
+
+    def pode(t):
+        host = re.sub(r":\d+$", "", where(t.get("url") or "") or "")
+        daqui = host in ("localhost", "127.0.0.1") or host.endswith(".localhost") or (t.get("url") or "") == "about:blank"
+        return not t.get("active") and not str(donos[t["tab"]][0] or "").startswith("tela:") and (str(t["tab"]) in d or daqui)
+
+    def passou(t):
+        parada = now - _uso[t["tab"]]
+        fim = _ciclos and _ciclos.get(sessions.do_pid(str(donos[t["tab"]][0] or "").rpartition("#")[2]))
+        return parada >= OCIOSA_S or bool(fim) and _uso[t["tab"]] <= fim[1] and parada >= FOLGA_S
+    sai = [t for t in tabs if pode(t) and passou(t)]
+    for dono in {x[0] for x in donos.values() if x[0] and not x[0].startswith("tela:")}:
+        dela = [t for t in tabs if donos[t["tab"]][0] == dono and t not in sai]
+        velhas = sorted((t for t in dela if pode(t) and now - _uso[t["tab"]] >= EM_USO_S), key=lambda t: _uso[t["tab"]])
+        sai += velhas[:max(0, len(dela) - MAX_ABAS)]
+    return [(t, donos[t["tab"]]) for t in sai]
+
+
 def faxina(now=None):
-    """Fecha as abas das sessões que acabaram. Só as com dono anotado e fechado há SEM_DONO_S: nunca as sem dono, a tela ao vivo
-    nem a que está na frente (você pode estar olhando). Popup sem dono de aba de sessão fechada vai junto."""
+    """Fecha as abas que já não servem: as das sessões que acabaram há SEM_DONO_S e as paradas (_paradas). A que está na frente
+    nunca fecha (você pode estar olhando). Popup sem dono de aba de sessão fechada vai junto."""
     now = now or time.monotonic()
 
     def morto(v):
@@ -464,26 +523,47 @@ def faxina(now=None):
     for o in set(_mortos) - set(mortos.values()):
         _mortos.pop(o, None)
     vencidos = {k for k, o in mortos.items() if now - _mortos.setdefault(o, now) >= SEM_DONO_S}
-    if not vencidos or not connected():
+    if not connected() or not (vencidos or _olhou["em"] is None or now - _olhou["em"] >= OLHA_S):
         return []
+    _olhou["em"] = now
     fechadas, vistas = [], set()
     for b in browsers():
-        for t in call("tabs", {}, timeout=20, web=True, browser=b["browser"]) or []:
+        tabs = call("tabs", {}, timeout=20, web=True, browser=b["browser"]) or []
+        for t in tabs:
             k = str(t["tab"])
             vistas.add(k)
             mae = str(t.get("opener")) if k not in _owners() else None
             if t.get("active") or not (k in vencidos or mae in vencidos) or (k in vencidos and not morto(_owners().get(k))):
                 continue
-            try:
-                out = call("close", {"tab": t["tab"]}, timeout=20, web=True, browser=b["browser"])
-            except Failed:
-                continue  # não deu: tenta na próxima volta
-            fechadas.append(t["tab"])
-            _herda(t["tab"], out)
+            if _fecha(t["tab"], b["browser"]):
+                fechadas.append(t["tab"])
+        paradas = _paradas([t for t in tabs if t["tab"] not in fechadas], _owners(), now)
+        antes = {t["tab"]: _uso[t["tab"]] for t, _ in paradas}
+        for t, (dono, nome) in paradas:
+            tab = t["tab"]
+            if _ocupada(tab) or _uso.get(tab) != antes[tab]:
+                continue  # alguém voltou a usar enquanto a faxina olhava
+            if _fecha(tab, b["browser"]):
+                fechadas.append(tab)
+                _sumidas[tab] = {"dono": dono, "nome": nome, "url": t.get("url") or "about:blank"}
+    for tab in list(_sumidas)[:-200]:
+        _sumidas.pop(tab, None)
     if len(browsers()) >= len(_ext["browsers"]):  # com um Chrome fora do ar não dá para saber se a aba dele fechou
         for k in vencidos - vistas:  # já não existe em nenhum Chrome
             forget(k)
+        for tab in [x for x in list(_uso) if str(x) not in vistas and now - _uso.get(x, now) >= OLHA_S]:
+            _uso.pop(tab, None)
     return fechadas
+
+
+def _fecha(tab, browser):
+    try:
+        out = call("close", {"tab": tab}, timeout=20, web=True, browser=browser)
+    except Failed:
+        return False  # não deu: tenta na próxima volta
+    _uso.pop(tab, None)
+    _herda(tab, out)
+    return True
 
 
 def call(op, args=None, timeout=60, flat=False, web=False, browser=None):
@@ -503,6 +583,8 @@ def call(op, args=None, timeout=60, flat=False, web=False, browser=None):
     if not connected():
         raise Failed(OFF)
     target = _target(browser, args)
+    em_uso = _tabs(args) if op != "close" else []
+    _uso.update(dict.fromkeys(em_uso, time.monotonic()))
     jid = uuid.uuid4().hex
     job = {"id": jid, "op": op, **({"args": args or {}} if op != "login" else (args or {}))}
     job.pop("web", None)
@@ -521,6 +603,7 @@ def call(op, args=None, timeout=60, flat=False, web=False, browser=None):
         _ext["taken"].pop(jid, None)
         _ext["jobs"] = [j for j in _ext["jobs"] if j["id"] != jid]
         _cond.notify_all()  # a aba deste pedido ficou livre
+    _uso.update(dict.fromkeys(em_uso, time.monotonic()))  # pedido demorado: conta de quando acabou
     if out is None:
         raise Failed("A extensão do Jarbas não respondeu a tempo.")
     if flat:

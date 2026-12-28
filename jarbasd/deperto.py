@@ -210,6 +210,16 @@ def _report(text):
     return {"ciclos": ciclos, "linha": linha} if ciclos or linha else None
 
 
+def ciclo_limpo(text):
+    """O texto da sessão diz que um ciclo de validação terminou sem ajuste? Vale a linha LOOP, "limpos seguidos 1/2" e "Ciclo 118 fechou limpo"."""
+    text = str(text or "")
+    rep = _report(text)
+    if rep and rep["linha"]:
+        return rep["linha"]["limposFim"] > 0
+    return bool(re.search(r"limpos? seguidos?\W*[1-9]\d*\W{0,4}(?:/|de)\W*\d", text, re.I)
+                or re.search(r"\bciclo\W*\d+\W{1,6}(?:(?:fech|termin|conclu|finaliz)\w*\W+)?limpo\b", text, re.I))
+
+
 def loop_check(e, text):
     """De perto com loop pedido e os pedidos do fim já mandados: o relatório que chegou basta?
     A primeira vez que a sessão diz que acabou, insiste mesmo assim. Depois aceita quando a rodada nova termina com os

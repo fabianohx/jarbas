@@ -684,7 +684,9 @@ class AbaReusadaTest(unittest.TestCase):
             browser.OWNERS_FILE.unlink()
         self.tabs = []
         self.calls = []
-        browser._mortos.clear()
+        for guardado in (browser._mortos, browser._uso, browser._ciclos, browser._sumidas):
+            guardado.clear()
+        browser._olhou["em"] = None
         chromes = mock.patch.dict(browser._ext, browsers={})
         chromes.start()
         self.addCleanup(chromes.stop)
@@ -834,6 +836,71 @@ class AbaReusadaTest(unittest.TestCase):
             self.assertEqual(b.faxina(now=1000 + b.SEM_DONO_S), [velha, 8])
         fechou = [a["tab"] for op, a in self.calls if op == "close"]
         self.assertFalse({frente, viva, tela, 7} & set(fechou))
+
+    def limpa(self, now):
+        b = self.browser
+        with mock.patch.object(b, "connected", return_value=True), mock.patch.object(b, "browsers", return_value=[{"browser": "um", "name": "Chrome"}]):
+            fechou = b.faxina(now=now)
+        self.tabs[:] = [t for t in self.tabs if t["tab"] not in fechou]
+        return fechou
+
+    def test_sem_uso_fecha_com_a_sessao_viva(self):
+        eu, b = f"/proj#{os.getpid()}", self.browser
+        parada = b.pela_sessao("open", {"url": "http://a.localhost/#/tela", "aba": "qa"}, eu)["tab"]
+        usada = b.pela_sessao("open", {"url": "http://b.localhost/", "aba": "outra"}, eu)["tab"]
+        script = b.pela_sessao("open", {"url": "http://c.localhost/"}, "nome-sem-pid")["tab"]
+        b.open_for("http://d.localhost/", "tela:d")
+        b.pela_sessao("open", {"url": "http://e.localhost/", "aba": "frente"}, eu)
+        self.tabs[-1]["active"] = True
+        self.tabs += [{"tab": 7, "url": "https://site.com/", "active": False}, {"tab": 8, "url": "http://localhost:15191/x", "active": False},
+                      {"tab": 9, "url": "https://claude.ai/artifact/a", "active": False, "opener": parada}]
+        self.assertEqual(self.limpa(1000), [])  # sem uso conhecido conta a partir de agora, não de sempre
+        b._uso[usada] = 2000
+        self.assertEqual(self.limpa(1000 + b.OCIOSA_S), [parada, script, 8])
+        for op in ("click", "screenshot", "close"):
+            with self.assertRaisesRegex(b.Failed, r"sem uso.*url=http://a\.localhost/#/tela e aba=\"qa\""):
+                b.ainda_aberta({"tab": str(parada), "op": op})
+        b.ainda_aberta({"tab": usada})
+        volta = b.pela_sessao("open", {"aba": "qa"}, eu)  # só o nome: volta onde estava
+        self.assertEqual((volta["url"], volta.get("reused")), ("http://a.localhost/#/tela", None))
+
+    def test_faxina_nao_pergunta_ao_chrome_a_cada_volta(self):
+        self.limpa(1000)
+        self.limpa(1000 + self.browser.OLHA_S - 1)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_acima_do_limite_fecha_a_parada_ha_mais_tempo(self):
+        eu, b = f"/proj#{os.getpid()}", self.browser
+        abas = [b.pela_sessao("open", {"url": "http://x.localhost/", "aba": f"qa-{i}"}, eu)["tab"] for i in range(7)]
+        b._uso.update({t: 5000 for t in abas})
+        self.assertEqual(self.limpa(5000 + b.EM_USO_S - 1), [])  # sete agentes trabalhando: cada um fica com a sua
+        b._uso.update({t: 5000 + i for i, t in enumerate(abas)})
+        self.assertEqual(self.limpa(5100 + b.EM_USO_S), abas[:2])
+
+    def test_ciclo_que_terminou_fecha_so_o_que_ficou_para_tras(self):
+        eu, b = f"/proj#{os.getpid()}", self.browser
+        velha, nova = (b.pela_sessao("open", {"url": "http://x.localhost/", "aba": a}, eu)["tab"] for a in ("c1", "c2"))
+        outra = b.pela_sessao("open", {"url": "http://x.localhost/", "aba": "c1"}, f"/proj#{os.getppid()}")["tab"]
+        b._uso.update({velha: 900, outra: 900, nova: 1010})  # o ciclo 2 já estava rodando na dele
+        with mock.patch("jarbasd.sessions.do_pid", side_effect=lambda pid: "s1" if pid == str(os.getpid()) else "s2"):
+            b.terminou("s1", "ciclo 1", now=1000)
+            b.terminou("s1", "ciclo 1", now=5000)  # a mesma mensagem lida de novo não conta outra vez
+            self.assertEqual(self.limpa(1010), [])
+            self.assertEqual(self.limpa(1200), [velha])
+        self.assertIn(nova, [t["tab"] for t in self.tabs])
+
+    def test_voltou_a_ser_usada_no_meio_da_faxina_fica(self):
+        eu, b = f"/proj#{os.getpid()}", self.browser
+        um, dois = (b.pela_sessao("open", {"url": "http://x.localhost/", "aba": a}, eu)["tab"] for a in ("a", "b"))
+        self.limpa(1000)
+        call = b.call.side_effect
+
+        def no_meio(op, args=None, **kw):
+            if op == "close":
+                b._uso[dois] = 9999
+            return call(op, args, **kw)
+        with mock.patch.object(b, "call", side_effect=no_meio):
+            self.assertEqual(self.limpa(1000 + b.OCIOSA_S), [um])
 
     def test_lista_velha_nao_apaga_o_dono_de_quem_abriu_no_meio(self):
         b, call = self.browser, self.browser.call.side_effect

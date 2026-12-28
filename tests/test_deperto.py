@@ -222,6 +222,15 @@ class DePertoTest(unittest.TestCase):
               "Ciclo: 32\nFoco: Adicionar produto pelo teclado\nAjuste: nenhum\nCorrigido: —\n\n"
               "Quer que eu faça o push da feat/variacoes-produto nos dois repositórios?")
 
+    def test_ciclo_limpo_nos_textos_reais_das_sessoes(self):
+        for t in ("Ciclo 3/8 · foco: navegação · nenhum ajuste · ciclos limpos seguidos 1/2.", "**Ciclo 118 fechou limpo**, sem defeito médio nem grave: **1/3**.",
+                  "- **Ciclo 1, limpo:** testei na tela", "Limpos seguidos: **2/3**", "LOOP: 4 ciclos nesta rodada, 1 com ajuste, 2 limpos no fim"):
+            self.assertTrue(deperto.ciclo_limpo(t), t)
+        for t in ("Ciclo 4/8 · 1 ajuste · ciclos limpos seguidos 0/2.", "**Ciclo 203 fechado com 3 ajustes** (limpos seguidos: 0 de 3).", "Limpos seguidos: **0/3**.",
+                  "Ciclo 203 até aqui: 1 ajuste, então este loop já não conta como limpo", "Commit e push continuam esperando 3 ciclos limpos.",
+                  "LOOP: 4 ciclos nesta rodada, 4 com ajuste, 0 limpos no fim", "", None):
+            self.assertFalse(deperto.ciclo_limpo(t), t)
+
     def test_loop_insiste_mesmo_com_dois_limpos_e_aceita_a_rodada_boa(self):
         deperto.start(AGENT, 60, fim=FIM, now=NOW)
         e = deperto.get("dp1", NOW)
