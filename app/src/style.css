@@ -23,6 +23,13 @@
   --on-ink-2: #e4e2e4;  /* texto secundário sobre fundo --ink */
   --on-ink-line: #4a484a;
   --shade: rgba(8, 8, 8, 0.32);
+  /* bloco de terminal, comando e diff: escuro nos dois temas */
+  --term: #141314;
+  --term-ink: #d9d7d9;
+  --term-add: rgb(82 160 105 / .2);
+  --term-add-ink: #b9e6c6;
+  --term-del: rgb(210 80 70 / .2);
+  --term-del-ink: #f3bdb6;
   color-scheme: light;
 }
 
@@ -888,7 +895,7 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .ms-pt, .ms-pz { width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; background: var(--orange); }
 .ms-pz { border: 1.5px solid var(--muted); background: none; }
 .ml.dentro { top: calc(54px + env(safe-area-inset-top)); bottom: auto; right: 14px; }
-@media (max-width: 1280px) { .ms-r:has(+ .ms-cal) > span { display: none; } }
+@media (max-width: 1280px) { .ms-r:has(~ .ms-cal) > span { display: none; } }
 @media (max-width: 1100px) { .ms-cal small { display: none; } }
 @media (max-width: 820px) {
   .ms-cal { grid-row: 3; grid-column: 1 / -1; height: 44px; margin: 4px 0 2px 10px; border-radius: 14px; }
@@ -915,3 +922,13 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 /* um pedido seu falhou e a tela não tinha onde mostrar: por cima de tudo, no alto (embaixo o teclado do iPhone cobre) */
 .falhou { position: fixed; z-index: 90; top: calc(12px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100vw - 32px)); padding: 12px 18px; border: 0; border-radius: 12px; background: var(--ink); color: var(--paper); font: inherit; font-size: 14px; line-height: 20px; text-align: left; white-space: pre-line; overflow-wrap: anywhere; cursor: pointer; }
 .falhou.caiu { top: calc(100px + env(safe-area-inset-top)); margin: 0; cursor: default; pointer-events: none; } /* abaixo dos botões e das abas */
+
+/* comando pedido e entrega da missão (fila de Para você e tela da missão) */
+.pm { margin: 0; padding: 14px 16px; border-radius: 14px; background: var(--term); color: var(--term-ink); font: 13px/21px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+:root[data-tema="escuro"] .pm { box-shadow: inset 0 0 0 1px var(--rule); }
+.et { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 12px 20px; margin: 0; font-size: 15px; line-height: 23px; }
+.et dt { color: var(--muted); } .et dd { margin: 0; overflow-wrap: anywhere; } .et ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+@media (max-width: 820px) { .et { grid-template-columns: minmax(0, 1fr); gap: 2px; } .et dd { margin-bottom: 12px; } }
+.ms-pc dl.et.et { grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; font-size: 14px; line-height: 21px; }
+.ms-pc .et dd { margin-bottom: 12px; } .ms-pc .et li { padding: 0; }
+.pm.pm-trecho { max-height: 32vh; }

@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import ajustes, alive, ask, botia, bots, missao, skills, i18n, answer, aprender, artifacts, public, browser, classify, decide, deperto, goals, login, pedidos, preview, push, quota, regras, revisao, scope, servers, sessions, sessionview, summary, terminal, uso, validate
+from . import ajustes, alive, ask, botia, bots, missao, skills, i18n, permissao, answer, aprender, artifacts, public, browser, classify, decide, deperto, goals, login, pedidos, preview, push, quota, regras, revisao, scope, servers, sessions, sessionview, summary, terminal, uso, validate
 from .state import _read as read_turn, build_state
 
 REFRESH_S = 10
@@ -221,7 +221,7 @@ def _faxina_abas(snap):
 def _refresh_forever():
     global _snapshot, _version, _built_from
     missao.on_change = _refresh_now.set
-    missao.on_call = lambda m, text: threading.Thread(target=push.send_all, args=({"title": m["nome"], "tag": "missao-" + m["id"], "url": "/", "body": text.replace("**", "").replace("`", "")[:300]},), daemon=True).start()
+    missao.on_call = lambda m, text: threading.Thread(target=push.send_all, args=({"title": m["nome"], "tag": "missao-" + m["id"], "url": f"/#/missao/{m['id']}", "body": text.replace("**", "").replace("`", "")[:300]},), daemon=True).start()
     missao.retomar()
     pedidos.retomar()
     bots.on_done = _refresh_now.set  # o bot terminou: a resposta dele entra na próxima volta
@@ -828,7 +828,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/artifacts/share":
             return self._artifact_share(raw)
         if path not in {"/api/answer", "/api/push/subscribe", "/api/push/test", "/api/scope", "/api/ajustes", "/api/regras", "/api/reevaluate", "/api/goal", "/api/auto", "/api/deperto",
-                        "/api/session", "/api/session/focus", "/api/session/keys", "/api/session/screen", "/api/nudge", "/api/validate", "/api/validation/shot",
+                        "/api/session", "/api/session/focus", "/api/session/keys", "/api/session/screen", "/api/session/permissao", "/api/nudge", "/api/validate", "/api/validation/shot",
                         "/api/servers/bind", "/api/pedido", "/api/pedido/conferir", "/api/tela", "/api/ask/plan", "/api/ask/do", "/api/missao"}:
             return self._json(404, {"error": i18n.t("not found")})
         ok, why = self._may_answer()
@@ -884,6 +884,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._regras(body)
         if path == "/api/missao":
             return self._missao(body)
+        if path == "/api/session/permissao":  # {sessionId, id, opcao}: só o toque da pessoa chega aqui
+            agent = next((a for a in _agents(fresh=True) if a.get("sessionId") == body.get("sessionId")), None)
+            try:
+                permissao.responder(agent, body.get("id"), body.get("opcao"))
+            except answer.Refused as exc:
+                return self._json(409, {"error": str(exc)})
+            _refresh_now.set()
+            return self._json(200, {"ok": True})
         if path == "/api/ajustes":  # {"reset": true} | {chave: valor, ...}
             try:
                 out = ajustes.reset() if body.get("reset") is True else ajustes.update(body, da_tela=True)
@@ -917,9 +925,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _missao(self, body):
         """Modo Autônomo: {acao: "criar", pedido, projeto, teto?, sessao?: assume essa sessão} | {acao: "dizer", id, texto} | {acao: "licenca", id, licenca, resposta: uma|missao|sempre|nao}
-        | {acao: aprovar|tentar|pausar|push|cancelar, id}."""
+        | {acao: "limite", id, valor} | {acao: aprovar|tentar|pausar|push|cancelar|deixar|dispensar, id}."""
         mid, acao = str(body.get("id") or ""), body.get("acao")
-        simple = {"aprovar": missao.aprovar, "tentar": missao.tentar, "pausar": missao.pausar, "push": missao.push, "cancelar": missao.cancelar}
+        simple = {"aprovar": missao.aprovar, "tentar": missao.tentar, "pausar": missao.pausar, "push": missao.push, "cancelar": missao.cancelar,
+                  "deixar": missao.deixar, "dispensar": missao.dispensar}
         try:
             if acao == "criar":
                 sid = body.get("sessao")
@@ -929,6 +938,8 @@ class Handler(BaseHTTPRequestHandler):
                 m = missao.criar(body.get("pedido"), body.get("projeto"), body.get("teto"), sessao and {"sessionId": sid, "name": str(sessao.get("name") or sid[:8]), "cwd": sessao["cwd"], "status": sessao.get("status")})
             elif acao == "dizer":
                 m = missao.dizer(mid, body.get("texto"), body.get("duvida"))
+            elif acao == "limite":
+                m = missao.limite(mid, body.get("valor"))
             elif acao == "licenca":
                 m = missao.licenca(mid, body.get("licenca"), body.get("resposta"))
             elif acao in simple:
@@ -1284,6 +1295,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if path.endswith("/artefato"):
                     return self._mockup(missao.artefato(path.split("/")[3]))
+                if path.endswith("/diff"):
+                    arquivo = urllib.parse.parse_qs(self.path.partition("?")[2]).get("arquivo") or [""]
+                    return self._json(200, missao.diff(path.split("/")[3], arquivo[0]))
                 return self._json(200, missao.resultado(path.rsplit("/", 1)[1]))
             except missao.Fora as exc:
                 return self._json(404, {"error": str(exc)})

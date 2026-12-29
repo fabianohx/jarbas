@@ -10,7 +10,10 @@ const rascunhos = reactive(new Map())
 // "Precisa de você": uma decisão por vez. A barra de cima é a fila (clique num traço para pular para ela);
 // responder ou pular avança. Opção arriscada pede segundo clique, e o envio espera 5 s para dar tempo de desfazer.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import CartaoMissao from './CartaoMissao.vue'
 import GoalPanel from './GoalPanel.vue'
+import Permissao from './Permissao.vue'
+import { tituloPermissao } from './missoes.js'
 import { avisa, post, previewLabel } from './api.js'
 import { locale, t, tn } from './i18n.js'
 
@@ -29,11 +32,12 @@ const props = defineProps({
   hideClose: { type: Function, required: true },
   sendLabel: { type: Object, required: true },
   focus: { type: Object, default: null }, // { id, n }: abrir a pendência dessa sessão
+  noTerminal: { type: Set, default: () => new Set() }, // sessões esperando no terminal
 })
-const emit = defineEmits(['open-session'])
+const emit = defineEmits(['open-session', 'open-mission', 'teclado'])
 
 const UNDO_S = 5
-const qkey = (p) => p.sessionId + '|' + p.since
+const qkey = (p) => p.key ?? p.sessionId + '|' + p.since // cartão de missão traz a sua chave (cartoes())
 const byKey = computed(() => new Map(props.pending.map((p) => [qkey(p), p])))
 
 // a ordem é uma foto: pergunta nova entra no fim, nunca na frente da que está na tela
@@ -67,6 +71,8 @@ function sync() {
 }
 watch(byKey, sync, { immediate: true })
 
+const cartao = ref(null)
+function respondido(k) { sent.value = new Set([...sent.value, k]); sync() }
 const cur = computed(() => (curKey.value ? byKey.value.get(curKey.value) ?? null : null))
 watch(cur, (p) => { if (p) cardName = p.name }, { immediate: true, flush: 'post' })
 const pos = computed(() => order.value.indexOf(curKey.value) + 1)
@@ -287,6 +293,9 @@ function onKey(e) {
   } else if (k === 'arrowright' || k === 'j') step(1)
   else if (k === 'arrowleft' || k === 'k') step(-1)
   else if (!p || !props.canAnswer) return
+  else if (p.mission) { // cartão de missão: só os números das respostas escritas; o resto pede toque
+    if (!/^[1-9]$/.test(k) || e.repeat || locked() || !cartao.value?.tecla(+k)) return
+  }
   else if (p.questions && k === 'enter' && e.target === document.body) sendDialog(p)
   else if (p.questions && /^[1-9]$/.test(k)) return
   else if (/^[1-9]$/.test(k) && p.options[+k - 1]) choose(p, p.options[+k - 1])
@@ -341,17 +350,23 @@ onBeforeUnmount(() => {
       <p class="fq-empty-t">{{ t('Nothing needs you.') }}</p>
     </div>
 
+    <CartaoMissao v-else-if="cur.mission" ref="cartao" :key="curKey" :item="cur" :can-answer="canAnswer" :travado="subiu" :pular="openKeys.length > 1"
+                  :no-terminal="noTerminal.has(cur.mission.sessionId)" :ago="ago" :hue="hue(cur.name)" :feito="respondido" @skip="step(1)"
+                  @open="(id, aba) => emit('open-mission', id, aba)" @teclado="(id) => emit('teclado', id)" />
+
     <!-- key: cartão novo a cada pergunta, senão o foco do botão clicado passaria para o da seguinte -->
     <article v-else :key="curKey" class="fq-item" :aria-labelledby="`fq-q-${cur.sessionId}`">
       <div class="fq-who">
         <button type="button" class="mono fq-name" :style="{ '--h': hue(cur.name) }" :title="mainPath(cur)" :aria-label="t('Open the session') + ' ' + cur.name" @click="emit('open-session', cur.sessionId)">{{ cur.name }}</button>
         <span class="mono">{{ ago(cur.since) }}</span>
         <span v-if="riskOf(cur)" class="fq-tag risk">{{ RISK[riskOf(cur)] }}</span>
+        <span v-else-if="cur.source === 'permissao'" class="fq-tag">{{ t('asks permission') }}</span>
         <span v-else-if="cur.why" class="fq-tag">{{ cur.why }}</span>
       </div>
-      <h2 v-if="!cur.questions" :id="`fq-q-${cur.sessionId}`" class="fq-q-big">{{ cur.question }}</h2>
-      <p v-if="cur.context" class="fq-ctx">{{ cur.context }}</p>
-      <p v-if="blocked(cur)" class="fq-note">{{ t('Answer in the terminal.') }} {{ blocked(cur) }}</p>
+      <h2 v-if="!cur.questions" :id="`fq-q-${cur.sessionId}`" class="fq-q-big">{{ cur.permissao ? tituloPermissao(cur.permissao) : cur.question }}</h2>
+      <p v-if="cur.context && !cur.permissao" class="fq-ctx">{{ cur.context }}</p>
+      <Permissao v-if="cur.permissao" :key="cur.permissao.id" :session-id="cur.sessionId" :perm="cur.permissao" :can-answer="canAnswer" :travado="subiu" />
+      <p v-else-if="blocked(cur)" class="fq-note">{{ t('Answer in the terminal.') }} {{ blocked(cur) }}</p>
 
       <!-- bot da instrução: trabalhando, esperando, deixou com você ou a resposta dele -->
       <div v-if="cur.rule?.bot || (cur.rule && cur.source === 'proximo')" class="fq-bot" role="status">
@@ -462,6 +477,8 @@ onBeforeUnmount(() => {
       <div class="fq-acts">
         <button v-if="openKeys.length > 1" type="button" @click="step(1)">{{ t('Skip') }} <kbd class="mono">→</kbd></button>
         <button v-if="!writing && !blocked(cur) && !cur.questions && (cur.options.length || cur.proposal)" type="button" @click="write(cur)">{{ cur.options.length ? t('Other answer') : t('Edit first') }} <kbd class="mono">E</kbd></button>
+        <button v-if="cur.source === 'permissao'" type="button" :disabled="!canAnswer" @click="emit('teclado', cur.sessionId)">{{ t('Use the keyboard') }}</button>
+        <button v-if="cur.source === 'permissao'" type="button" @click="emit('open-session', cur.sessionId)">{{ t('Open the session') }}</button>
         <button type="button" :disabled="!canAnswer || busy === 'r'" @click="reeval(cur)">{{ busy === 'r' ? t('Rereading…') : t('Reevaluate') }} <kbd class="mono">R</kbd></button>
         <button type="button" :disabled="!canAnswer || busy === 'd'" :title="t('Hides this card until the session stops again')" @click="dismiss(cur)">{{ t('Dismiss') }} <kbd class="mono">D</kbd></button>
         <button type="button" :aria-expanded="more" @click="more = !more">{{ t('What the session did') }} <kbd class="mono">O</kbd></button>
@@ -525,6 +542,9 @@ onBeforeUnmount(() => {
 .fq-tag.risk { color: var(--warn); border-color: var(--warn-line); background: var(--warn-bg); }
 .fq-q-big { margin: 0; font-size: 34px; line-height: 40px; font-weight: 400; letter-spacing: -0.9px; overflow-wrap: anywhere; }
 .fq-ctx { margin: -6px 0 0; max-width: 620px; color: var(--body); line-height: 24px; }
+.fq-resto p { margin: 0 0 8px; }
+.pm-d { margin: -6px 0 0; color: var(--body); line-height: 24px; white-space: pre-line; overflow-wrap: anywhere; }
+.fq-opt.curta { min-height: 0; }
 .fq-note { margin: 0; color: var(--muted); }
 .fq-dlg { display: flex; flex-direction: column; gap: 22px; margin-top: 14px; }
 .fq-dq { border: 0; margin: 0; padding: 0; min-width: 0; }

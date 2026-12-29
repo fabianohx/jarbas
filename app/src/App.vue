@@ -6,7 +6,7 @@ import Feito from './Feito.vue'
 import Fila from './Fila.vue'
 import MissaoPage from './MissaoPage.vue'
 import MissoesBotao from './MissoesBotao.vue'
-import { abertas } from './missoes.js'
+import { abertas, cartoes } from './missoes.js'
 import BotPronto from './BotPronto.vue'
 import SessionPage from './SessionPage.vue'
 import SettingsPage from './SettingsPage.vue'
@@ -115,10 +115,13 @@ function autoLeft(p) {
 // tela da sessão
 const sessionOpen = ref(null)
 const openSession = computed(() => sessions.value.find((s) => s.sessionId === sessionOpen.value) ?? null)
-function showSession(id) {
+const sessionTeclado = ref(false) // a sessão abre já no modo teclado (permissão sem leitura, ou que você quer responder lá)
+function showSession(id, teclado = false) {
   scopeOpen.value = false
+  sessionTeclado.value = teclado
   sessionOpen.value = id
 }
+watch(sessionOpen, (id) => { if (!id) sessionTeclado.value = false })
 const showNow = (s) => where(s) === 'atua' && s.state === 'trabalhando' && !s.apiWait
 function rowClick(e, s) {
   if (e.target.closest('button:not(.name-btn), a, input')) return
@@ -326,8 +329,25 @@ const missaoStatus = computed(() => {
   return { pensando: t('thinking'), iniciando: t('starting'), trabalhando: t('step {n} of {total}', { n: Math.min(m.etapa || 1, m.plano?.etapas.length || 1), total: m.plano?.etapas.length || 1 }), pausada: t('paused'), pronta: t('ready') }[m.estado] ?? t('needs you')
 })
 const missaoDe = (s) => missoes.value.find((m) => m.sessionId === s.sessionId && m.estado !== 'cancelada' && !(m.assumida && m.estado === 'pronta')) ?? null
+// Para você: as pendências do servidor e os cartões de missão, montados aqui, na mesma fila
+const permissoes = computed(() => state.value?.permissoes ?? {})
+const paraVoce = computed(() => {
+  const servidor = pending.value.map((p) => (p.source === 'permissao' && permissoes.value[p.sessionId] ? { ...p, permissao: permissoes.value[p.sessionId] } : p))
+  const minhas = cartoes(missoes.value, permissoes.value, new Set(pending.value.map((p) => p.sessionId)))
+  return [...servidor, ...minhas].sort((a, b) => (Date.parse(a.since) || 0) - (Date.parse(b.since) || 0))
+})
+const todasNaFila = computed(() => { // em Para você, missão que já tem cartão não precisa também do botão laranja
+  const na = new Set(paraVoce.value.flatMap((p) => p.mission?.id ?? []))
+  return na.has(missaoAtiva.value?.id) && missoesAbertas.value.every((m) => na.has(m.id))
+})
+watch(() => paraVoce.value.length, (n) => { document.title = n ? `(${n}) jarbas` : 'jarbas' }, { immediate: true })
+const noTerminal = computed(() => new Set(sessions.value.filter((s) => s.state === 'espera').map((s) => s.sessionId)))
 watch(() => missoes.value.find((m) => m.id === missaoOpen.value)?.estado, (e) => { if (e === 'pronta') localStorage.setItem('jarbas.missaoVista', missaoVista.value = missaoOpen.value) })
-function openMissao(id) { assumir.value = null; sessionOpen.value = null; missaoOpen.value = id; tab.value = 'missao' }
+function leaveMissao() { missaoOpen.value = null; if (['pending', 'sessions'].includes(missaoOrigem)) go(missaoOrigem); missaoOrigem = '' }
+const missaoAba = ref('') // "Ver as mudanças": a missão abre nessa aba
+watch(missaoOpen, (id) => { if (!id) { missaoAba.value = ''; missaoOrigem = '' } })
+let missaoOrigem = '' // Voltar leva para a tela de onde a missão foi aberta
+function openMissao(id, aba = '') { if (tab.value !== 'missao') missaoOrigem = tab.value; missaoAba.value = typeof aba === 'string' ? aba : ''; assumir.value = null; sessionOpen.value = null; missaoOpen.value = id; tab.value = 'missao' }
 // assumir esta sessão, em vez de abrir outra (#/assumir/<sessão>): o id fica no endereço, e recarregar não vira uma tarefa nova
 const assumir = ref(null)
 const missaoSessao = computed(() => assumir.value && { id: assumir.value, name: sessions.value.find((s) => s.sessionId === assumir.value)?.name || '' })
@@ -455,7 +475,7 @@ onBeforeUnmount(() => {
     </a>
     <nav class="tabs" :aria-label="t('Lists')">
       <button type="button" class="ms-start" :aria-label="t('Start a task')" @click="newMissao()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg><span>{{ t('Start a task') }}</span></button>
-      <button type="button" class="tab" :class="{ on: tab === 'pending' }" @click="go('pending')">{{ t('For you') }} <span class="n">{{ pending.length }}</span></button>
+      <button type="button" class="tab" :class="{ on: tab === 'pending' }" @click="go('pending')">{{ t('For you') }} <span class="n">{{ paraVoce.length }}</span></button>
       <button type="button" class="tab" :class="{ on: tab === 'sessions' }" @click="go('sessions')">{{ t('Sessions') }} <span class="n">{{ sessions.length }}</span></button>
       <button type="button" class="tab" :class="{ on: tab === 'bots' }" @click="go('bots')">{{ t('Bots') }} <span class="n">{{ botCount }}</span></button>
       <button type="button" class="tab" :class="{ on: tab === 'decided' }" @click="go('decided')">{{ t('Handled') }} <span class="n">{{ decided.length }}</span></button>
@@ -488,8 +508,9 @@ onBeforeUnmount(() => {
   <ServersPage v-if="tab === 'servers'" :can-answer="me.canAnswer" :selected="serverOpen" :pedido="pedidoOpen"
                  @open="(n) => { serverOpen = n; pedidoOpen = null }" @pedido="(id) => { pedidoOpen = id; serverOpen = null }" />
 
-  <MissaoPage v-else-if="tab === 'missao'" :missoes="missoes" :lendo="!state || !!state.warming" :selected="missaoOpen" :projeto="missaoProjeto" :sessao="missaoSessao" :can-answer="me.canAnswer"
-              @open="openMissao" @leave="missaoOpen = null" @solta="tarefaNova" @settings="settingsAt = 'auto'; settingsOpen = true" @projeto="(p) => { missaoProjeto = p }" />
+  <MissaoPage v-else-if="tab === 'missao'" :missoes="missoes" :lendo="!state || !!state.warming" :selected="missaoOpen" :projeto="missaoProjeto" :sessao="missaoSessao" :can-answer="me.canAnswer" :permissoes="permissoes" :sessoes="sessions" :aba="missaoAba"
+              @teclado="(id) => showSession(id, true)"
+              @open="openMissao" @leave="leaveMissao" @solta="tarefaNova" @settings="settingsAt = 'auto'; settingsOpen = true" @projeto="(p) => { missaoProjeto = p }" />
 
   <main v-else class="main" :class="{ solo: tab !== 'pending' }">
     <section id="pending" class="pending view" :class="{ on: tab === 'pending' }" :aria-label="t('Needs you')">
@@ -499,11 +520,11 @@ onBeforeUnmount(() => {
       <p v-if="!state || state.warming" class="fq-empty-t">{{ t('Reading the sessions…') }}</p>
       <template v-else>
       <BotPronto :trocou="botsMudaram" v-for="b in state.voltaram ?? []" :key="'v' + b.id + b.at" :back="b" :session-name="(id) => sessions.find((x) => x.sessionId === id)?.name ?? id.slice(0, 8)" :can-answer="me.canAnswer" />
-      <BotPronto :trocou="botsMudaram" v-for="b in state.prontos ?? []" :key="b.id + b.total" :bot="b" :alone="!pending.length" :can-answer="me.canAnswer" />
-      <Fila :subiu="botsMudaram" v-if="pending.length || !(state.prontos?.length || state.voltaram?.length)" :pending="pending" :can-answer="me.canAnswer" :active="tab === 'pending' && !sessionOpen && !scopeOpen && !settingsOpen && !askOpen"
+      <BotPronto :trocou="botsMudaram" v-for="b in state.prontos ?? []" :key="b.id + b.total" :bot="b" :alone="!paraVoce.length" :can-answer="me.canAnswer" />
+      <Fila :subiu="botsMudaram" v-if="paraVoce.length || !(state.prontos?.length || state.voltaram?.length)" :pending="paraVoce" :no-terminal="noTerminal" :can-answer="me.canAnswer" :active="tab === 'pending' && !sessionOpen && !scopeOpen && !settingsOpen && !askOpen"
             :ago="ago" :blocked="blocked" :reply="reply" :auto-left="autoLeft" :cancel-auto="cancelAuto" :hide-close="hideClose"
             :send-label="SEND_LABEL" :focus="focus"
-            @open-session="showSession" />
+            @open-session="(id) => showSession(id)" @open-mission="openMissao" @teclado="(id) => showSession(id, true)" />
       </template>
     </section>
 
@@ -648,10 +669,10 @@ onBeforeUnmount(() => {
     </div>
   </Transition>
 
-  <MissoesBotao v-if="missaoAtiva && tab !== 'missao' && !sessionOpen && !settingsOpen" :missoes="missoesAbertas" :alvo="missaoAtiva"
+  <MissoesBotao v-if="missaoAtiva && !(tab === 'pending' && todasNaFila) && tab !== 'missao' && !sessionOpen && !settingsOpen" :missoes="missoesAbertas" :alvo="missaoAtiva"
                 :resumo="missaoStatus + (missoesAbertas.length > 1 ? ` · +${missoesAbertas.length - 1}` : '')" @open="openMissao" />
 
-  <SessionPage v-if="openSession" :key="openSession.sessionId" :session="openSession" :missao="missaoAberta(openSession)" :pending="pending.find((p) => p.sessionId === openSession.sessionId) ?? null"
+  <SessionPage v-if="openSession" :key="openSession.sessionId" :teclado="sessionTeclado" :session="openSession" :missao="missaoAberta(openSession)" :pending="pending.find((p) => p.sessionId === openSession.sessionId) ?? null"
                :decided="decided.filter((d) => d.sessionId === openSession.sessionId)" :can-answer="me.canAnswer" :ago="ago"
                :regras="state?.regras ?? []" :sessions="sessions"
                @close="sessionOpen = null" @mission="newMissao" @ask="openAsk" @explain="(p) => focusOn(p.sessionId)" />

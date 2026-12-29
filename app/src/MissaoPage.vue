@@ -13,11 +13,13 @@ vigia(pedido, (v) => localStorage.setItem('jarbas.pedido', v))
 <script setup>
 // Modo Autônomo: entregar uma tarefa e acompanhar a missão. Mockup aprovado: docs/mockups/autonomo/lov/index.html.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import Entrega from './Entrega.vue'
+import Permissao from './Permissao.vue'
 import TelaViva from './TelaViva.vue'
 import Texto from './Texto.js'
-import { post } from './api.js'
-import { locale, t } from './i18n.js'
-import { abertas, RUN, status, YOU } from './missoes.js'
+import { motivo, post } from './api.js'
+import { locale, t, tn } from './i18n.js'
+import { abertas, base, corpo, LICENCA, RUN, status, tituloPermissao, YOU } from './missoes.js'
 import MissoesBotao from './MissoesBotao.vue'
 
 const props = defineProps({
@@ -27,8 +29,11 @@ const props = defineProps({
   projeto: { type: String, default: '' }, // veio da tela de uma sessão: a pasta dela
   sessao: { type: Object, default: null }, // { id, name }: assumir esta sessão, em vez de abrir outra
   canAnswer: Boolean,
+  permissoes: { type: Object, default: () => ({}) },
+  sessoes: { type: Array, default: () => [] },
+  aba: { type: String, default: '' }, // a aba com que abrir ("Ver as mudanças")
 })
-const emit = defineEmits(['open', 'leave', 'settings', 'projeto', 'solta'])
+const emit = defineEmits(['open', 'leave', 'settings', 'projeto', 'solta', 'teclado'])
 
 // ---- início ----
 const projetos = ref([])
@@ -37,7 +42,6 @@ const proj = ref('')
 const aqui = computed(() => props.selected || props.sessao?.id || '')
 const msg = computed({ get: () => erros.value[aqui.value] || '', set: (v) => { erros.value[aqui.value] = v } })
 const busy = computed(() => !!enviando.value[aqui.value])
-const base = (p) => (p || '').split('/').filter(Boolean).pop() || ''
 const nomeProj = (p) => (projetos.value.some((x) => x !== p && base(x) === base(p)) ? `${base(p)} (${base(p.slice(0, p.lastIndexOf('/')))})` : base(p)) // nome repetido: mostra a pasta de cima
 function pickProject() {
   const want = props.projeto || localStorage.getItem('jarbas.projeto') || ''
@@ -113,13 +117,35 @@ onBeforeUnmount(() => visto(aqui.value))
 watch(() => props.sessao?.id, (_, saiu) => visto(saiu)) // o erro de assumir a sessão não é da tarefa nova
 const reset = (_, saiu) => {
   if (saiu !== undefined) visto(saiu)
-  tab.value = narrow.matches ? 'conversa' : temTela.value ? 'previa' : 'terminal'
+  tab.value = (saiu === undefined && props.aba) || (narrow.matches ? 'conversa' : m.value?.estado === 'pronta' ? 'mudancas' : temTela.value ? 'previa' : 'terminal')
   got.value = VAZIO
+  abertos.value = {}
+  limAberto.value = false
   screen.value = []
   termErr.value = ''
   cel.value = picking.value = cancelAsk.value = mock.value = false
 }
+// Mudanças: tocar no arquivo abre o que mudou nele
+const abertos = ref({}) // nome → { lendo, erro, linhas, cortado }
+const limAberto = ref(false)
+async function abre(nome) {
+  if (abertos.value[nome]) { delete abertos.value[nome]; return }
+  le(nome)
+}
+async function le(nome) {
+  const id = props.selected
+  abertos.value[nome] = { lendo: true }
+  let res
+  try {
+    const r = await fetch(`/api/missao/${id}/diff?arquivo=${encodeURIComponent(nome)}`)
+    const data = await r.json().catch(() => ({}))
+    if (!r.ok || !data.linhas) throw new Error(motivo(data) || t("Couldn't read this file."))
+    res = data
+  } catch (e) { res = { erro: e instanceof TypeError ? t('No connection to Jarbas. Try again.') : e.message } }
+  if (id === props.selected && abertos.value[nome]) abertos.value[nome] = res
+}
 watch(() => props.selected, reset, { immediate: true })
+watch(() => !!m.value, (veio) => { if (veio) reset() }) // aberta por link: a aba certa só se sabe quando a missão chega
 // abriu estreito, na Conversa, e alargou: a conversa já fica ao lado, então o painel mostra a prévia
 const alargou = () => { if (!narrow.matches && tab.value === 'conversa') tab.value = temTela.value ? 'previa' : 'terminal' }
 narrow.addEventListener('change', alargou)
@@ -162,7 +188,6 @@ watch(() => got.value.artefato?.v, (v) => { if (v && !got.value.artefato.aprovad
 watch(() => got.value.artefato?.aprovado, (v) => { if (v) mock.value = false }) // aprovado: volta para a tela de verdade assim que ela existir
 const testando = computed(() => (picking.value ? null : got.value.testando))
 const emFrame = computed(() => local && got.value.servidor?.iframe && !picking.value && !testando.value)
-const LICENCA = [['uma', 'Just this once'], ['missao', 'In this mission'], ['sempre', 'Always, in project {name}'], ['nao', 'No']]
 const licenca = (id) => m.value.licencas?.find((l) => l.id === id && !l.resposta)
 const libera = (id, resposta) => call({ acao: 'licenca', id: m.value.id, licenca: id, resposta })
 
@@ -174,7 +199,7 @@ const items = computed(() => {
   const whole = c.length < 100
   return c.flatMap((x, i) => {
     const q = whole && i > 0 && i <= done.length ? [{ key: `d${i}`, quem: 'jarbas', txt: done[i - 1].pergunta }] : []
-    return [...q, { ...x, key: x.quem + x.at }, ...(x.aprovou ? [{ key: 'card', card: true }] : [])]
+    return [...q, { ...x, key: x.quem + x.at }, ...(x.aprovou && m.value.estado !== 'pronta' ? [{ key: 'card', card: true }] : [])]
   })
 })
 const lastAsk = computed(() => (m.value?.estado === 'voce' ? items.value.findLastIndex((x) => x.pede) : -1))
@@ -189,13 +214,53 @@ watch([() => props.selected, () => m.value?.conversa.at(-1)?.at, () => m.value?.
 }, { immediate: true })
 watch(tab, (k) => { if (k === 'conversa') down() })
 
+// ---- botões das paradas (`escolhas`), limite, sinal de vida e tempo ----
+const escolhas = computed(() => m.value?.escolhas?.opcoes?.length ? m.value.escolhas : null)
+const comEscolhas = computed(() => (escolhas.value ? items.value.findLastIndex((x) => x.quem === 'jarbas' && !x.card && x.at === escolhas.value.at) : -1))
+const escolhe = (o) => call(corpo(m.value, o))
+const perm = computed(() => (m.value && !['pronta', 'cancelada'].includes(m.value.estado) && props.permissoes[m.value.sessionId]) || null)
+const noTerminal = computed(() => !perm.value && !!m.value?.sessionId && props.sessoes.some((s) => s.sessionId === m.value.sessionId && s.state === 'espera'))
+const agora = ref(Date.now())
+const relogio = setInterval(() => (agora.value = Date.now()), 1000)
+onBeforeUnmount(() => clearInterval(relogio))
+function dura(desde, ate = agora.value) {
+  const s = Math.max(0, Math.round((ate - Date.parse(desde)) / 1000))
+  if (s < 60) return t('{n} s', { n: s })
+  const min = Math.floor(s / 60)
+  return min < 60 ? t('{n} min', { n: min }) : t('{h} h {m} min', { h: Math.floor(min / 60), m: min % 60 })
+}
+const pct = (n) => (n || 0).toLocaleString(locale())
+const gasto = computed(() => {
+  if (!worked.value) return ''
+  const p = m.value.teto ? t('{n}% of {limit}%', { n: pct(m.value.gasto), limit: m.value.teto }) : t('{n}%, no limit', { n: pct(m.value.gasto) })
+  const tempo = m.value.inicio && RUN.includes(m.value.estado) ? dura(m.value.inicio) : ''
+  return tempo ? `${tempo}, ${p}` : t('used {what}', { what: p })
+})
+const vida = computed(() => (m.value?.estado === 'trabalhando' && m.value.vida?.txt ? m.value.vida : null))
+const LIMITES = [15, 20, 30, 50, 0]
+const limBtn = ref(null)
+const limEl = ref(null)
+function fechaLim(foco = true) {
+  limAberto.value = false
+  if (foco) nextTick(() => limBtn.value?.focus())
+}
+const foraLim = (e) => { if (!limEl.value?.contains(e.target) && !limBtn.value?.contains(e.target)) fechaLim(!e.target.closest('button, a, input, textarea, select')) } // tocou em outro campo: o foco fica nele
+const escLim = (e) => { if (e.key === 'Escape') { e.preventDefault(); fechaLim() } }
+const ouveLim = (on) => { for (const [n, f] of [['click', foraLim], ['keydown', escLim]]) document[on ? 'addEventListener' : 'removeEventListener'](n, f) }
+watch(limAberto, async (on) => {
+  ouveLim(on)
+  if (on) { await nextTick(); (limEl.value?.querySelector('[aria-pressed=true]:not(:disabled)') ?? limEl.value?.querySelector('button:not(:disabled)'))?.focus() }
+})
+onBeforeUnmount(() => ouveLim(false))
+const limite = async (valor) => { if (await call({ acao: 'limite', id: m.value.id, valor })) fechaLim() }
+
 // visto: o OK vale para o plano ou a entrega que estava nesta tela
 const act = (acao) => call({ acao, id: m.value.id, ...(acao === 'aprovar' ? { visto: m.value.plano } : acao === 'push' ? { visto: m.value.pronta } : {}) })
 // Os botões trocam de lugar quando algo é respondido ou chega: "Dar push" nasce onde estava "Pausar", e a próxima dúvida ou licença
 // onde estava a que você respondeu. Um toque atrasado não pode decidir outra coisa.
 const mudou = ref(false)
 let assenta = null
-watch(() => [m.value?.id, m.value?.estado, !!chama.value, doubt.value?.pergunta, items.value[lastAsk.value]?.key, m.value?.estado === 'aprovar' && JSON.stringify(m.value.plano), ...(m.value?.licencas || []).filter((l) => !l.resposta).map((l) => l.id)].join('|'), (e, antes) => { // texto: só dispara quando muda, e não a cada estado novo
+watch(() => [m.value?.id, m.value?.estado, !!chama.value, doubt.value?.pergunta, items.value[lastAsk.value]?.key, m.value?.estado === 'aprovar' && JSON.stringify(m.value.plano), JSON.stringify(m.value?.escolhas), perm.value?.id, ...(m.value?.licencas || []).filter((l) => !l.resposta).map((l) => l.id)].join('|'), (e, antes) => { // texto: só dispara quando muda, e não a cada estado novo
   clearTimeout(assenta)
   mudou.value = e.split('|')[0] === antes.split('|')[0]
   if (mudou.value) assenta = setTimeout(() => { mudou.value = false }, m.value.estado === 'pronta' ? 1500 : 1000)
@@ -229,7 +294,7 @@ function picked(el) {
   nextTick(() => input.value?.focus())
 }
 const enter = (e, fn) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); fn() } }
-const head = computed(() => ({ previa: '', terminal: m.value.tmux || '', mudancas: m.value.branch || '' })[tab.value])
+const head = computed(() => ({ previa: '', terminal: m.value.tmux || '', mudancas: got.value.arquivos.length ? tn(got.value.arquivos.length, '{n} file', '{n} files') : m.value.branch || '' })[tab.value])
 const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write your answer') : m.value.estado === 'voce' ? t('Write your answer') : m.value.estado === 'aprovar' ? t('What should change in the plan?') : t('Ask for a change')))
 </script>
 
@@ -273,10 +338,18 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
         <button v-for="[k, lb, mv] in TABS" :key="k" type="button" role="tab" :aria-selected="tab === k" :class="{ on: tab === k, mv }" @click="tab = k">{{ lb }}</button>
       </div>
       <div class="ms-r">
-        <span v-if="worked && m.teto">{{ t('used {n}% of {limit}%', { n: (m.gasto || 0).toLocaleString(locale()), limit: m.teto }) }}</span>
+        <span v-if="gasto">{{ gasto }}</span>
         <button v-if="!['pronta', 'cancelada'].includes(m.estado)" type="button" class="btn text sm" :disabled="!canAnswer || busy || mudou" @click="cancel" @blur="cancelAsk = false">{{ cancelAsk ? t('Cancel it?') : t('Cancel') }}</button>
         <button v-if="['trabalhando', 'pausada'].includes(m.estado)" type="button" class="btn text sm" :disabled="!canAnswer || busy || mudou" @click="act('pausar')">{{ m.estado === 'pausada' ? t('Continue') : t('Pause') }}</button>
         <button v-if="m.estado === 'pronta' && !m.push && !m.semCommit && !m.semPush" type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou" @click="act('push')">{{ t('Push') }}</button>
+        <button v-if="!['pronta', 'cancelada'].includes(m.estado)" ref="limBtn" type="button" class="eng" :aria-label="t('Mission limit')" aria-haspopup="dialog" :aria-expanded="limAberto" @click="limAberto = !limAberto"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></svg></button>
+      </div>
+      <div v-if="limAberto && !['pronta', 'cancelada'].includes(m.estado)" ref="limEl" class="lim" role="dialog" :aria-label="t('Mission limit')">
+        <h2>{{ t('Limit of this mission') }}</h2>
+        <p>{{ t('How much of your weekly quota it can use. It has used {n}%.', { n: pct(m.gasto) }) }}</p>
+        <div class="lim-o"><button v-for="n in LIMITES" :key="n" type="button" :aria-pressed="(m.teto || 0) === n" :disabled="!canAnswer || busy || (n > 0 && n <= (m.gasto || 0))" @click="limite(n)">{{ n ? n + '%' : t('No limit') }}</button></div>
+        <p v-if="busy" class="lim-s" role="status">{{ t('Sending…') }}</p>
+        <p v-if="msg" class="ms-err" role="status">{{ msg }}</p>
       </div>
       <MissoesBotao v-if="chama" :missoes="emCurso" :alvo="chama" :resumo="t('needs you')" :atual="m.id" @open="(id) => emit('open', id)" />
     </header>
@@ -294,7 +367,11 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
             <code class="ms-cmd">{{ licenca(x.licenca).o_que }}</code>
             <div v-if="['trabalhando', 'voce', 'pausada'].includes(m.estado)" class="ms-op"><button v-for="[k, l] in LICENCA" :key="k" type="button" :class="{ rc: k === 'missao' }" :disabled="!canAnswer || busy || mudou" @click="libera(x.licenca, k)">{{ t(l, { name: base(m.projeto) }) }}</button></div>
           </div>
-          <div v-else-if="i === lastAsk" class="ms-ask">
+          <div v-else-if="i === comEscolhas" class="ms-ask">
+            <Texto :txt="x.txt" />
+            <div class="ms-op"><button v-for="(o, k) in escolhas.opcoes" :key="k" type="button" :class="{ rc: o.principal }" :disabled="!canAnswer || busy || mudou" @click="escolhe(o)">{{ o.rotulo }}</button></div>
+          </div>
+          <div v-else-if="i === lastAsk && !escolhas" class="ms-ask">
             <Texto :txt="x.txt" />
             <div v-if="x.opcoes" class="ms-op"><button v-for="(o, k) in x.opcoes" :key="k" type="button" :class="{ rc: k === 0 }" :disabled="!canAnswer || busy || mudou" @click="say(o)">{{ o }}</button></div>
           </div>
@@ -319,7 +396,25 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
           <ol><li v-for="(e, k) in m.plano.etapas" :key="k">{{ k + 1 }}. {{ e }}</li></ol>
           <div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou" @click="act('aprovar')">{{ t('Approve and start') }}</button><button type="button" class="btn text sm" :disabled="!canAnswer" @click="input?.focus()">{{ t('Change something') }}</button></div>
         </div>
-        <div v-if="m.estado === 'erro'" class="ms-ask"><p>{{ m.erro }}</p><div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou" @click="act('tentar')">{{ t('Try again') }}</button></div></div>
+        <div v-if="m.estado === 'pronta'" class="ms-pc">
+          <h3>{{ t('Ready') }}</h3>
+          <Entrega :mission="m" />
+        </div>
+        <p v-if="vida" class="vida"><span class="ms-ring" aria-hidden="true"></span><span>{{ t('{what}, {time} ago', { what: vida.txt, time: dura(vida.at) }) }}</span></p>
+        <p v-if="gasto" class="gasto">{{ gasto }}</p>
+        <div v-if="perm" class="ms-ask">
+          <p>{{ tituloPermissao(perm) }}</p>
+          <Permissao :key="perm.id" :session-id="m.sessionId" :perm="perm" :can-answer="canAnswer" :travado="mudou" lista />
+        </div>
+        <div v-else-if="noTerminal" class="ms-ask">
+          <p>{{ t('Answer in the terminal.') }}</p>
+          <div class="ms-f"><button type="button" class="btn text sm" :disabled="!canAnswer" @click="emit('teclado', m.sessionId)">{{ t('Use the keyboard') }}</button></div>
+        </div>
+        <div v-if="escolhas && comEscolhas < 0" class="ms-ask">
+          <p v-if="m.erro">{{ m.erro }}</p>
+          <div class="ms-op"><button v-for="(o, k) in escolhas.opcoes" :key="k" type="button" :class="{ rc: o.principal }" :disabled="!canAnswer || busy || mudou" @click="escolhe(o)">{{ o.rotulo }}</button></div>
+        </div>
+        <div v-if="m.estado === 'erro' && !escolhas" class="ms-ask"><p>{{ m.erro }}</p><div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou" @click="act('tentar')">{{ t('Try again') }}</button></div></div>
         <p v-if="m.estado === 'trabalhando' && m.espera" class="ms-wait">{{ t('Waiting: {why}', { why: m.espera }) }}</p>
         <p v-if="m.fila && !['voce', 'cancelada'].includes(m.estado)" class="ms-wait">{{ m.estado === 'pausada' ? t('Your message goes in when you continue.') : m.estado === 'erro' ? t('Your message goes in when you try again.') : t('Your message goes in when the current step ends.') }}</p>
       </div>
@@ -360,7 +455,20 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
           <div v-else class="ms-em">{{ !worked ? (m.estado === 'erro' ? t('Stopped by an error') : m.estado === 'cancelada' ? t('Cancelled') : t('The terminal opens when you approve')) : termErr || t('Reading the terminal…') }}</div>
         </template>
         <template v-else-if="tab === 'mudancas'">
-          <div v-if="got.arquivos.length" class="ms-df"><div v-for="a in got.arquivos" :key="a.nome"><b>{{ a.nome }}</b><span>{{ a.novo ? t('new') : a.mais === null ? t('binary') : [a.mais && '+' + a.mais, a.menos && '-' + a.menos].filter(Boolean).join(' ') }}</span></div></div>
+          <div v-if="got.arquivos.length" class="ms-df">
+            <div v-for="a in got.arquivos" :key="a.nome" class="arq">
+              <button type="button" :disabled="a.link" :aria-expanded="a.link ? undefined : !!abertos[a.nome]" @click="abre(a.nome)"><b>{{ a.nome }}</b><span>{{ a.link ? t('shortcut') : a.novo ? t('new') : a.mais === null ? t('binary') : [a.mais && '+' + a.mais, a.menos && '-' + a.menos].filter(Boolean).join(' ') }}</span></button>
+              <template v-if="abertos[a.nome]">
+                <p v-if="abertos[a.nome].lendo" class="dif-s" role="status"><span class="ms-ring sm" aria-hidden="true"></span>{{ t('Reading the file…') }}</p>
+                <p v-else-if="abertos[a.nome].erro" class="ms-err" role="status">{{ abertos[a.nome].erro }} <button type="button" class="linkish" @click="le(a.nome)">{{ t('Try again') }}</button></p>
+                <template v-else>
+                  <div v-if="abertos[a.nome].linhas.length" class="dif" tabindex="0"><div><i v-for="(l, k) in abertos[a.nome].linhas" :key="k" :class="{ m: l.t === '+', n: l.t === '-', h: l.t === '@' }">{{ l.t !== '@' ? l.t + ' ' + l.txt : l.txt.startsWith('@@') ? l.txt : '@@ ' + l.txt }}</i></div></div>
+                  <p v-else class="dif-s">{{ t('Nothing to show for this file.') }}</p>
+                  <p v-if="abertos[a.nome].cortado" class="dif-s">{{ t('The file is long: only the beginning is shown.') }}</p>
+                </template>
+              </template>
+            </div>
+          </div>
           <div v-else-if="m.estado === 'iniciando'" class="ms-em"><span class="ms-ring big" aria-hidden="true"></span>{{ t('Starting') }}</div>
           <div v-else class="ms-em">{{ t('No file changed') }}</div>
         </template>
@@ -400,7 +508,7 @@ label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: now
 .ms-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--orange); }
 
 .ms-ws { position: fixed; inset: 0; z-index: 50; background: var(--paper); display: grid; grid-template: 56px minmax(0, 1fr) / 400px minmax(0, 1fr); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
-.ms-wt { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 400px) minmax(max-content, 1fr) max-content auto; align-items: center; padding-right: 14px; }
+.ms-wt { position: relative; grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 400px) minmax(max-content, 1fr) max-content auto; align-items: center; padding-right: 14px; }
 .ms-l { display: flex; align-items: center; gap: 10px; padding-left: 12px; min-width: 0; }
 .ms-l h1 { margin: 0; font-size: 16px; line-height: 22px; letter-spacing: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ms-l .close { width: 36px; height: 36px; margin: 0; flex: none; }
@@ -453,13 +561,45 @@ label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: now
 .ms-cmd { display: block; margin-top: 10px; font: 13px/19px var(--mono); color: var(--body); overflow-wrap: anywhere; }
 .ms-sz button { border: 0; background: none; color: var(--muted); font: inherit; padding: 4px 9px; border-radius: 7px; cursor: pointer; }
 .ms-sz .on { background: var(--line); color: var(--ink); }
-.ms-stg { flex: 1; min-height: 0; overflow: auto; display: grid; background: var(--card-hi); }
+.ms-stg { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); background: var(--card-hi); }
+.ms-df { min-width: 0; }
 .ms-em { place-self: center; display: grid; justify-items: center; gap: 18px; color: var(--muted); font-size: 16px; text-align: center; padding: 24px; }
-.ms-trm { background: #141314; color: #d9d7d9; padding: 20px 22px; font: 13px/21px var(--mono); overflow: auto; min-height: 0; }
-.ms-trm div { white-space: pre-wrap; overflow-wrap: anywhere; } .ms-trm .dim { color: #8f8c8f; }
+.ms-trm { background: var(--term); color: var(--term-ink); padding: 20px 22px; font: 13px/21px var(--mono); overflow: auto; min-height: 0; }
+.ms-trm div { white-space: pre-wrap; overflow-wrap: anywhere; } .ms-trm .dim { opacity: .65; }
 .ms-df { padding: 18px 22px; font: 13px/22px var(--mono); color: var(--body); }
-.ms-df div { display: flex; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--rule); }
-.ms-df b { font-weight: 400; overflow-wrap: anywhere; } .ms-df span { margin-left: auto; color: var(--muted); white-space: nowrap; }
+.arq { border-bottom: 1px solid var(--rule); }
+.arq > button { width: 100%; min-height: 44px; display: flex; gap: 16px; align-items: center; padding: 9px 0; border: 0; background: none; color: var(--body); font: inherit; text-align: left; cursor: pointer; }
+.arq > button:disabled { cursor: default; }
+.arq > button:focus-visible, .dif:focus-visible, .eng:focus-visible, .lim-o button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.arq b { font-weight: 400; min-width: 0; overflow-wrap: anywhere; } .arq > button > span { margin-left: auto; color: var(--muted); white-space: nowrap; }
+.dif { margin: 0 0 14px; padding: 12px 0; border-radius: 10px; background: var(--term); color: var(--term-ink); overflow: auto; }
+.dif > div { width: max-content; min-width: 100%; }
+.dif i { display: block; font-style: normal; padding: 0 14px; white-space: pre; min-height: 21px; }
+.dif .m { background: var(--term-add); color: var(--term-add-ink); } .dif .n { background: var(--term-del); color: var(--term-del-ink); } .dif .h { opacity: .65; }
+.dif-s { display: flex; gap: 10px; align-items: center; margin: 0 0 12px; font: 13px/19px 'Roboto', sans-serif; color: var(--muted); }
+.ms-df .ms-err { margin: 0 0 12px; font-family: 'Roboto', sans-serif; }
+.vida { display: flex; gap: 10px; align-items: center; margin: 0; font-size: 14px; line-height: 20px; color: var(--body); overflow-wrap: anywhere; }
+.vida .ms-ring { width: 14px; height: 14px; border-width: 2px; flex: none; }
+.gasto { display: none; margin: 0; font-size: 13px; line-height: 19px; color: var(--muted); }
+@media (max-width: 1280px) { .ms-ws:has(.ms-cal) .gasto { display: block; } } /* o aviso de outra missão tomou o lugar dele no topo */
+.ms-ask :deep(.pm) { margin-top: 10px; } .ms-ask :deep(.pm-d) { margin: 8px 0 0; font-size: 14px; line-height: 20px; color: var(--body); }
+.ms-ask :deep(.pm-op) { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.ms-ask :deep(.pm-op button) { text-align: left; padding: 11px 14px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--ink); font: inherit; font-size: 15px; cursor: pointer; overflow-wrap: anywhere; }
+.ms-ask :deep(.pm-op button:hover:not(:disabled)) { border-color: var(--orange); }
+.ms-ask :deep(.pm-op button:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ms-ask :deep(.pm-op button:disabled) { opacity: .55; cursor: default; }
+.ms-ask :deep(.pm-op strong) { display: block; font-weight: 500; } .ms-ask :deep(.pm-op .fq-eff) { display: block; font-size: 13px; line-height: 19px; color: var(--muted); }
+.eng { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; color: var(--ink); cursor: pointer; }
+.eng:hover, .eng[aria-expanded=true] { background: var(--line); }
+.lim { position: absolute; top: 52px; right: 14px; z-index: 60; width: 360px; max-width: calc(100vw - 20px); box-sizing: border-box; padding: 18px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); box-shadow: 0 16px 44px var(--shade); white-space: normal; }
+.lim h2 { margin: 0 0 4px; font-size: 16px; line-height: 22px; font-weight: 500; }
+.lim p { margin: 0 0 14px; font-size: 14px; line-height: 20px; color: var(--body); }
+.lim .lim-s, .lim .ms-err { margin: 12px 0 0; } .lim .ms-err { color: var(--err); }
+.lim-o { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.lim-o button { height: 44px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--ink); font: inherit; font-size: 15px; cursor: pointer; }
+.lim-o button:last-child { grid-column: 1 / -1; }
+.lim-o button:hover:not(:disabled), .lim-o [aria-pressed=true] { border-color: var(--orange); }
+.lim-o button:disabled { opacity: .45; cursor: default; }
 @keyframes ms-in { from { opacity: 0; transform: translateY(6px); } }
 
 @media (max-width: 820px) {
@@ -468,6 +608,9 @@ label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: now
   .ms-ws { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
   .ms-wt { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 8px 10px 6px 0; }
   .ms-r span { display: none; }
+  .gasto { display: block; }
+  .eng { width: 44px; height: 44px; }
+  .lim { right: 10px; }
   .ms-tb { grid-row: 2; grid-column: 1 / -1; padding-left: 10px; }
   .ms-tb button { flex: 1; padding: 0 6px; height: 40px; } .ms-tb .mv { display: block; }
   .ms-lc, .ms-pv { grid-row: 2; grid-column: 1; }

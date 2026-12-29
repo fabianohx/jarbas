@@ -25,6 +25,7 @@ from . import uso as uso_mod
 from . import regras as regras_mod
 from . import bots as bots_mod
 from . import missao as missao_mod
+from . import permissao as permissao_mod
 from . import browser as browser_mod
 from . import preview as preview_mod
 from . import sessionview as sessionview_mod
@@ -302,7 +303,7 @@ def _conflicts(rows, roots):
 
 
 def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=None, wait_fn=None, signals_fn=None, watch_fn=None,
-                quota_fn=None, repo_fn=None, shadow_fn=None, preview_fn=None, bot_fn=None):
+                quota_fn=None, repo_fn=None, shadow_fn=None, preview_fn=None, bot_fn=None, perm_fn=None):
     list_fn = list_fn or sessions_mod.list_sessions
     watch_fn = watch_fn or _watch
     quota_fn = quota_fn or quota_mod.read
@@ -492,6 +493,7 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
             "regras": [{**{k: v for k, v in x.items() if k != "vida"}, **stats.get(x["id"], {})}
                        for x in rules],  # as chaves já contadas ficam no servidor
             "missoes": [missao_mod.public(m) for m in missao_mod.todas()[:20]],
+            "permissoes": permissao_mod.lidas(agents, turns, perm_fn, cfg, mission),
             "bots": (bots_ := regras_mod.bots()),
             "prontos": bots_mod.ready(bots_, decide_mod.known_outcome),
             "uso": uso_mod.share(quota_now, [b["id"] for b in bots_]),

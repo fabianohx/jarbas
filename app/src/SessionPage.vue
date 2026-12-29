@@ -23,6 +23,7 @@ const props = defineProps({
   ago: { type: Function, required: true },
   regras: { type: Array, default: () => [] },
   sessions: { type: Array, default: () => [] },
+  teclado: Boolean, // veio de "Usar o teclado": já abre escrevendo no terminal
 })
 const emit = defineEmits(['close', 'explain', 'ask', 'mission'])
 const STATE_LABEL = computed(() => ({ espera: t('waiting for you'), trabalhando: t('working'), parada: t('stopped'), concluida: t('done') }))
@@ -101,6 +102,7 @@ function placeBar() { // no iPhone a barra de teclas fica logo acima do teclado
   const vv = window.visualViewport
   if (vv) document.documentElement.style.setProperty('--kb', `${Math.max(0, window.innerHeight - vv.height - vv.offsetTop)}px`)
 }
+onMounted(() => { if (props.teclado) startTyping() }) // no iPhone o teclado só sobe com um toque no terminal
 function stopTyping() {
   window.visualViewport?.removeEventListener('resize', placeBar)
   typing.value = false
