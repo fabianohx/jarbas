@@ -179,8 +179,6 @@ class MissaoTest(unittest.TestCase):
 
     def test_duvidas_plano_e_aprovacao(self):
         mid = missao.criar("Quero ver o uso", str(self.repo))["id"]
-        with self.assertRaises(missao.Fora):  # uma por vez
-            missao.criar("Outra", str(self.repo))
         m = self.pensa(mid, [{"pergunta": "Onde fica?", "opcoes": ["Ajustes", "Menu"], "recomendada": 0}])
         self.assertEqual(m["estado"], "duvidas")
         with self.assertRaises(missao.Fora):  # sem plano aprovado, nada começa
@@ -194,6 +192,27 @@ class MissaoTest(unittest.TestCase):
         with self.assertRaisesRegex(missao.Fora, "tela estava velha"):  # o OK era do plano de antes
             missao.aprovar(mid, {**missao.get(mid)["plano"], "nome": "O de antes"})
         self.assertEqual(missao.get(mid)["estado"], "aprovar")
+
+    def test_ate_tres_ao_mesmo_tempo_cada_uma_na_sua_pasta(self):
+        a, b = self.rodando(), self.rodando()  # o mesmo pedido, no mesmo projeto
+        ma, mb = missao.get(a), missao.get(b)
+        self.assertEqual((ma["estado"], mb["estado"]), ("trabalhando", "trabalhando"))
+        for k in ("pasta", "branch", "tmux", "sessionId"):
+            self.assertNotEqual(ma[k], mb[k])
+        c = missao.criar("Outra", str(self.repo))["id"]
+        with self.assertRaisesRegex(missao.Fora, "3 missões"):
+            missao.criar("Mais uma", str(self.repo))
+        missao.cancelar(c)
+        missao.criar("Mais uma", str(self.repo))  # abriu vaga
+
+    def test_parada_de_uma_missao_nao_mexe_na_outra(self):
+        a, b = self.rodando(), self.rodando()
+        antes = missao.get(b)
+        agentes = [{"sessionId": missao.get(a)["sessionId"], "status": "idle", "pid": 1}, {"sessionId": antes["sessionId"], "status": "busy", "pid": 2}]
+        ask = mock.Mock(return_value=gerente("chamar", "Qual cor?"))
+        missao.tick(agentes, lambda sid: {"text": "Terminei a parte 1.", "at": "t1", "work": []}, send=lambda *a, **k: None, ask=ask, sync=True)
+        self.assertEqual((missao.get(a)["estado"], ask.call_count), ("voce", 1))
+        self.assertEqual(missao.get(b), antes)
 
     def test_inicia_em_pasta_e_branch_proprias_sem_push(self):
         mid = self.rodando()

@@ -317,7 +317,8 @@ const missoes = computed(() => state.value?.missoes ?? [])
 const missaoOpen = ref(null)
 const missaoProjeto = ref('')
 const missaoVista = ref(localStorage.getItem('jarbas.missaoVista') || '') // a pronta que você já abriu não chama mais
-const missaoAtiva = computed(() => missoes.value.find((m) => !['pronta', 'cancelada'].includes(m.estado)) ?? missoes.value.find((m) => m.estado === 'pronta' && !m.push && m.id !== missaoVista.value) ?? null)
+const missoesAbertas = computed(() => missoes.value.filter((m) => !['pronta', 'cancelada'].includes(m.estado)))
+const missaoAtiva = computed(() => missoesAbertas.value.find((m) => ['duvidas', 'aprovar', 'voce', 'erro'].includes(m.estado)) ?? missoesAbertas.value.find((m) => m.estado !== 'pausada') ?? missoesAbertas.value[0] ?? missoes.value.find((m) => m.estado === 'pronta' && !m.push && m.id !== missaoVista.value) ?? null)
 const missaoRoda = computed(() => ['pensando', 'iniciando', 'trabalhando'].includes(missaoAtiva.value?.estado))
 const missaoStatus = computed(() => {
   const m = missaoAtiva.value
@@ -647,7 +648,7 @@ onBeforeUnmount(() => {
   </Transition>
 
   <button v-if="missaoAtiva && !(tab === 'missao' && missaoOpen) && !sessionOpen && !settingsOpen" type="button" class="ms-pill" @click="openMissao(missaoAtiva.id)">
-    <span v-if="missaoRoda" class="ms-ring" aria-hidden="true"></span><i v-else class="ms-pill-dot" aria-hidden="true"></i><span>{{ missaoAtiva.nome }} <small>{{ missaoStatus }}</small></span>
+    <span v-if="missaoRoda" class="ms-ring" aria-hidden="true"></span><i v-else class="ms-pill-dot" aria-hidden="true"></i><span>{{ missaoAtiva.nome }} <small>{{ missaoStatus }}{{ missoesAbertas.length > 1 ? ` · +${missoesAbertas.length - 1}` : '' }}</small></span>
   </button>
 
   <SessionPage v-if="openSession" :key="openSession.sessionId" :session="openSession" :missao="missaoAberta(openSession)" :pending="pending.find((p) => p.sessionId === openSession.sessionId) ?? null"

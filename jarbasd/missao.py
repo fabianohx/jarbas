@@ -40,6 +40,7 @@ ENTREGA_MAX = 5  # tentativas de digitar na sessão
 SUMIU = timedelta(minutes=2)
 TRAVADA = timedelta(minutes=10)  # sem conseguir digitar (texto na caixa, terminal não achado) até te chamar
 ABRIR_S = 60
+MAX_ABERTAS = 3  # missões ao mesmo tempo
 TETO, TETO_MAX = 10, 50  # % da semana que a missão pode gastar
 TIPOS = ["funcionalidade", "correcao", "tela", "pesquisa", "outro"]
 ALPHA = "origin/alpha"  # nos projetos do Nectar o trabalho sai dela; o origin/HEAD ainda aponta para a master
@@ -183,6 +184,23 @@ def sessoes():
 def digitando():
     """Há missão em que o Jarbas pode escrever agora? Então a lista de sessões é lida na hora: a guardada ainda diz "parada" logo depois de um envio."""
     return any(m["estado"] == "trabalhando" for m in todas())
+
+
+def _choque(m, comecadas=False):
+    """Levanta Fora se outra missão aberta já usa a sessão ou uma das pastas desta. Missão nova não conta: ela cria a pasta dela.
+    comecadas: só as que já entraram na sessão (duas planejadas para a mesma pasta não podem barrar uma à outra)."""
+    def usa(x):
+        pastas = [x["projeto"] if x.get("assumida") else x.get("pasta"), x.get("pasta"), *(p["pasta"] for p in x.get("pares") or [])]
+        return {x.get("alvo"), x.get("sessionId")} - {None}, {os.path.realpath(p) for p in pastas if p}
+    sessao, pastas = usa(m)
+    for o in todas():
+        if o["id"] == m["id"] or o["estado"] not in ABERTAS or (comecadas and not o.get("pasta")):
+            continue
+        dela, la = usa(o)
+        if sessao & dela:
+            raise Fora(i18n.t("Another mission is using this session. Talk to it there."))
+        if m.get("assumida") and pastas & la:
+            raise Fora(i18n.t("The mission {name} is already working in {folder}. Finish or cancel it first.", name=o["nome"], folder=_curta(min(pastas & la))))
 
 
 def _save(m):
@@ -386,13 +404,14 @@ def criar(pedido, projeto, teto=None, sessao=None):
         if sessao.get("status") != "busy" and not (path and sessions.turn_since(sessions.read_turn(path))):
             raise Fora(i18n.t("This session has no conversation yet. Ask it for something first, or use “Start a task”."))
     with _lock:
-        if any(m["estado"] in ABERTAS for m in todas()):
-            raise Fora(i18n.t("There is already a mission in progress. Finish or cancel it first."))
+        if sum(m["estado"] in ABERTAS for m in todas()) >= MAX_ABERTAS:
+            raise Fora(i18n.t("There are already {n} missions in progress. Finish or cancel one first.", n=MAX_ABERTAS))
         m = {"id": uuid.uuid4().hex[:8], "criada": _now().isoformat(), "estado": "pensando", "nome": pedido[:60], "pedido": pedido, "projeto": root,
              "conversa": [], "duvidas": [], "plano": None, "etapa": 0, "diario": [], "decidi": [], "fila": [], "chamadas": 0, "reprovas": 0,
              "semAvanco": 0, "falhas": 0, "teto": teto, "passo": teto, "peso": 0, "gasto": 0}
         if sessao:
             m.update(assumida=True, alvo=sessao["sessionId"], tmux=sessao["name"], nome=sessao["name"][:60], semPush=not _sua_branch(root, branch))
+            _choque(m)
         _say(m, "voce", pedido)
         _save(m)
     _spawn(pensar, m["id"])
@@ -587,8 +606,8 @@ def dizer(mid, texto, duvida=None):
             m.update(estado="pensando", ajuste=texto)
             think.append(1)
         elif m["estado"] in {"trabalhando", "voce", "pausada", "iniciando", "pronta"}:
-            if m["estado"] == "pronta" and m.get("assumida") and any(o["estado"] in ABERTAS and m["alvo"] in (o.get("alvo"), o.get("sessionId")) for o in todas()):
-                raise Fora(i18n.t("Another mission is using this session. Talk to it there."))
+            if m["estado"] == "pronta" and m.get("assumida"):
+                _choque(m)
             negadas = [p for p in m.get("licencas") or [] if m.get("assumida") and p["tipo"] == "commit" and p["resposta"] == "nao"]
             if negadas and (m["estado"] == "pronta" or "commit" in texto.lower()) and not SEM_ISSO.search(texto):  # você mudou de ideia: o "não" de antes deixa de valer, e ela volta a pedir
                 for p in negadas:
@@ -814,37 +833,38 @@ def _avisa_sumidas(m):
 def _trava_viva(m, liga):
     """Põe (ou tira) a trava no settings.local.json da pasta em que a sessão foi aberta. O Claude Code relê o arquivo com ela aberta.
     Só entra e sai a entrada desta missão: o resto do arquivo é seu e fica como está."""
-    dados, path = DIR / m["id"], Path(os.path.realpath(Path(m["sessaoPasta"]) / ".claude" / "settings.local.json"))
-    (dados / "solta").unlink(missing_ok=True) if liga else (dados / "solta").touch()  # antes do arquivo: se ele não der para mudar, a trava já não vale
-    try:
-        texto = path.read_text()
-    except FileNotFoundError:
-        texto = ""
-    if not liga and not texto:
-        return
-    cfg = json.loads(texto or "{}")
-    if not isinstance(cfg, dict):
-        raise RuntimeError(i18n.t("The file {path} is not valid.", path=_curta(path)))
-    comando_ = shlex.join([sys.executable, str(Path(__file__).resolve().parent / "missao_trava.py"), m["pasta"], str(dados), m["alvo"]])
-    quer = [{"matcher": "*", "hooks": [{"type": "command", "command": comando_, "timeout": 20, "onFailure": "block"}]}] if liga else []
-    hooks = cfg["hooks"] = cfg.get("hooks") or {}
-    antes = hooks.get("PreToolUse") or []
-    hooks["PreToolUse"] = [h for h in antes if str(dados) not in json.dumps(h, ensure_ascii=False)] + quer
-    if hooks["PreToolUse"] == antes:
-        return
-    if not hooks["PreToolUse"]:
-        del hooks["PreToolUse"]
-    if not hooks:
-        del cfg["hooks"]
-    if not cfg:  # só existia por causa da trava
-        path.unlink()
-        return
-    path.parent.mkdir(exist_ok=True)
-    tmp = path.with_name(path.name + ".jarbas")
-    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
-    if texto:
-        os.chmod(tmp, path.stat().st_mode & 0o777)
-    os.replace(tmp, path)
+    with _lock:  # duas missões podem ter a sessão aberta na mesma pasta: uma não apaga a trava da outra
+        dados, path = DIR / m["id"], Path(os.path.realpath(Path(m["sessaoPasta"]) / ".claude" / "settings.local.json"))
+        (dados / "solta").unlink(missing_ok=True) if liga else (dados / "solta").touch()  # antes do arquivo: se ele não der para mudar, a trava já não vale
+        try:
+            texto = path.read_text()
+        except FileNotFoundError:
+            texto = ""
+        if not liga and not texto:
+            return
+        cfg = json.loads(texto or "{}")
+        if not isinstance(cfg, dict):
+            raise RuntimeError(i18n.t("The file {path} is not valid.", path=_curta(path)))
+        comando_ = shlex.join([sys.executable, str(Path(__file__).resolve().parent / "missao_trava.py"), m["pasta"], str(dados), m["alvo"]])
+        quer = [{"matcher": "*", "hooks": [{"type": "command", "command": comando_, "timeout": 20, "onFailure": "block"}]}] if liga else []
+        hooks = cfg["hooks"] = cfg.get("hooks") or {}
+        antes = hooks.get("PreToolUse") or []
+        hooks["PreToolUse"] = [h for h in antes if str(dados) not in json.dumps(h, ensure_ascii=False)] + quer
+        if hooks["PreToolUse"] == antes:
+            return
+        if not hooks["PreToolUse"]:
+            del hooks["PreToolUse"]
+        if not hooks:
+            del cfg["hooks"]
+        if not cfg:  # só existia por causa da trava
+            path.unlink()
+            return
+        path.parent.mkdir(exist_ok=True)
+        tmp = path.with_name(path.name + ".jarbas")
+        tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+        if texto:
+            os.chmod(tmp, path.stat().st_mode & 0o777)
+        os.replace(tmp, path)
 
 
 def _assumir(m, agentes=None):
@@ -860,9 +880,9 @@ def _assumir(m, agentes=None):
     (DIR / m["id"] / "artefato").mkdir(exist_ok=True)
     _licencas(m)
     (DIR / m["id"] / "missao.md").write_text(documento(m))
-    _change(m["id"], lambda x: x.update({k: m[k] for k in ("pasta", "branch", "raiz", "base", "sessionId", "sessaoPasta", "pares")}, estado="trabalhando", etapa=max(x["etapa"], 1),
+    _change(m["id"], lambda x: (_choque(m, comecadas=True), x.update({k: m[k] for k in ("pasta", "branch", "raiz", "base", "sessionId", "sessaoPasta", "pares")}, estado="trabalhando", etapa=max(x["etapa"], 1),
                  inicio=x.get("inicio") or _now().isoformat(), lido=x.get("lido") or _now().isoformat(), visto=None, pendente=None, prova="falta",
-                 espera=i18n.t("Waiting for the session to finish what it is doing.") if agent.get("status") != "idle" else ""), {"iniciando"})
+                 espera=i18n.t("Waiting for the session to finish what it is doing.") if agent.get("status") != "idle" else "")), {"iniciando"})
 
 
 def _soltar(m, agent):

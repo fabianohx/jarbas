@@ -195,6 +195,31 @@ class AssumirTest(unittest.TestCase):
     def travada(self):
         return self.local.exists() and "missao_trava.py" in self.local.read_text()
 
+    def test_duas_missoes_nao_usam_a_mesma_sessao_nem_a_mesma_pasta(self):
+        self.comecou()
+        with self.assertRaisesRegex(missao.Fora, "esta sessão"):
+            missao.criar("", "", sessao=self.vivos[0])
+        with self.assertRaisesRegex(missao.Fora, "já está trabalhando em"):
+            missao.criar("", "", sessao={**self.vivos[0], "sessionId": "s2", "name": "outra"})
+        self.assertEqual(missao.criar("Tarefa nova", str(self.repo))["estado"], "pensando")  # esta ganha a pasta dela
+
+    def test_segunda_pasta_de_outra_missao_barra_na_hora_de_comecar(self):
+        self.vivos.append({"sessionId": "s2", "name": "back", "cwd": str(self.back), "status": "idle"})
+        a = missao.criar("", "", sessao=self.vivos[0])["id"]
+        self.pensa(a)
+        missao._change(a, lambda x: x.update(estado="iniciando", pares=[{"pasta": str(self.back)}]))
+        with self.assertRaisesRegex(missao.Fora, "já está trabalhando em"):
+            missao.criar("", "", sessao=self.vivos[1])
+        b = missao.criar("Nova", str(self.repo))["id"]  # a que só foi planejada para a mesma pasta não barra; a que começou, sim
+        missao._change(b, lambda x: x.update(assumida=True, alvo="s2", tmux="back", projeto=os.path.realpath(self.back)))
+        missao._assumir(missao.get(a), lambda: self.vivos)
+        self.assertEqual(missao.get(a)["estado"], "trabalhando")
+        self.pensa(b)
+        missao._change(b, lambda x: x.update(estado="iniciando"))
+        missao.iniciar(b, agentes=lambda: self.vivos)
+        self.assertEqual(missao.get(b)["estado"], "erro")
+        self.assertIn("já está trabalhando em", missao.get(b)["erro"])
+
     def test_plano_mostra_as_pastas_e_a_sessao_segue_sua_ate_voce_aprovar(self):
         mid = missao.criar("", "", sessao=self.vivos[0])["id"]
         m = self.pensa(mid)
