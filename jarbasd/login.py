@@ -30,7 +30,10 @@ def said_in(err):
 
 
 class Failed(Exception):
-    pass
+    """app: a tela recusou ou não abriu, e a sessão pode achar a causa; sem isso (extensão desligada, senha faltando), só você resolve."""
+    def __init__(self, msg, app=False):
+        super().__init__(msg)
+        self.app = app
 
 
 def target(url):
@@ -96,6 +99,6 @@ def ext_sign_in(t, timeout=90):
         raise Failed(i18n.t("I typed the login from ~/.jarbas/.env on {host}, but the password did not stay in the field.", host=t["host"]))
     if cred and out["error"] == "continua":
         said = f"{screen_said()}{out['detail'][:140]}" if out.get("detail") else i18n.t(" (wrong password?)")
-        raise Failed(i18n.t("I used the login from ~/.jarbas/.env on {host}, but the login screen is still there{said}.", host=t["host"], said=said))
+        raise Failed(i18n.t("I used the login from ~/.jarbas/.env on {host}, but the login screen is still there{said}.", host=t["host"], said=said), app=bool(out.get("detail")))
     msg = EXT_ERRORS.get(out["error"])
-    raise Failed(i18n.t(msg, host=t["host"], hint=i18n.t("~/.jarbas/.env (JARBAS_LOGIN_EMAIL and JARBAS_LOGIN_SENHA)")) if msg else i18n.t("The extension could not sign in on {host}", host=t["host"]) + (f" ({out['detail']})" if out["detail"] else "") + ".")
+    raise Failed(i18n.t(msg, host=t["host"], hint=i18n.t("~/.jarbas/.env (JARBAS_LOGIN_EMAIL and JARBAS_LOGIN_SENHA)")) if msg else i18n.t("The extension could not sign in on {host}", host=t["host"]) + (f" ({out['detail']})" if out["detail"] else "") + ".", app=out["error"] == "branco")

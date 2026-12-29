@@ -278,6 +278,36 @@ class MissaoTest(unittest.TestCase):
             self.assertEqual(m["estado"], "voce")
             self.assertIn("a extensão não está ligada", self.calls[-1])
 
+    def test_login_recusado_pela_tela_vai_para_a_sessao_antes_de_voce(self):
+        url = "http://uso.projeto.localhost"
+        pede = {**gerente("chamar", "Pode entrar?"), "login": url}
+        mid = self.rodando()
+        self.calls.clear()
+        srv = [{"name": "uso", "url": url, "dir": missao.get(mid)["pasta"]}]
+        recusa = missao.login.Failed("A tela diz: nectar-auth sem resposta", app=True)
+        with mock.patch.object(missao.servers, "srv_list", lambda **k: srv), mock.patch.object(missao.login, "sign_in", side_effect=recusa) as entrar:
+            for at in ("t1", "t2"):
+                n = len(self.sent)
+                m, _ = self.para(mid, pede, at)
+                self.assertEqual((m["estado"], self.calls, len(self.sent)), ("trabalhando", [], n + 1))
+                self.assertIn("nectar-auth sem resposta", self.sent[-1])
+            m, _ = self.para(mid, pede, "t3")
+            self.assertEqual((m["estado"], entrar.call_count, len(self.calls), len(self.sent)), ("voce", 3, 1, n + 1))
+            self.assertIn("nectar-auth sem resposta", m["pergunta"])
+
+    def test_a_tela_que_recusa_e_da_sessao_e_a_extensao_desligada_e_sua(self):
+        from jarbasd import browser, login
+        t = login.target("http://uso.localhost")
+        casos = (("continua", "auth fora", True), ("continua", "", False), ("branco", "", True), ("semsenha", "", False))
+        for erro, detalhe, app in casos:
+            with self.subTest(erro=erro, detalhe=detalhe), mock.patch.object(login, "credentials", lambda: ("a", "b")), \
+                    mock.patch.object(browser, "call", lambda *a, **k: {"result": "erro", "error": erro, "detail": detalhe}), self.assertRaises(login.Failed) as e:
+                login.sign_in(t)
+            self.assertEqual(e.exception.app, app)
+        with mock.patch.object(login, "credentials", lambda: None), mock.patch.object(browser, "call", side_effect=browser.Failed("desligada")), self.assertRaises(login.Failed) as e:
+            login.sign_in(t)
+        self.assertFalse(e.exception.app)
+
     def test_login_que_nao_e_da_missao_fica_com_voce(self):
         for url, ligado in (("https://app.exemplo.com", True), ("http://outro.localhost", True), ("http://uso.localhost", False)):
             mid = self.rodando()

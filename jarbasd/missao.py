@@ -1440,6 +1440,12 @@ def _entra(mid, agent, since, tela, send):
             como = login.sign_in(tela)
         except login.Failed as exc:
             erro = i18n.t("I could not log in on my own: {error}", error=exc)
+            if exc.app and vezes < ajustes.get("loginTentativas"):  # a sessão procura a causa e pede de novo; na última tentativa, vai para você
+                from .decide import login_tell_text  # aqui: decide importa meio Jarbas
+                _registra(mid, erro)
+                _change(mid, lambda x: _say(x, "jarbas", erro + i18n.t(" I told the session, so it can look for the cause.")))
+                _entrega(mid, agent, since, login_tell_text(host, str(exc)) + i18n.t(" When it is fixed, end the turn with the URL of the screen and I will sign in again. If you can't fix it within the mission, say what is missing."), send)
+                return
         else:
             dito = i18n.t("I signed in to {host} in Chrome.", host=host) if como == "logou" else i18n.t("{host} is already signed in in Chrome.", host=host)
             _registra(mid, dito)

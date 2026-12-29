@@ -30,6 +30,8 @@ TEXTS = {
     "The session is asking for a permission in the terminal.": "A sessão está pedindo uma permissão no terminal.",
     "I signed in to {host} {n} times and the session still asks for login. Can you take a look?": "Entrei em {host} {n} vezes e a sessão continua pedindo login. Pode dar uma olhada?",
     "Try to sign in again": "Tente entrar de novo",
+    " I told the session, so it can look for the cause.": " Avisei a sessão, para ela procurar a causa.",
+    " When it is fixed, end the turn with the URL of the screen and I will sign in again. If you can't fix it within the mission, say what is missing.": " Quando estiver resolvido, termine o turno com a URL da tela, que eu entro de novo. Se não der para resolver dentro da missão, diga o que falta.",
     "Go on without the screen and list what was left unchecked": "Siga sem a tela e liste o que ficou sem conferir",
     "I answered {n} times and the mission did not move forward. How do you want to go on?": "Respondi {n} vezes e a missão não avançou. Como você quer seguir?",
     "The session wants something that is yours: {what}": "A sessão quer algo que é seu: {what}",
