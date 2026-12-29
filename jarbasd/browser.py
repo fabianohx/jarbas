@@ -18,7 +18,9 @@ from pathlib import Path
 from .classify import HOME
 
 EXT_ID = "phjhcfjhgdmnkgoanacngpigbfnopebn"  # fixo pela "key" do extension/manifest.json
+EXT_LOJA = "conkkkdhbdlnnehhkmjigjjofkplllph"  # a da Chrome Web Store
 EXT_ORIGIN = f"chrome-extension://{EXT_ID}"
+EXT_ORIGINS = {EXT_ORIGIN, f"chrome-extension://{EXT_LOJA}"}
 ALIVE_S = 75   # a extensão pergunta a cada 20 s e o alarme a acorda a cada 30 s
 OFF = "A extensão do Jarbas não está conectada no Chrome."
 OPS = {"reload", "tabs", "open", "navigate", "close", "snapshot", "click", "type", "key", "scroll", "screenshot", "console",

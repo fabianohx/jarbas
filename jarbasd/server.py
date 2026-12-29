@@ -759,7 +759,7 @@ class Handler(BaseHTTPRequestHandler):
     def _extension(self, path, raw):
         """Só a extensão do Jarbas (origem fixa, cabeçalho próprio, pela máquina): página da web não forja a origem."""
         kind, _ = self._who()
-        if kind != "local" or self.headers.get("Origin") != browser.EXT_ORIGIN or self.headers.get("X-Jarbas-Ext") != "1":
+        if kind != "local" or self.headers.get("Origin") not in browser.EXT_ORIGINS or self.headers.get("X-Jarbas-Ext") != "1":
             return self._json(403, {"error": i18n.t("Refused.")})
         bid = self.headers.get("X-Jarbas-Browser")
         if path in {"/api/ext/servers", "/api/ext/bind", "/api/ext/pedido"}:  # o painel lateral da extensão

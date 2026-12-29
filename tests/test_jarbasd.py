@@ -2200,6 +2200,7 @@ class ExtLoginTest(unittest.TestCase):
         ok = {"Host": "jarbas.localhost", "Origin": browser.EXT_ORIGIN, "X-Jarbas-Ext": "1", "Content-Type": "application/json"}
         with mock.patch.object(browser, "next_job", return_value=None):
             self.assertEqual(self.post({}, ok, "/api/ext/next")[0], 200)
+            self.assertEqual(self.post({}, {**ok, "Origin": "chrome-extension://" + browser.EXT_LOJA}, "/api/ext/next")[0], 200)
             self.assertEqual(self.post({}, {**ok, "Origin": "http://evil.com"}, "/api/ext/next")[0], 403)
             self.assertEqual(self.post({}, {**ok, "Origin": "chrome-extension://outra"}, "/api/ext/next")[0], 403)
             self.assertEqual(self.post({}, {**ok, "X-Jarbas-Ext": "0"}, "/api/ext/next")[0], 403)
