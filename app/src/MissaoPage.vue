@@ -483,18 +483,18 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
 .ms-sub { margin: 0 0 26px; color: var(--muted); text-align: center; text-wrap: balance; }
 .ms-hero h1 { margin: 0 0 26px; font-size: clamp(30px, 4vw, 44px); line-height: 1.1; font-weight: 400; letter-spacing: -1.4px; text-align: center; }
 .ms-hero h1:has(+ .ms-sub) { margin-bottom: 10px; }
-.ms-box { background: var(--card); border: 1px solid var(--line); border-radius: 26px; padding: 18px 18px 14px; }
-.ms-box:focus-within { border-color: var(--orange); }
+.ms-box { background: var(--card); border: 1px solid var(--ctl); border-radius: 26px; padding: 18px 18px 14px; }
+.ms-box:focus-within { border-color: var(--accent-ink); }
 .ms-box textarea { display: block; box-sizing: border-box; width: 100%; min-height: 92px; border: 0; outline: 0; background: none; resize: none; color: var(--ink); font: inherit; font-size: 18px; line-height: 27px; padding: 2px 4px; }
 .ms-box textarea::placeholder { color: var(--muted); }
 .ms-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.ms-pk { position: relative; display: inline-flex; align-items: center; height: 36px; padding: 0 13px; border: 1px solid var(--line); border-radius: 18px; background: none; color: var(--body); font-size: 14px; cursor: pointer; }
+.ms-pk { position: relative; display: inline-flex; align-items: center; height: 36px; padding: 0 13px; border: 1px solid var(--ctl); border-radius: 18px; background: none; color: var(--body); font-size: 14px; cursor: pointer; }
 label.ms-pk { max-width: 100%; box-sizing: border-box; }
 label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ms-pk.on { border-color: var(--orange); color: var(--ink); }
+.ms-pk.on { border-color: var(--accent-ink); color: var(--ink); }
 .ms-pk select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
-.ms-pk:focus-within, .ms-pk:focus-visible, .ms-snd:focus-visible, .ms-tb button:focus-visible, .ms-gr button:focus-visible, .ms-sz button:focus-visible, .ms-op button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.ms-snd { margin-left: auto; width: 42px; height: 42px; border: 0; border-radius: 50%; background: var(--orange); color: #0b0a0b; display: grid; place-items: center; cursor: pointer; }
+.ms-pk:focus-within, .ms-pk:focus-visible, .ms-snd:focus-visible, .ms-tb button:focus-visible, .ms-gr button:focus-visible, .ms-sz button:focus-visible, .ms-op button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.ms-snd { margin-left: auto; width: 42px; height: 42px; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; cursor: pointer; }
 .ms-snd:disabled { opacity: .45; cursor: default; }
 .ms-err { margin: 12px 6px; color: var(--err); font-size: 14px; overflow-wrap: anywhere; }
 .ms-ec { display: none; } /* estreito, fora da Conversa: o erro do cabeçalho (Dar push, Pausar) aparece no painel aberto */
@@ -514,7 +514,7 @@ label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: now
 .ms-l .close { width: 36px; height: 36px; margin: 0; flex: none; }
 .ms-tb { display: flex; gap: 2px; }
 .ms-tb button { height: 34px; padding: 0 14px; border: 0; border-radius: 10px; background: none; color: var(--muted); font-size: 14px; cursor: pointer; }
-.ms-tb .on { background: var(--line); color: var(--ink); }
+.ms-tb .on { background: var(--accent-soft); color: var(--ink); }
 .ms-tb .mv { display: none; }
 .ms-r { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
 .ms-r { white-space: nowrap; }
@@ -526,8 +526,8 @@ label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: now
 .ms-ask { border: 1px solid var(--orange); border-radius: 16px; padding: 16px 18px; background: var(--tint); }
 .ms-ask p { margin: 0; }
 .ms-op { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
-.ms-op button { text-align: left; padding: 11px 14px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--ink); font-size: 15px; cursor: pointer; overflow-wrap: anywhere; }
-.ms-op button:hover, .ms-op .rc { border-color: var(--orange); }
+.ms-op button { text-align: left; padding: 11px 14px; border: 1px solid var(--ctl); border-radius: 12px; background: none; color: var(--ink); font-size: 15px; cursor: pointer; overflow-wrap: anywhere; }
+.ms-op button:hover { border-color: var(--accent-ink); } .ms-op .rc { border-color: var(--orange); }
 .ms-op .rc { background: var(--tint-2); }
 .ms-think { display: flex; gap: 11px; align-items: center; font-size: 15px; color: var(--body); }
 .ms-wait { margin: 0; font-size: 13px; line-height: 19px; color: var(--muted); overflow-wrap: anywhere; }
@@ -564,18 +564,18 @@ label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: now
 .ms-stg { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); background: var(--card-hi); }
 .ms-df { min-width: 0; }
 .ms-em { place-self: center; display: grid; justify-items: center; gap: 18px; color: var(--muted); font-size: 16px; text-align: center; padding: 24px; }
-.ms-trm { background: var(--term); color: var(--term-ink); padding: 20px 22px; font: 13px/21px var(--mono); overflow: auto; min-height: 0; }
-.ms-trm div { white-space: pre-wrap; overflow-wrap: anywhere; } .ms-trm .dim { opacity: .65; }
+.ms-trm { background: var(--term-bg); color: var(--term-fg); padding: 20px 22px; font: 13px/21px var(--mono); overflow: auto; min-height: 0; }
+.ms-trm div { white-space: pre-wrap; overflow-wrap: anywhere; } .ms-trm .dim { color: var(--term-dim); }
 .ms-df { padding: 18px 22px; font: 13px/22px var(--mono); color: var(--body); }
 .arq { border-bottom: 1px solid var(--rule); }
 .arq > button { width: 100%; min-height: 44px; display: flex; gap: 16px; align-items: center; padding: 9px 0; border: 0; background: none; color: var(--body); font: inherit; text-align: left; cursor: pointer; }
 .arq > button:disabled { cursor: default; }
-.arq > button:focus-visible, .dif:focus-visible, .eng:focus-visible, .lim-o button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.arq > button:focus-visible, .dif:focus-visible, .eng:focus-visible, .lim-o button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 .arq b { font-weight: 400; min-width: 0; overflow-wrap: anywhere; } .arq > button > span { margin-left: auto; color: var(--muted); white-space: nowrap; }
-.dif { margin: 0 0 14px; padding: 12px 0; border-radius: 10px; background: var(--term); color: var(--term-ink); overflow: auto; }
+.dif { box-shadow: inset 0 0 0 1px var(--term-line); margin: 0 0 14px; padding: 12px 0; border-radius: 10px; background: var(--term-bg); color: var(--term-fg); overflow: auto; }
 .dif > div { width: max-content; min-width: 100%; }
 .dif i { display: block; font-style: normal; padding: 0 14px; white-space: pre; min-height: 21px; }
-.dif .m { background: var(--term-add); color: var(--term-add-ink); } .dif .n { background: var(--term-del); color: var(--term-del-ink); } .dif .h { opacity: .65; }
+.dif .m { background: var(--add-bg); color: var(--add-fg); } .dif .n { background: var(--del-bg); color: var(--del-fg); } .dif .h { color: var(--term-dim); }
 .dif-s { display: flex; gap: 10px; align-items: center; margin: 0 0 12px; font: 13px/19px 'Roboto', sans-serif; color: var(--muted); }
 .ms-df .ms-err { margin: 0 0 12px; font-family: 'Roboto', sans-serif; }
 .vida { display: flex; gap: 10px; align-items: center; margin: 0; font-size: 14px; line-height: 20px; color: var(--body); overflow-wrap: anywhere; }
@@ -584,9 +584,9 @@ label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: now
 @media (max-width: 1280px) { .ms-ws:has(.ms-cal) .gasto { display: block; } } /* o aviso de outra missão tomou o lugar dele no topo */
 .ms-ask :deep(.pm) { margin-top: 10px; } .ms-ask :deep(.pm-d) { margin: 8px 0 0; font-size: 14px; line-height: 20px; color: var(--body); }
 .ms-ask :deep(.pm-op) { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
-.ms-ask :deep(.pm-op button) { text-align: left; padding: 11px 14px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--ink); font: inherit; font-size: 15px; cursor: pointer; overflow-wrap: anywhere; }
-.ms-ask :deep(.pm-op button:hover:not(:disabled)) { border-color: var(--orange); }
-.ms-ask :deep(.pm-op button:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ms-ask :deep(.pm-op button) { text-align: left; padding: 11px 14px; border: 1px solid var(--ctl); border-radius: 12px; background: none; color: var(--ink); font: inherit; font-size: 15px; cursor: pointer; overflow-wrap: anywhere; }
+.ms-ask :deep(.pm-op button:hover:not(:disabled)) { border-color: var(--accent-ink); }
+.ms-ask :deep(.pm-op button:focus-visible) { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 .ms-ask :deep(.pm-op button:disabled) { opacity: .55; cursor: default; }
 .ms-ask :deep(.pm-op strong) { display: block; font-weight: 500; } .ms-ask :deep(.pm-op .fq-eff) { display: block; font-size: 13px; line-height: 19px; color: var(--muted); }
 .eng { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; color: var(--ink); cursor: pointer; }
@@ -596,9 +596,9 @@ label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: now
 .lim p { margin: 0 0 14px; font-size: 14px; line-height: 20px; color: var(--body); }
 .lim .lim-s, .lim .ms-err { margin: 12px 0 0; } .lim .ms-err { color: var(--err); }
 .lim-o { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.lim-o button { height: 44px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--ink); font: inherit; font-size: 15px; cursor: pointer; }
+.lim-o button { height: 44px; border: 1px solid var(--ctl); border-radius: 12px; background: none; color: var(--ink); font: inherit; font-size: 15px; cursor: pointer; }
 .lim-o button:last-child { grid-column: 1 / -1; }
-.lim-o button:hover:not(:disabled), .lim-o [aria-pressed=true] { border-color: var(--orange); }
+.lim-o button:hover:not(:disabled), .lim-o [aria-pressed=true] { border-color: var(--accent-ink); }
 .lim-o button:disabled { opacity: .45; cursor: default; }
 @keyframes ms-in { from { opacity: 0; transform: translateY(6px); } }
 

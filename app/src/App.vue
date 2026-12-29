@@ -12,6 +12,7 @@ import SessionPage from './SessionPage.vue'
 import SettingsPage from './SettingsPage.vue'
 import ServersPage from './ServersPage.vue'
 import StateDot from './StateDot.vue'
+import TemaBotao from './TemaBotao.vue'
 import { avisa, envia, falhou, motivo, post, recemTrocado } from './api.js'
 import { nowOf } from './status.js'
 import { locale, setIdioma, t, tn } from './i18n.js'
@@ -256,6 +257,7 @@ watch(state, (st) => {
 })
 
 const pending = computed(() => state.value?.pending ?? [])
+const limiteCota = computed(() => state.value?.ajustes?.cota ?? 80) // o de Ajustes: abaixo dele o Jarbas não segura nada
 const decided = computed(() => state.value?.decided ?? [])
 const sessions = computed(() => state.value?.sessions ?? [])
 // Sessões em grupos pelo estado; as que estão fora do Jarbas vão para o fim, apagadas
@@ -492,6 +494,7 @@ onBeforeUnmount(() => {
         </span>
       </span>
     </nav>
+    <TemaBotao />
     <button type="button" class="scope-btn set-btn" :aria-label="t('Settings')" @click="settingsOpen = true">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>
       <span class="scope-word">{{ t('Settings') }}</span>
@@ -514,7 +517,7 @@ onBeforeUnmount(() => {
 
   <main v-else class="main" :class="{ solo: tab !== 'pending' }">
     <section id="pending" class="pending view" :class="{ on: tab === 'pending' }" :aria-label="t('Needs you')">
-      <p v-if="state?.quota?.weekly >= 80" class="push-row quota-row" role="status">{{ t('Weekly quota at {pct}%: Jarbas held back what it does on its own. Answers and next steps are left to you', { pct: state.quota.weekly }) }}<template v-if="state.quota.weekly <= 95 && state.sessions?.some((x) => x.deperto)">{{ t(', except in sessions you watch closely (they stop above 95%)') }}</template>.</p>
+      <p v-if="state?.quota?.weekly >= limiteCota" class="push-row quota-row" role="status">{{ t('Weekly quota at {pct}%: Jarbas held back what it does on its own. Answers and next steps are left to you', { pct: state.quota.weekly }) }}<template v-if="limiteCota < 95 && state.quota.weekly <= 95 && state.sessions?.some((x) => x.deperto)">{{ t(', except in sessions you watch closely (they stop above 95%)') }}</template>.</p>
       <p v-if="me.canAnswer && PUSH_PILL[pushState]" class="fq-notice"><span>{{ PUSH_PILL[pushState] }}</span><button v-if="pushState === 'off'" type="button" class="linkish" @click="enablePush">{{ t('Turn on') }}</button></p>
       <p v-if="pushMsg" class="mono note" role="status">{{ pushMsg }}</p>
       <p v-if="!state || state.warming" class="fq-empty-t">{{ t('Reading the sessions…') }}</p>

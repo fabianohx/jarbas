@@ -207,9 +207,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
   display: flex; gap: 12px; align-items: flex-start; width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line);
   background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
 }
-.dp-opt[aria-checked="true"] { border-color: var(--orange); background: var(--tint); }
+.dp-opt[aria-checked="true"] { border-color: var(--accent-ink); background: var(--tint); }
 .dp-r { width: 16px; height: 16px; flex: none; margin-top: 2px; border-radius: 50%; border: 1.5px solid var(--quiet); box-sizing: border-box; }
-.dp-opt[aria-checked="true"] .dp-r { border: 5px solid var(--orange); }
+.dp-opt[aria-checked="true"] .dp-r { border: 5px solid var(--accent); }
 .dp-ot { font-size: 14px; }
 .dp-os { display: block; margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--muted); }
 .dp-os em { font-style: normal; color: var(--orange-ink); }
@@ -222,8 +222,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 .dp-chk { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--rule); font-size: 14px; }
 .dp-chk:last-child { border-bottom: 0; }
 .dp-box { width: 18px; height: 18px; flex: none; padding: 0; border-radius: 5px; border: 1.5px solid var(--quiet); background: transparent; cursor: pointer; display: grid; place-items: center; }
-.dp-box[aria-checked="true"] { background: var(--orange); border-color: var(--orange); }
-.dp-box[aria-checked="true"]::after { content: ""; width: 9px; height: 5px; border: 2px solid #fff; border-top: 0; border-right: 0; transform: rotate(-45deg) translate(1px, -1px); }
+.dp-box[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.dp-box[aria-checked="true"]::after { content: ""; width: 9px; height: 5px; border: 2px solid var(--on-accent); border-top: 0; border-right: 0; transform: rotate(-45deg) translate(1px, -1px); }
 .dp-name { flex: 1; color: var(--ink); cursor: pointer; }
 .dp-hint { font-size: 12px; color: var(--muted); }
 .dp-step { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
@@ -237,7 +237,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 .dp-prev[open] summary::before { transform: rotate(90deg); }
 .dp-prev p { margin: 0; padding: 0 14px 14px; font-size: 12.5px; line-height: 1.65; color: var(--body); }
 
-.dp-seg button:focus-visible, .dp-opt:focus-visible, .dp-box:focus-visible, .dp-step button:focus-visible, .dp-prev summary:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.dp-seg button:focus-visible, .dp-opt:focus-visible, .dp-box:focus-visible, .dp-step button:focus-visible, .dp-prev summary:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 .dp-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 18px; border-top: 1px solid var(--rule); }
 .dp-when { flex: 1 1 220px; font-size: 13px; line-height: 1.45; color: var(--muted); }
 .dp-when b { color: var(--ink); font-weight: 500; }

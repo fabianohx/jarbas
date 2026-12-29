@@ -3,14 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0b0a0b" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#ffffff">
   <script>
-    // tema segue o sistema (Mac e iPhone); antes do CSS, para não piscar claro
+    // tema escolhido neste aparelho, ou o do sistema (Mac e iPhone); antes do CSS, para não piscar claro
     (function () {
       var m = matchMedia('(prefers-color-scheme: dark)');
-      var set = function () { if (m.matches) document.documentElement.dataset.tema = 'escuro'; else delete document.documentElement.dataset.tema; };
+      var set = function () {
+        var s = {}; try { s = JSON.parse(localStorage.getItem('jarbas.tema')) || {}; } catch (e) {}
+        document.documentElement.dataset.tema = s.modo && s.modo !== 'sistema' ? s.modo : m.matches ? s.escuro || 'jarbas' : s.claro || 'claro';
+        dispatchEvent(new Event('jarbas-tema'));
+      };
+      window.aplicaTema = set; // temas.js chama ao trocar em Ajustes
       set(); m.addEventListener('change', set);
+      addEventListener('storage', function (e) { if (e.key === 'jarbas.tema') set(); }); // outra aba trocou
       // idioma do documento: a escolha guardada, ou o do navegador
       var l; try { l = localStorage.getItem('jarbas.idioma'); } catch (e) {}
       if (!l || l === 'auto') l = (navigator.language || 'en').toLowerCase().indexOf('pt') === 0 ? 'pt-BR' : 'en';

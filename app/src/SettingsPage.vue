@@ -7,6 +7,8 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { post, recemTrocado } from './api.js'
 import RulesPanel from './RulesPanel.vue'
 import { LANGS, idioma, setIdioma, t } from './i18n.js'
+import MiniTema from './MiniTema.vue'
+import { CLAROS, ESCUROS, TEMAS, setTema, tema } from './temas.js'
 
 const props = defineProps({
   ajustes: { type: Object, default: null },
@@ -30,7 +32,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'scope', 'servers'])
 
 const LEVELS = [['avisa', 'Watch'], ['age', 'Act']]
-const SECTIONS = [['ins', 'Rules'], ['geral', 'General'], ['sozinho', 'When it acts alone'], ['empurra', 'Nudges'], ['auto', 'Autonomous'], ['conexao', 'Connection error'],
+const SECTIONS = [['ins', 'Rules'], ['geral', 'General'], ['tema', 'Appearance'], ['sozinho', 'When it acts alone'], ['empurra', 'Nudges'], ['auto', 'Autonomous'], ['conexao', 'Connection error'],
   ['login', 'Automatic login'], ['artefatos', 'Artifacts'], ['vigia', 'Watching and alerts'], ['sempre', 'Always with you']]
 const ALWAYS = ['commit', 'push', 'deploy', 'merge', 'rebase', 'delete', 'production', 'publish']
 // chave: [mínimo, máximo, passo, unidade]
@@ -231,6 +233,25 @@ const PUSH_NOTE = {
             </div>
           </section>
 
+          <section id="aj-tema" aria-labelledby="aj-h-tema">
+            <h2 id="aj-h-tema" class="aj-h">{{ t('Appearance') }}</h2>
+            <div class="aj-card tm-card">
+              <div class="tm-g" role="group" :aria-label="t('Theme')">
+                <button type="button" class="tm-op" :aria-pressed="tema.modo === 'sistema'" @click="setTema({ modo: 'sistema' })">
+                  <span class="tm-mini"><MiniTema :tema="tema.claro" /><MiniTema :tema="tema.escuro" /></span><b>{{ t('Follow the system') }}</b>
+                </button>
+                <button v-for="[k, nome] in TEMAS" :key="k" type="button" class="tm-op" :aria-pressed="tema.modo === k" @click="setTema({ modo: k })">
+                  <span class="tm-mini"><MiniTema :tema="k" /></span><b>{{ t(nome) }}</b>
+                </button>
+              </div>
+              <div v-if="tema.modo === 'sistema'" class="tm-par">
+                <label v-for="[k, rotulo, lista] in [['claro', 'In light', CLAROS], ['escuro', 'In dark', ESCUROS]]" :key="k">{{ t(rotulo) }}
+                  <select class="tm-sel" :value="tema[k]" @change="setTema({ [k]: $event.target.value })"><option v-for="[x, nome] in lista" :key="x" :value="x">{{ t(nome) }}</option></select>
+                </label>
+              </div>
+            </div>
+          </section>
+
           <section id="aj-sozinho" aria-labelledby="aj-h-sozinho">
             <h2 id="aj-h-sozinho" class="aj-h">{{ t('When it acts alone') }}</h2>
             <div class="aj-card">
@@ -391,3 +412,19 @@ const PUSH_NOTE = {
     </div>
   </div>
 </template>
+
+<style scoped>
+.tm-card { padding: 20px; }
+.tm-g { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 16px; }
+.tm-op { display: grid; gap: 8px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; line-height: 20px; text-align: left; cursor: pointer; }
+.tm-op b { font-weight: 400; }
+.tm-mini { display: flex; aspect-ratio: 16 / 10; border: 1px solid var(--ctl); border-radius: 12px; overflow: hidden; }
+.tm-op:hover .tm-mini { border-color: var(--accent-ink); }
+.tm-op[aria-pressed="true"] .tm-mini { border-color: var(--accent-ink); box-shadow: 0 0 0 1px var(--accent-ink); }
+.tm-op[aria-pressed="true"] b { font-weight: 500; }
+.tm-op:focus-visible { outline: 0; } .tm-op:focus-visible .tm-mini { outline: 2px solid var(--accent-ink); outline-offset: 4px; }
+.tm-par { display: flex; flex-wrap: wrap; gap: 12px 20px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.tm-par label { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+.tm-sel { height: 40px; padding: 0 10px; border: 1px solid var(--ctl); border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; }
+@media (max-width: 820px) { .tm-card { padding: 14px; } .tm-g { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 12px; } .tm-mini { aspect-ratio: 4 / 3; } .tm-par label { width: 100%; justify-content: space-between; } .tm-sel { height: 44px; font-size: 16px; } }
+</style>

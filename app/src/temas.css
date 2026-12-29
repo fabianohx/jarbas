@@ -1,0 +1,106 @@
+/* Temas: um bloco de tokens por [data-tema]. Vale na página inteira (index.html escolhe) e em qualquer pedaço dela (as miniaturas de Ajustes, o corpo do terminal).
+   --orange é a marca e o "precisa de você"; --accent é botão principal, foco e aba ativa; --ctl é borda de controle (3:1), --line e --rule só separam. */
+:root, [data-tema="claro"] {
+  --paper: #ffffff; --card: #f8f6f8; --card-hi: #fcfbfc; --rule: #eeedeb; --line: #e2e0e2; --ctl: #858285;
+  --quiet: #c5c4c4; --ink: #080808; --body: #4a474a; --muted: #676467; --text-2: #5f5e5e; --accent: #ff5900;
+  --accent-ink: #b83f00; --accent-soft: #ffe9dd; --accent-hover: #f05400; --on-accent: #080808; --orange: #f25500; --orange-ink: #b04000;
+  --on-orange: #080808; --tint: #fff3ec; --tint-2: #ffe3d4; --warn: #855a00; --warn-bg: #fdf6e3; --warn-line: #e8d59a;
+  --err: #c4222c; --term-bg: #141314; --term-fg: #d9d7d9; --term-dim: #98959a; --term-line: #343134; --add-bg: #203427;
+  --add-fg: #b9e6c6; --del-bg: #3e2325; --del-fg: #f6c0bb; --tm-blue: #7aabff; --tm-green: #6fd693; --tm-yellow: #e5bc4b;
+  --tm-purple: #bd9bff; --tm-pink: #ff85bf; --tm-red: #ff8a8a; --tm-cyan: #5fd3e2; --tm-orange: #ff975c; --on-ink-2: #e4e2e4;
+  --on-ink-line: #4a484a; --shade: rgba(8,8,8,.32);
+  --bar-bg: var(--card-hi); --bar-fg: var(--ink);
+  --ok: #1f7a4d;
+  color-scheme: light;
+}
+[data-tema="jarbas"] {
+  --paper: #1f1d1f; --card: #272527; --card-hi: #2d2b2d; --rule: #363336; --line: #454247; --ctl: #817d84;
+  --quiet: #5f5c62; --ink: #f2f0ed; --body: #cbc8cb; --muted: #a8a5a8; --text-2: #b9b6b9; --accent: #ff5900;
+  --accent-ink: #ff8240; --accent-soft: #3d2a22; --accent-hover: #ff7a33; --on-accent: #141314; --orange: #ff5900; --orange-ink: #ff8a4c;
+  --on-orange: #141314; --tint: #33231c; --tint-2: #47291a; --warn: #e8b84a; --warn-bg: #302a1c; --warn-line: #67562a;
+  --err: #ff7a82; --term-bg: #171617; --term-fg: #dbd8db; --term-dim: #98959a; --term-line: #343134; --add-bg: #203427;
+  --add-fg: #b9e6c6; --del-bg: #3e2325; --del-fg: #f6c0bb; --tm-blue: #7aabff; --tm-green: #6fd693; --tm-yellow: #e5bc4b;
+  --tm-purple: #bd9bff; --tm-pink: #ff85bf; --tm-red: #ff7a82; --tm-cyan: #5fd3e2; --tm-orange: #ff975c; --on-ink-2: #3a383a;
+  --on-ink-line: #b9b6b9; --shade: rgba(0,0,0,.55);
+  --bar-bg: var(--card-hi); --bar-fg: var(--ink);
+  --ok: #6fd693;
+  color-scheme: dark;
+}
+[data-tema="darcula"] {
+  --paper: #2b2b2b; --card: #313335; --card-hi: #36393b; --rule: #414345; --line: #515456; --ctl: #8a8e91;
+  --quiet: #66696c; --ink: #e0e4e9; --body: #bac6d3; --muted: #adb2b8; --text-2: #bbbbbb; --accent: #589df6;
+  --accent-ink: #7db4ff; --accent-soft: #2f3f57; --accent-hover: #74aef8; --on-accent: #17191c; --orange: #ff5900; --orange-ink: #ff9257;
+  --on-orange: #17191c; --tint: #3d302a; --tint-2: #4a3428; --warn: #ffc66d; --warn-bg: #3a3426; --warn-line: #6e5c30;
+  --err: #ff8784; --term-bg: #222324; --term-fg: #a9b7c6; --term-dim: #8f9296; --term-line: #3c3f41; --add-bg: #294436;
+  --add-fg: #b5d6b1; --del-bg: #4a2b2b; --del-fg: #f2bcbb; --tm-blue: #80aed0; --tm-green: #93b57c; --tm-yellow: #ffc66d;
+  --tm-purple: #b99bc4; --tm-pink: #d991b8; --tm-red: #ff8784; --tm-cyan: #6fc3c9; --tm-orange: #e29558; --on-ink-2: #43494a;
+  --on-ink-line: #bbbbbb; --shade: rgba(0,0,0,.55);
+  --bar-bg: var(--card-hi); --bar-fg: var(--ink);
+  --ok: #93b57c;
+  color-scheme: dark;
+}
+[data-tema="onedark"] {
+  --paper: #282c34; --card: #2f333d; --card-hi: #353a45; --rule: #3b414d; --line: #4b5263; --ctl: #858d9d;
+  --quiet: #636b7a; --ink: #e0e3e9; --body: #bcc2cd; --muted: #a6adba; --text-2: #abb2bf; --accent: #61afef;
+  --accent-ink: #74bbf5; --accent-soft: #2f4256; --accent-hover: #7bbcf2; --on-accent: #14181f; --orange: #ff5900; --orange-ink: #ff9257;
+  --on-orange: #14181f; --tint: #3b2f2c; --tint-2: #48322a; --warn: #e5c07b; --warn-bg: #39352c; --warn-line: #6d5d37;
+  --err: #f08b93; --term-bg: #21252b; --term-fg: #abb2bf; --term-dim: #8b92a0; --term-line: #353a45; --add-bg: #2b3f30;
+  --add-fg: #c3e0b2; --del-bg: #47292f; --del-fg: #f5c2c6; --tm-blue: #61afef; --tm-green: #98c379; --tm-yellow: #e5c07b;
+  --tm-purple: #d28fe3; --tm-pink: #e48fc0; --tm-red: #f08b93; --tm-cyan: #56b6c2; --tm-orange: #d19a66; --on-ink-2: #3b414d;
+  --on-ink-line: #abb2bf; --shade: rgba(0,0,0,.55);
+  --bar-bg: var(--card-hi); --bar-fg: var(--ink);
+  --ok: #98c379;
+  color-scheme: dark;
+}
+[data-tema="dracula"] {
+  --paper: #282a36; --card: #2f3140; --card-hi: #353849; --rule: #3d4052; --line: #484b60; --ctl: #8489ab;
+  --quiet: #666b8c; --ink: #f8f8f2; --body: #d9d9d3; --muted: #aeb4d0; --text-2: #c3c6da; --accent: #bd93f9;
+  --accent-ink: #caa8ff; --accent-soft: #423a5c; --accent-hover: #caa8fb; --on-accent: #21222c; --orange: #ff5900; --orange-ink: #ff9a63;
+  --on-orange: #21222c; --tint: #3d2f33; --tint-2: #4b342f; --warn: #f1fa8c; --warn-bg: #373a33; --warn-line: #66693f;
+  --err: #ff8080; --term-bg: #21222c; --term-fg: #f8f8f2; --term-dim: #959cc0; --term-line: #3a3d4e; --add-bg: #22432f;
+  --add-fg: #b4f8c6; --del-bg: #4a2733; --del-fg: #ffc4c4; --tm-blue: #8be9fd; --tm-green: #50fa7b; --tm-yellow: #f1fa8c;
+  --tm-purple: #bd93f9; --tm-pink: #ff79c6; --tm-red: #ff8080; --tm-cyan: #8be9fd; --tm-orange: #ffb86c; --on-ink-2: #44475a;
+  --on-ink-line: #c3c6da; --shade: rgba(0,0,0,.55);
+  --bar-bg: var(--card-hi); --bar-fg: var(--ink);
+  --ok: #50fa7b;
+  color-scheme: dark;
+}
+[data-tema="nord"] {
+  --paper: #2e3440; --card: #343a47; --card-hi: #3b4252; --rule: #434c5e; --line: #4c566a; --ctl: #919bb1;
+  --quiet: #6b7589; --ink: #eceff4; --body: #d8dee9; --muted: #b8c1d3; --text-2: #c5cddc; --accent: #88c0d0;
+  --accent-ink: #97ccdb; --accent-soft: #3b5361; --accent-hover: #9bcbd9; --on-accent: #242933; --orange: #ff5900; --orange-ink: #ffa575;
+  --on-orange: #242933; --tint: #43383a; --tint-2: #52403c; --warn: #ebcb8b; --warn-bg: #3f3d3c; --warn-line: #73684e;
+  --err: #f0a1a9; --term-bg: #272c36; --term-fg: #d8dee9; --term-dim: #97a2b7; --term-line: #3b4252; --add-bg: #35473e;
+  --add-fg: #cfe3c0; --del-bg: #4b343d; --del-fg: #f5c9cd; --tm-blue: #8fb3d9; --tm-green: #a3be8c; --tm-yellow: #ebcb8b;
+  --tm-purple: #cfabc9; --tm-pink: #e0a3c4; --tm-red: #f0a1a9; --tm-cyan: #88c0d0; --tm-orange: #e29c86; --on-ink-2: #434c5e;
+  --on-ink-line: #c5cddc; --shade: rgba(0,0,0,.5);
+  --bar-bg: var(--card-hi); --bar-fg: var(--ink);
+  --ok: #a3be8c;
+  color-scheme: dark;
+}
+[data-tema="solarized"] {
+  --paper: #002b36; --card: #073642; --card-hi: #0b3d4a; --rule: #154650; --line: #215662; --ctl: #72909a;
+  --quiet: #4d6d76; --ink: #f5efdc; --body: #c3cccb; --muted: #a3b1b1; --text-2: #b0bcbc; --accent: #2f97df;
+  --accent-ink: #62b4ee; --accent-soft: #0d4a66; --accent-hover: #4aa8e8; --on-accent: #00161c; --orange: #ff5900; --orange-ink: #ff9457;
+  --on-orange: #00161c; --tint: #1f3331; --tint-2: #2d352c; --warn: #d9ab2a; --warn-bg: #1b3a34; --warn-line: #5f6024;
+  --err: #ff8a84; --term-bg: #00212b; --term-fg: #a7b5b5; --term-dim: #849a9e; --term-line: #123f4a; --add-bg: #10412f;
+  --add-fg: #c4dd8a; --del-bg: #3d2e35; --del-fg: #ffbab5; --tm-blue: #4aa8e8; --tm-green: #a3b800; --tm-yellow: #d9ab2a;
+  --tm-purple: #a3a8e6; --tm-pink: #ee78ae; --tm-red: #ff8a84; --tm-cyan: #3cc0b6; --tm-orange: #f08354; --on-ink-2: #154650;
+  --on-ink-line: #b0bcbc; --shade: rgba(0,0,0,.55);
+  --bar-bg: var(--card-hi); --bar-fg: var(--ink);
+  --ok: #a3b800;
+  color-scheme: dark;
+}
+[data-tema="github"] {
+  --paper: #ffffff; --card: #f6f8fa; --card-hi: #fbfcfd; --rule: #d1d9e0; --line: #d1d9e0; --ctl: #7c8693;
+  --quiet: #c3cbd3; --ink: #1f2328; --body: #3d444d; --muted: #59636e; --text-2: #59636e; --accent: #0969da;
+  --accent-ink: #0969da; --accent-soft: #ddf4ff; --accent-hover: #0860c9; --on-accent: #ffffff; --orange: #f25500; --orange-ink: #b04000;
+  --on-orange: #0d1117; --tint: #fff4ed; --tint-2: #ffe5d6; --warn: #8a5c00; --warn-bg: #fff8c5; --warn-line: #e3c567;
+  --err: #cf222e; --term-bg: #f6f8fa; --term-fg: #1f2328; --term-dim: #59636e; --term-line: #d1d9e0; --add-bg: #dafbe1;
+  --add-fg: #0f5323; --del-bg: #ffebe9; --del-fg: #82071e; --tm-blue: #0969da; --tm-green: #1a7f37; --tm-yellow: #8a5c00;
+  --tm-purple: #8250df; --tm-pink: #bf3989; --tm-red: #cf222e; --tm-cyan: #1b7c83; --tm-orange: #b04000; --on-ink-2: #d1d9e0;
+  --on-ink-line: #59636e; --shade: rgba(31,35,40,.3);
+  --bar-bg: var(--card-hi); --bar-fg: var(--ink);
+  --ok: #1a7f37;
+  color-scheme: light;
+}

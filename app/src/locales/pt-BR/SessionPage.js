@@ -129,6 +129,7 @@ export default {
   'Bigger': 'Maior',
   'auto': 'auto',
   'Graphite': 'Grafite',
+  'Same as the app': 'Igual ao app',
   'Paper': 'Papel',
   'Phosphor': 'Fósforo',
   'Ocean': 'Oceano',

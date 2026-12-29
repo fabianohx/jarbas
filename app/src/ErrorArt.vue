@@ -71,10 +71,10 @@ function pin(x, y, s = 28) {
 .sk { fill: var(--rule); }
 .pin { fill: var(--orange); }
 .pin-o { fill: var(--paper); stroke: var(--orange); stroke-width: 1.5; stroke-dasharray: 4 3; }
-.glyph { fill: #080808; font: 500 15px var(--mono); text-anchor: middle; dominant-baseline: central; }
-.g { stroke: #080808; stroke-width: 1.6; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.glyph { fill: var(--on-orange); font: 500 15px var(--mono); text-anchor: middle; dominant-baseline: central; }
+.g { stroke: var(--on-orange); stroke-width: 1.6; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .g.plus { stroke: var(--orange); }
-.dot, .blink circle { fill: #080808; }
+.dot, .blink circle { fill: var(--on-orange); }
 .halo { fill: var(--tint); }
 .spark { stroke: var(--orange); stroke-width: 1.5; stroke-linecap: round; animation: ea-spark 1.6s ease-in-out infinite; }
 .bob { animation: ea-bob 2.8s ease-in-out infinite; }

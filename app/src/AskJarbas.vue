@@ -187,15 +187,15 @@ onBeforeUnmount(() => { aberto = false; if (results.value) { results.value = act
 
 .ak-pick { margin: 10px 16px 0; max-height: 168px; overflow: auto; border: 1px solid var(--rule); border-radius: 12px; padding: 4px 0; }
 .ak-pk { display: flex; align-items: center; gap: 10px; padding: 6px 12px; font-size: 14px; color: var(--ink); cursor: pointer; }
-.ak-pk input { accent-color: var(--orange); width: 16px; height: 16px; margin: 0; }
+.ak-pk input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
 .ak-empty { margin: 0; padding: 8px 12px; font-size: 13px; color: var(--muted); }
 
 .ak textarea { display: block; width: 100%; box-sizing: border-box; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 17px; line-height: 1.5; padding: 14px 18px 8px; resize: none; min-height: 84px; }
-.ak textarea::placeholder { color: var(--quiet); }
+.ak textarea::placeholder { color: var(--muted); }
 .ak textarea:focus-visible { outline: none; }
 .ak-bar { display: flex; align-items: center; gap: 10px; padding: 10px 12px 12px 18px; }
 .ak-hint { flex: 1; font-size: 12px; color: var(--muted); }
-.ak-send { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--orange); background: var(--orange); color: #fff; display: grid; place-items: center; cursor: pointer; flex: none; }
+.ak-send { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); display: grid; place-items: center; cursor: pointer; flex: none; }
 .ak-send:disabled { opacity: 0.45; cursor: not-allowed; }
 .ak-send[aria-busy="true"] { opacity: 0.7; }
 .ak-err { margin: 0; padding: 0 18px 12px; font-size: 13px; color: var(--err); }
@@ -218,14 +218,14 @@ onBeforeUnmount(() => { aberto = false; if (results.value) { results.value = act
 .ak-bots button { display: inline-flex; gap: 8px; align-items: baseline; height: 30px; padding: 0 12px; border-radius: 30px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
 .ak-bots button span { color: var(--muted); }
 .ak-bots button:hover { border-color: var(--ink); }
-.ak-bots button:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.ak-bots button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 .ak-bot { display: flex; flex-direction: column; gap: 4px; }
 .ak-bot small { display: block; color: var(--muted); font-size: 13px; }
 .ak-guard { font-size: 12px; color: var(--muted); }
 .ak-row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .ak-row .btn { height: 38px; padding: 0 18px; font-size: 14px; }
 
-.ak-scope button:focus-visible, .ak-send:focus-visible, .ak-x:focus-visible, .ak-pk:focus-within { outline: 2px solid var(--orange); outline-offset: 2px; }
+.ak-scope button:focus-visible, .ak-send:focus-visible, .ak-x:focus-visible, .ak-pk:focus-within { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 
 @media (max-width: 720px) {
   .ak-wrap { padding: 0; align-items: flex-end; }

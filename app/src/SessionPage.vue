@@ -1,4 +1,5 @@
 <script>
+import { tema } from './temas.js'
 import { reactive as reativo, ref as refDe } from 'vue'
 const chegou = refDe(null) // o último envio que entrou: { id da sessão, texto do campo }
 const mandando = reativo(new Map()) // sessão → texto a caminho: sair e voltar não reabre o botão
@@ -300,6 +301,7 @@ const actsOpen = ref(false)
 // Aparência do terminal: tema, fonte e tamanho, guardados neste aparelho (o iPhone pode querer outro tamanho)
 // [chave, nome, fundo, texto, destaque]: o destaque pinta o prompt, as linhas de marcação e o cursor
 const TERM_THEMES = [
+  ['app', 'Same as the app', 'var(--term-bg)', 'var(--term-fg)', 'var(--orange)'],
   ['escuro', 'Graphite', '#141314', '#d9d7d9', '#ff5900'],
   ['claro', 'Paper', '#f6f5f2', '#232223', '#c94a00'],
   ['ambar', 'Amber', '#0d0a07', '#ffb070', '#ffe2bd'],
@@ -311,8 +313,12 @@ const TERM_THEMES = [
   ['gelo', 'Ice', '#eef4f8', '#1d2b36', '#1f6fb0'],
   ['contraste', 'High contrast', '#000000', '#ffffff', '#ffd400'],
 ]
+const TERM_LIGHT = ['claro', 'areia', 'gelo'] // fundo claro pede cores de texto de tema claro
+const temaApp = computed(() => tema.value && document.documentElement.dataset.tema)
 const TERM_FONTS = [['IBM Plex Mono', "'IBM Plex Mono', monospace"], ['SF Mono', 'ui-monospace, monospace'], ['Menlo', 'Menlo, monospace'], ['Courier', "'Courier New', Courier, monospace"]]
-const termLook = ref({ tema: 'escuro', fonte: 'IBM Plex Mono', tam: 0, ...JSON.parse(localStorage.getItem('jarbas.terminal') || '{}') })
+const guardado = JSON.parse(localStorage.getItem('jarbas.terminal') || '{}')
+if (!guardado.v && guardado.tema === 'escuro') guardado.tema = 'app' // era o padrão antes dos temas do app, não uma escolha
+const termLook = ref({ tema: 'app', fonte: 'IBM Plex Mono', tam: 0, ...guardado, v: 2 })
 watch(termLook, (v) => localStorage.setItem('jarbas.terminal', JSON.stringify(v)), { deep: true })
 const lookOpen = ref(false)
 // iPhone: tocar no terminal abre em tela cheia (como no Rex); lá dentro o toque volta a ser "digitar"
@@ -475,7 +481,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
             <button v-else type="button" class="btn rec" @click="emit('explain', pending)">{{ t('Answer') }}</button>
           </span>
         </section>
-        <div class="term" :class="['t-' + termLook.tema, { hide: pane !== 'agora', typing, full }]" :style="termVars" @focusout="(e) => { if (!e.currentTarget.contains(e.relatedTarget)) stopTyping() }">
+        <div class="term" :data-tema="termLook.tema === 'app' ? null : 'jarbas'" :class="['t-' + termLook.tema, { hide: pane !== 'agora', typing, full }]" :style="termVars" @focusout="(e) => { if (!e.currentTarget.contains(e.relatedTarget)) stopTyping() }">
           <div v-if="full" class="term-top">
             <button type="button" class="term-back" :aria-label="t('Close full screen')" @pointerdown.prevent @click="closeFull">
               <svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true"><path d="M8 1.5 1.8 8 8 14.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -483,7 +489,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
             <span class="term-name">{{ session.name }}</span>
           </div>
           <div class="term-head">
-            <span class="term-dot" :style="{ background: session.state === 'espera' ? '#ff5900' : session.state === 'trabalhando' ? '#7fd18b' : '#8b8b8b' }"></span>
+            <span class="term-dot" :style="{ background: session.state === 'espera' ? 'var(--orange)' : session.state === 'trabalhando' ? 'var(--tm-green)' : 'var(--term-dim)' }"></span>
             <span class="mono">{{ t('terminal · live') }} · {{ session.apiWait ? t('waiting for the API') : STATE_LABEL[session.state] }}</span>
             <template v-if="typing">
               <span class="mono term-on">{{ t('● typing') }}<span class="term-on-long"> · {{ t('every key goes to the session') }}</span></span>
@@ -499,7 +505,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
             <div v-if="lookOpen" class="term-look" role="dialog" :aria-label="t('Terminal appearance')">
               <span class="tl-lab">{{ t('Theme') }}</span>
               <div class="tl-themes">
-                <button v-for="[k, lb, bg, fg, ac] in TERM_THEMES" :key="k" type="button" :aria-pressed="termLook.tema === k" :style="{ background: bg, color: fg }" @click="termLook.tema = k">
+                <button v-for="[k, lb, bg, fg, ac] in TERM_THEMES" :key="k" type="button" :data-tema="k === 'app' ? temaApp : null" :aria-pressed="termLook.tema === k" :style="{ background: bg, color: fg }" @click="termLook.tema = k">
                   <span class="tl-sample" aria-hidden="true"><i :style="{ color: ac }">❯</i> git status</span>
                   <span class="tl-name">{{ t(lb) }}</span>
                 </button>
@@ -518,7 +524,7 @@ const home = (cwd) => (cwd || '').replace(/^\/Users\/[^/]+/, '~')
             </div>
           </div>
           <input v-if="canAnswer" ref="keyIn" class="term-in" :aria-label="t('Keys for the session terminal')" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" @keydown="onKey" @input="onInput" />
-          <div ref="termEl" class="term-body mono" :title="full ? '' : t('Tap to open full screen')" @click="tapTerm">
+          <div ref="termEl" class="term-body mono" :data-tema="TERM_LIGHT.includes(termLook.tema) ? 'github' : null" :title="full ? '' : t('Tap to open full screen')" @click="tapTerm">
             <template v-if="view?.screen?.length">
               <div v-for="(l, i) in lines" :key="i" class="tl" :style="l.style" :class="{ dim: l.dim, rule: l.rule, box: l.box, mark: /^\s*[❯⏺●✻※*]\s/.test(l.t) }">{{ l.t || ' ' }}<span v-if="typing && i === caretAt" class="caret"></span></div>
             </template>
