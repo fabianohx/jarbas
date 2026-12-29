@@ -1673,6 +1673,22 @@ class LoginTest(unittest.TestCase):
         env.write_text("JARBAS_LOGIN_EMAIL=qa@teste.local\n")
         self.assertIsNone(self.l.credentials())  # falta a senha
 
+    def test_projeto_com_conta_propria(self):
+        env = self.l.ENV
+        env.parent.mkdir(parents=True, exist_ok=True)
+        geral, bsoft = ("geral@teste.local", "g"), ("dona@teste.local", "b")
+        env.write_text("JARBAS_LOGIN_EMAIL=geral@teste.local\nJARBAS_LOGIN_SENHA=g\n"
+                       "JARBAS_LOGIN_EMAIL_BSOFT=dona@teste.local\nJARBAS_LOGIN_SENHA_BSOFT=b\n"
+                       "JARBAS_LOGIN_EMAIL_NECTAR_FEED=so-o-email@teste.local\n")
+        for host, want in (("bsoft.localhost", bsoft), ("feat-x.bsoft.localhost", bsoft), ("bsoft.localhost:8080", bsoft),
+                           ("nectar-reloaded.localhost", geral), ("bsoft.outro.localhost", geral), ("localhost:7703", geral),
+                           ("127.0.0.1", geral), ("nectar-feed.localhost", geral)):
+            self.assertEqual(self.l.credentials_for(host), want, host)
+        from jarbasd import browser
+        with mock.patch.object(browser, "call", return_value={"result": "logou", "error": "", "detail": ""}) as call:
+            self.assertEqual(self.l.sign_in(self.l.target("http://bsoft.localhost/login")), "logou")
+        self.assertEqual((call.call_args[0][1]["email"], call.call_args[0][1]["senha"]), bsoft)
+
     def test_card_de_login_na_sessao_parada(self):
         agents = [{"sessionId": "L1", "name": "automation-flow", "status": "idle"}]
         turns = {"L1": {"text": "Preciso que você faça login em http://localhost:7703", "at": "t1", "ask": None}}

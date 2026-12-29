@@ -121,7 +121,7 @@ def _login(r, sid=None):
     t = login_mod.target(url)
     if not t:
         return None
-    return {**t, "ready": browser_mod.connected(), "via": "env" if login_mod.credentials() else "chrome"}
+    return {**t, "ready": browser_mod.connected(), "via": "env" if login_mod.credentials_for(t["host"]) else "chrome"}
 
 
 CLOSE_TEXT = ("It looks like the goal has been reached. Check the done criteria (run the tests and show the output) and list "

@@ -302,6 +302,13 @@ Quando uma sessão para pedindo login numa tela local (`localhost`, `127.0.0.1` 
   JARBAS_LOGIN_SENHA=sua-senha
   ```
 
+  Projeto com conta própria usa as mesmas chaves com o nome dele no fim, em maiúsculas e com `_` no lugar de `-`. Estas valem para `bsoft.localhost` e os worktrees dele; os outros projetos seguem com o login geral:
+
+  ```bash
+  JARBAS_LOGIN_EMAIL_BSOFT=email-do-projeto
+  JARBAS_LOGIN_SENHA_BSOFT=senha-do-projeto
+  ```
+
   Deixe o arquivo só para você: `chmod 600 ~/.jarbas/.env`. O Jarbas não confere as permissões do arquivo.
 - A senha salva no Chrome, quando não há `.env`. Só funciona no host exato em que a senha foi salva.
 

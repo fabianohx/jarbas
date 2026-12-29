@@ -302,6 +302,13 @@ When a session stops asking for a login on a local page (`localhost`, `127.0.0.1
   JARBAS_LOGIN_SENHA=your-password
   ```
 
+  A project with its own account uses the same keys with its name at the end, in uppercase and with `_` in place of `-`. These apply to `bsoft.localhost` and its worktrees; the other projects keep the general login:
+
+  ```bash
+  JARBAS_LOGIN_EMAIL_BSOFT=project-email
+  JARBAS_LOGIN_SENHA_BSOFT=project-password
+  ```
+
   Keep the file readable only by you: `chmod 600 ~/.jarbas/.env`. Jarbas does not check the file permissions.
 - The password saved in Chrome, when there is no `.env`. It only works on the exact host where the password was saved.
 
