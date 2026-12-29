@@ -5,7 +5,7 @@ import subprocess
 import time
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from . import ajustes as ajustes_mod
 from . import i18n
@@ -221,6 +221,25 @@ def _decided_today(path, today):
         if day == today:
             out.append(d)
     return sorted(out, key=lambda d: d.get("at", ""), reverse=True)
+
+
+def _falhas(path, now):
+    """A última coisa que o Jarbas fez sozinho em cada sessão nos últimos 7 dias, só onde ela falhou: passa da meia-noite."""
+    desde, last = (now - timedelta(days=7)).isoformat(), {}
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return []
+    for raw in lines:
+        if '"auto"' not in raw:
+            continue
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            continue
+        if d.get("mode") == "auto" and str(d.get("at") or "") >= desde:
+            last[d.get("sessionId")] = d
+    return [d for d in last.values() if d.get("gaveUp") or not d.get("ok")]
 
 
 def _request(prompt):
@@ -487,8 +506,10 @@ def build_state(list_fn=None, read_fn=None, classify_fn=None, now=None, scope=No
     real = {(d.get("sessionId"), d.get("since")) for d in decided if d.get("mode") == "auto"}  # retomou de verdade: some a sombra do mesmo erro
     decided = [d for d in decided if d.get("mode") != "sombra" or (d.get("sessionId"), d.get("since")) not in real]
     decided = [{**d, **decide_mod.outcome(d)} if d.get("mode") == "sombra" else d for d in decided]
+    erradas = decide_mod.contestadas()
+    decided = [{**d, "contested": True} if f"{d.get('sessionId')}|{d.get('at')}" in erradas else d for d in decided]
     stats = decide_mod.rule_stats()
-    return {"generatedAt": now.isoformat(), "pending": pending, "decided": decided, "sessions": listed, "errors": errors,
+    return {"generatedAt": now.isoformat(), "pending": pending, "decided": decided, "falhas": _falhas(classify_mod.HOME / "decisions.jsonl", now), "sessions": listed, "errors": errors,
             "scope": scope_mod.public(cfg), "quota": quota_now,
             "regras": [{**{k: v for k, v in x.items() if k != "vida"}, **stats.get(x["id"], {})}
                        for x in rules],  # as chaves já contadas ficam no servidor

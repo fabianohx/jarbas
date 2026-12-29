@@ -125,7 +125,7 @@ const teclado = computed(() => tipo.value !== 'permissao' && props.noTerminal &&
       </dl>
       <div class="fq-send">
         <button v-if="longo" type="button" class="btn rec" @click="emit('open', m.id)">{{ t('Open to approve ({n} steps)', { n: m.plano.etapas.length }) }}</button>
-        <button v-else type="button" class="btn rec" :disabled="parado" @click="act('aprovar', { visto: m.plano })">{{ s.vai === 'aprovar' ? t('Sending…') : t('Approve and start') }}</button>
+        <button v-else type="button" class="btn rec" :disabled="parado" @click="act('aprovar', { visto: m.plano })">{{ s.vai === 'aprovar' ? t('Sending…') : m.naFila ? t('Approve and queue') : t('Approve and start') }}</button>
       </div>
     </template>
 

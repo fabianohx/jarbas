@@ -21,4 +21,7 @@ export default {
   'Could not type “{answer}”': 'Não conseguiu digitar “{answer}”',
   'Brought {servers} back up, logged in to {host} and told the session': 'Subiu {servers}, entrou em {host} e avisou a sessão',
   'Told the session: “{answer}”': 'Avisou a sessão: “{answer}”',
+  'Wrong': 'Errado',
+  'You marked it as wrong. I will not answer like this again.': 'Você marcou como errado. Não respondo mais assim.',
+  'this choice is yours': 'essa escolha é sua',
 }

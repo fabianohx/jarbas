@@ -19,7 +19,7 @@ import TelaViva from './TelaViva.vue'
 import Texto from './Texto.js'
 import { motivo, post } from './api.js'
 import { locale, t, tn } from './i18n.js'
-import { abertas, base, corpo, LICENCA, RUN, status, tituloPermissao, YOU } from './missoes.js'
+import { abertas, base, corpo, espera, LICENCA, RUN, status, tituloPermissao, YOU } from './missoes.js'
 import MissoesBotao from './MissoesBotao.vue'
 
 const props = defineProps({
@@ -86,7 +86,7 @@ async function start() {
   emit('solta')
   emit('open', m.id)
 }
-const tail = (m) => m.conversa.filter((c) => c.quem === 'jarbas').slice(-3).map((c) => c.txt).join('\n') || m.conversa[0]?.txt || ''
+const tail = (m) => (m.naFila && ['aprovar', 'aguarda'].includes(m.estado)) ? espera() : m.conversa.filter((c) => c.quem === 'jarbas').slice(-3).map((c) => c.txt).join('\n') || m.conversa[0]?.txt || ''
 
 // ---- a missão aberta ----
 // o que o servidor respondeu vale na hora; o estado geral demora alguns segundos e só assume quando a missão mudar nele
@@ -204,6 +204,8 @@ const items = computed(() => {
 })
 const lastAsk = computed(() => (m.value?.estado === 'voce' ? items.value.findLastIndex((x) => x.pede) : -1))
 const doubt = computed(() => (m.value?.estado === 'duvidas' ? m.value.duvidas.find((d) => !d.resposta) : null))
+const semResposta = computed(() => (doubt.value ? m.value.duvidas.filter((d) => !d.resposta) : []))
+const recomendada = (d) => d.opcoes?.[d.recomendada] ?? d.opcoes?.[0] ?? t('What Jarbas recommends')
 const stepClass = (i) => { const n = m.value.etapa - 1; return i < n ? 'ok' : i === n ? 'now' : '' }
 const down = () => nextTick(() => { if (log.value) log.value.scrollTop = log.value.scrollHeight })
 // segue a conversa até o fim só quando chega algo novo, e sem puxar quem rolou para cima para ler
@@ -274,7 +276,7 @@ async function send() {
   const id = props.selected
   if (v && (await say(v)) && (rascunhos.value[id] || '').trim() === v) rascunhos.value[id] = ''
 }
-const canSay = computed(() => props.canAnswer && ['duvidas', 'aprovar', 'iniciando', 'trabalhando', 'voce', 'pausada', 'pronta'].includes(m.value.estado) && !m.value.push)
+const canSay = computed(() => props.canAnswer && ['duvidas', 'aprovar', 'aguarda', 'iniciando', 'trabalhando', 'voce', 'pausada', 'pronta'].includes(m.value.estado) && !m.value.push)
 async function cancel() {
   if (!cancelAsk.value) return (cancelAsk.value = true)
   cancelAsk.value = false
@@ -295,7 +297,7 @@ function picked(el) {
 }
 const enter = (e, fn) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); fn() } }
 const head = computed(() => ({ previa: '', terminal: m.value.tmux || '', mudancas: got.value.arquivos.length ? tn(got.value.arquivos.length, '{n} file', '{n} files') : m.value.branch || '' })[tab.value])
-const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write your answer') : m.value.estado === 'voce' ? t('Write your answer') : m.value.estado === 'aprovar' ? t('What should change in the plan?') : t('Ask for a change')))
+const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write your answer') : m.value.estado === 'voce' ? t('Write your answer') : ['aprovar', 'aguarda'].includes(m.value.estado) ? t('What should change in the plan?') : t('Ask for a change')))
 </script>
 
 <template>
@@ -383,6 +385,12 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
           <Texto :txt="doubt.pergunta" />
           <div class="ms-op"><button v-for="(o, k) in doubt.opcoes" :key="k" type="button" :class="{ rc: k === doubt.recomendada }" :disabled="!canAnswer || busy || mudou" @click="say(o)">{{ o }}</button></div>
         </div>
+        <div v-if="semResposta.length > 1" class="ms-pc">
+          <h3>{{ tn(semResposta.length - 1, '1 more question after this one', '{n} more questions after this one') }}</h3>
+          <p class="dv-p">{{ t('If you prefer, I follow what I recommend:') }}</p>
+          <ul class="dv"><li v-for="d in semResposta" :key="d.pergunta"><span>{{ d.pergunta }}</span>{{ recomendada(d) }}</li></ul>
+          <div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou" @click="call({ acao: 'recomendado', id: m.id, duvida: m.duvidas.indexOf(doubt) })">{{ t('Start with what you have') }}</button></div>
+        </div>
         <div v-if="m.estado === 'aprovar'" class="ms-pc">
           <h3>{{ t('Can I start?') }}</h3>
           <dl>
@@ -394,7 +402,7 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
             <template v-if="m.teto"><dt>{{ t('Spend') }}</dt><dd>{{ t('Up to {n}% of the week', { n: m.teto }) }}</dd></template>
           </dl>
           <ol><li v-for="(e, k) in m.plano.etapas" :key="k">{{ k + 1 }}. {{ e }}</li></ol>
-          <div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou" @click="act('aprovar')">{{ t('Approve and start') }}</button><button type="button" class="btn text sm" :disabled="!canAnswer" @click="input?.focus()">{{ t('Change something') }}</button></div>
+          <div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou" @click="act('aprovar')">{{ m.naFila ? t('Approve and queue') : t('Approve and start') }}</button><button type="button" class="btn text sm" :disabled="!canAnswer" @click="input?.focus()">{{ t('Change something') }}</button></div>
         </div>
         <div v-if="m.estado === 'pronta'" class="ms-pc">
           <h3>{{ t('Ready') }}</h3>
@@ -525,6 +533,9 @@ label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: now
 .ms-me, .ms-ja, .ms-ask .txt, .ms-ask p { font-size: 15px; line-height: 23px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ms-ask { border: 1px solid var(--orange); border-radius: 16px; padding: 16px 18px; background: var(--tint); }
 .ms-ask p { margin: 0; }
+.dv-p { margin: 0; }
+.dv { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.dv span { display: block; color: var(--muted); }
 .ms-op { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
 .ms-op button { text-align: left; padding: 11px 14px; border: 1px solid var(--ctl); border-radius: 12px; background: none; color: var(--ink); font-size: 15px; cursor: pointer; overflow-wrap: anywhere; }
 .ms-op button:hover { border-color: var(--accent-ink); } .ms-op .rc { border-color: var(--orange); }

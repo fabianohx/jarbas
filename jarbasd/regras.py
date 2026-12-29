@@ -438,6 +438,49 @@ def demote(bot_id, info):
         return True
 
 
+def errou(rule_id, info):
+    """Você marcou como errada uma resposta que esta instrução deu: ela (ou o bot dela) volta para a sombra e a prova recomeça.
+    Devolve o que desfaz_errou precisa, ou None se já estava na sombra ou não existe mais."""
+    with _lock:
+        rules, bots_ = _read()
+        r = next((x for x in rules if x["id"] == rule_id), None)
+        b = next((x for x in bots_ if r and x["id"] == r.get("bot")), None)
+        bot = bool(b and b.get("agente"))
+        if r is None or r.get("sombra") or b and b.get("sombra"):
+            return None
+    if bot:
+        return {"bot": b["id"]} if demote(b["id"], info) else None
+    with _lock:
+        rules = _load()
+        r = next((x for x in rules if x["id"] == rule_id), None)
+        if r is None or r.get("sombra"):
+            return None
+        v = r.setdefault("vida", {})
+        antes = {k: v.get(k, 0) for k in ("iguais", "diferentes")}
+        v.update(iguais=0, diferentes=1)
+        r["sombra"] = True
+        _save(rules)
+        return antes
+
+
+def desfaz_errou(rule_id, antes):
+    """O "Errado" foi engano: volta a agir, com a prova que tinha. Se você já mexeu nela, não toca."""
+    with _lock:
+        rules, bots_ = _read()
+        if antes.get("bot"):
+            b = next((x for x in bots_ if x["id"] == antes["bot"]), None)
+            if b and b.get("sombra") and b.get("voltou"):
+                b["sombra"] = False
+                b.pop("voltou"), b.pop("sombraEm", None)
+                _save(rules, bots_)
+            return
+        r = next((x for x in rules if x["id"] == rule_id), None)
+        if r and r.get("sombra"):
+            r["sombra"] = False
+            r.setdefault("vida", {}).update(antes)
+            _save(rules, bots_)
+
+
 def promote(rule_id):
     """3 iguais a você: sai da sombra."""
     with _lock:

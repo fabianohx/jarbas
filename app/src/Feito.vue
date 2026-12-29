@@ -14,8 +14,23 @@ const props = defineProps({
 const emit = defineEmits(['rules'])
 
 const clock = (iso) => new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+// "Errado": o estado geral demora alguns segundos; a marca vale na hora
+const marcas = ref({})
+const marcando = ref('')
+const erro = ref({})
+const errada = (d) => marcas.value[key(d)] ?? !!d.contested
+const canMark = (d) => d.mode === 'auto' && d.ok && d.answer && ['answer', 'nudge', 'regra'].includes(d.what)
+async function marca(d) {
+  const k = key(d), desfazer = errada(d)
+  marcando.value = k
+  erro.value = {}
+  try {
+    await post('/api/errado', { sessionId: d.sessionId, at: d.at, desfazer })
+    marcas.value = { ...marcas.value, [k]: !desfazer }
+  } catch (e) { erro.value = { [k]: e.message } } finally { marcando.value = '' }
+}
 const short = (s) => (s && s.length > 80 ? s.slice(0, 79) + '…' : s || '')
-const differ = (d) => d.contested || d.verdict === 'diferente'
+const differ = (d) => d.verdict === 'diferente'
 
 // Aprendi: sugestões da última leitura; "Adicionar" cria cada uma como regra em sombra (igual a Ajustes → Regras)
 const added = ref(new Set())
@@ -50,7 +65,7 @@ const trust = computed(() => {
 })
 
 const DID = ['login', 'login-aviso', 'answer', 'nudge', 'devolutiva']
-const glyph = (d) => (d.mode === 'sombra' ? '◌' : d.gaveUp || !d.ok ? '✕' : DID.includes(d.what) ? '✓' : '↻')
+const glyph = (d) => (errada(d) ? '×' : d.mode === 'sombra' ? '◌' : d.gaveUp || !d.ok ? '✕' : DID.includes(d.what) ? '✓' : '↻')
 const bad = (d) => (d.mode === 'sombra' ? differ(d) : d.gaveUp || !d.ok)
 function text(d) {
   if (d.mode === 'sombra') return d.answer
@@ -63,7 +78,8 @@ function text(d) {
   return DID.includes(d.what) ? d.answer : t('Resumed with “{answer}”', d)
 }
 function sub(d) {
-  if (d.mode === 'sombra') return { igual: t('you answered the same'), diferente: t('you answered something else'), pendente: t('you have not answered yet') }[d.verdict] || ''
+  if (errada(d)) return t('You marked it as wrong. I will not answer like this again.')
+  if (d.mode === 'sombra') return { igual: t('you answered the same'), diferente: t('you answered something else'), pendente: t('you have not answered yet'), escolha: t('this choice is yours') }[d.verdict] || ''
   return d.ok && !d.gaveUp ? t('did it on its own') : ''
 }
 const canWatch = (d) => d.mode === 'auto' && d.ok && props.levelOf(d.sessionId) === 'age'
@@ -104,9 +120,11 @@ const key = (d) => d.at + d.sessionId
             <span class="mono log-s">{{ d.session }}</span>
             <span class="log-x" :class="{ err: bad(d) }">{{ open === key(d) ? text(d) : short(text(d)) }}</span>
             <small v-if="sub(d)" class="log-sub" :class="{ err: bad(d) }">{{ sub(d) }}</small>
+            <small v-if="erro[key(d)]" class="log-sub err" role="status">{{ erro[key(d)] }}</small>
           </span>
           <span class="log-act">
             <button v-if="hasWhy(d)" type="button" class="linkish" :aria-expanded="open === key(d)" @click="open = open === key(d) ? '' : key(d)">{{ t('Why') }}</button>
+            <button v-if="canMark(d)" type="button" class="linkish" :disabled="!canAnswer || marcando === key(d)" @click="marca(d)">{{ errada(d) ? t('Undo') : t('Wrong') }}</button>
             <button v-if="canWatch(d)" type="button" class="linkish" :disabled="!canAnswer" @click="setLevel(d.sessionId, 'avisa')">{{ t('Back to watching') }}</button>
           </span>
         </div>

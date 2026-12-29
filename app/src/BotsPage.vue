@@ -325,6 +325,7 @@ function outcome(x) {
   if (x.verdict === 'igual') return { text: t('✓ you answered the same'), ok: true }
   if (x.verdict === 'diferente') return { text: x.reply ? t('✗ you answered “{reply}”', { reply: x.reply }) : t('✗ you answered differently'), bad: true }
   if (x.verdict === 'auto' || x.modo === 'age') return { text: t('sent to the session') }
+  if (x.verdict === 'escolha') return { text: t('this choice is yours') }
   if (x.verdict === 'neutro') return { text: t('you followed the next step') }
   return { text: t('waiting for your answer') }
 }

@@ -111,6 +111,8 @@ TEXTS = {
     " If you run into commit, push or anything that depends on me, stop and ask me.": " Se esbarrar em commit, push ou algo que dependa de mim, para e me pergunta.",
     "Jarbas did not pick what Claude recommended": "o Jarbas não escolheu o que o Claude recomendou",
     "touches something that is yours": "toca em algo que é seu",
+    "you marked this answer as wrong before": "você já marcou esta resposta como errada",
+    "That answer is no longer in the log.": "Essa resposta não está mais no registro.",
     "the question asks for something only you know": "a pergunta pede algo que só você sabe",
     "Jarbas already raised a limit in this session; the next raise is yours": "o Jarbas já ampliou um limite nesta sessão; a próxima ampliação é sua",
     "your instruction: {when}": "instrução sua: {when}",

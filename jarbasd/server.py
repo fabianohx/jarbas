@@ -829,7 +829,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._artifact_share(raw)
         if path not in {"/api/answer", "/api/push/subscribe", "/api/push/test", "/api/scope", "/api/ajustes", "/api/regras", "/api/reevaluate", "/api/goal", "/api/auto", "/api/deperto",
                         "/api/session", "/api/session/focus", "/api/session/keys", "/api/session/screen", "/api/session/permissao", "/api/nudge", "/api/validate", "/api/validation/shot",
-                        "/api/servers/bind", "/api/pedido", "/api/pedido/conferir", "/api/tela", "/api/ask/plan", "/api/ask/do", "/api/missao"}:
+                        "/api/servers/bind", "/api/pedido", "/api/pedido/conferir", "/api/tela", "/api/ask/plan", "/api/ask/do", "/api/missao", "/api/errado"}:
             return self._json(404, {"error": i18n.t("not found")})
         ok, why = self._may_answer()
         if not ok:
@@ -884,6 +884,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._regras(body)
         if path == "/api/missao":
             return self._missao(body)
+        if path == "/api/errado":  # {sessionId, at, desfazer?}: o "Errado" do Feito
+            try:
+                decide.errado(str(body.get("sessionId") or ""), str(body.get("at") or ""), body.get("desfazer") is True)
+            except ValueError as exc:
+                return self._json(409, {"error": str(exc)})
+            _refresh_now.set()
+            return self._json(200, {"ok": True})
         if path == "/api/session/permissao":  # {sessionId, id, opcao}: só o toque da pessoa chega aqui
             agent = next((a for a in _agents(fresh=True) if a.get("sessionId") == body.get("sessionId")), None)
             try:
@@ -925,7 +932,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _missao(self, body):
         """Modo Autônomo: {acao: "criar", pedido, projeto, teto?, sessao?: assume essa sessão} | {acao: "dizer", id, texto} | {acao: "licenca", id, licenca, resposta: uma|missao|sempre|nao}
-        | {acao: "limite", id, valor} | {acao: aprovar|tentar|pausar|push|cancelar|deixar|dispensar, id}."""
+        | {acao: "limite", id, valor} | {acao: "recomendado", id, duvida} | {acao: aprovar|tentar|pausar|push|cancelar|deixar|dispensar, id}."""
         mid, acao = str(body.get("id") or ""), body.get("acao")
         simple = {"aprovar": missao.aprovar, "tentar": missao.tentar, "pausar": missao.pausar, "push": missao.push, "cancelar": missao.cancelar,
                   "deixar": missao.deixar, "dispensar": missao.dispensar}
@@ -938,6 +945,8 @@ class Handler(BaseHTTPRequestHandler):
                 m = missao.criar(body.get("pedido"), body.get("projeto"), body.get("teto"), sessao and {"sessionId": sid, "name": str(sessao.get("name") or sid[:8]), "cwd": sessao["cwd"], "status": sessao.get("status")})
             elif acao == "dizer":
                 m = missao.dizer(mid, body.get("texto"), body.get("duvida"))
+            elif acao == "recomendado":
+                m = missao.recomendado(mid, body.get("duvida"))
             elif acao == "limite":
                 m = missao.limite(mid, body.get("valor"))
             elif acao == "licenca":

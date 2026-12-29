@@ -57,6 +57,7 @@ _lock = threading.Lock()
 _logged = None
 _auto = None  # erros que o Jarbas já tentou retomar de verdade (a sombra não conta: ligar a chave retoma o que está aberto)
 _outcomes = None  # veredito já julgado, guardado em disco: a resposta some da janela lida em sessão grande
+ERRADAS = HOME / "contestadas.json"  # as respostas automáticas que você marcou como erradas no Feito
 VERDICTS = HOME / "vereditos.json"
 _AUTO_RULE = "simple decision: safe and same as Claude's recommendation"
 _NUDGE_RULE = "stopped before the goal → sends the safe next step"
@@ -191,7 +192,54 @@ def proposals(state, retry=False):
         out.append({"sessionId": p["sessionId"], "session": p["name"], "since": p["since"], "ask": p["question"],
                     "answer": part or claude["label"], "source": p["source"], **({"close": "parcial"} if part else {}),
                     "rule": i18n.t(_CLOSE_PART_RULE if part else _CLOSE_ASK_RULE if close else "safe and same as Claude's recommendation")})
-    return out
+    erradas = contestadas()
+    return [d for d in out if d.get("ruleId") or not _errada(d["ask"], d["answer"], erradas)] if erradas else out  # a instrução já voltou para a sombra, e lá ela se prova de novo
+
+
+def contestadas():
+    """{"sessão|at": {ask, answer, ruleId?, antes?}}"""
+    try:
+        lidas = json.loads(ERRADAS.read_text())
+    except (OSError, ValueError):
+        return {}
+    return {k: e for k, e in lidas.items() if isinstance(e, dict)} if isinstance(lidas, dict) else {}
+
+
+def _errada(ask, texto, erradas=None):
+    """Você já marcou como errada esta mesma resposta para uma pergunta parecida (metade das palavras ou mais em comum)."""
+    palavras = lambda s: {w for w in _norm(s).split() if len(w) > 2}
+    q = palavras(ask)
+    for e in (contestadas() if erradas is None else erradas).values():
+        o = palavras(e.get("ask"))
+        if _norm(e.get("answer")) == _norm(texto) and (o == q or len(o & q) * 2 >= len(o | q) > 0):
+            return True
+    return False
+
+
+def errado(session_id, at, desfazer=False):
+    """"Errado" no Feito: esta resposta automática não devia ter saído. desfazer: foi engano seu."""
+    key = f"{session_id}|{at}"
+    with _lock:
+        todas = contestadas()
+        if desfazer == (key not in todas):
+            return  # segundo toque
+        if desfazer:
+            e = todas.pop(key)
+            outra = next((x for x in todas.values() if e.get("antes") and x.get("ruleId") == e["ruleId"]), None)
+            if outra:  # a instrução ainda tem outra resposta errada: segue na sombra até você desfazer a última
+                outra["antes"] = e["antes"]
+            elif e.get("antes"):
+                regras.desfaz_errou(e["ruleId"], e["antes"])
+        else:
+            d = next((d for d in _auto_rows(session_id) if d.get("at") == at), None)
+            if not d or not d.get("ok") or not d.get("answer") or d.get("what") not in {"answer", "nudge", "regra"}:  # retomada de queda e login não são opinião
+                raise ValueError(i18n.t("That answer is no longer in the log."))
+            antes = regras.errou(d["ruleId"], {"sessionId": session_id, "answer": d["answer"][:300]}) if d.get("ruleId") else None
+            todas[key] = {"ask": d.get("ask") or "", "answer": d["answer"], **({"ruleId": d["ruleId"]} if d.get("ruleId") else {}), **({"antes": antes} if antes else {})}
+        tmp = ERRADAS.with_suffix(".tmp")
+        tmp.write_text(json.dumps(todas, ensure_ascii=False))
+        tmp.replace(ERRADAS)
+        _shadow_cache["key"] = _rule_cache["key"] = None  # a conta velha promoveria a instrução de novo
 
 
 SKIPS = HOME / "recusas.jsonl"  # por que o Jarbas não respondeu sozinho (fora do decisions.jsonl: lá cada linha conta como decisão)
@@ -223,6 +271,8 @@ def why_not(p, on=(), hold=None):
         reason = gate(p.get("question"), j.get("choice"), claude, p["sessionId"])
     if reason and not partial_answer(p):
         return reason
+    if claude and _errada(p.get("question"), claude["label"]):
+        return i18n.t("you marked this answer as wrong before")
     if p["sessionId"] not in on:
         return i18n.t("session on {level}, not on Age", level=p.get("level") or "Avisa")
     if hold:
@@ -501,10 +551,26 @@ def judge(answer, reply, claude_text="", ask=""):
     return "diferente"
 
 
+ESCOLHA = re.compile(r"\b(?:ou|or)\b(?!\s+(?:n[ãa]o|not|algo|something|mais|more)\b)|^\W*(?:qual|quais|which)\b", re.I)
+
+
+def _alternativas(ask):
+    """A última pergunta do texto oferece alternativas? "10 ou 12 testes. Posso seguir?" e "Sigo ou não?" são sim ou não."""
+    perguntas = re.findall(r"[^.!?\n]*\?", ask or "")
+    return bool(perguntas and ESCOLHA.search(perguntas[-1]))
+
+
+def _sua(d, res):
+    """Escolha entre alternativas ("A ou B?", "Qual proposta?") é sua: acertar ou errar nela não ensina nada, fica fora da conta."""
+    if res and res.get("verdict") in ("igual", "diferente") and d.get("source") != "ask" and _alternativas(d.get("ask") or d.get("question")):
+        return {**res, "verdict": "escolha"}
+    return res
+
+
 def known_outcome(d):
     """O veredito já guardado dessa parada, sem ler transcript nem chamar o Haiku (para listas na tela)."""
     outcome_cache = _outcomes if _outcomes is not None else (json.loads(VERDICTS.read_text()) if VERDICTS.exists() else {})
-    return outcome_cache.get(f"{d.get('sessionId')}|{d.get('since')}")
+    return _sua(d, outcome_cache.get(f"{d.get('sessionId')}|{d.get('since')}"))
 
 
 def outcome(d):
@@ -517,7 +583,7 @@ def outcome(d):
             _outcomes = {}
     key = f"{d.get('sessionId')}|{d.get('since')}"
     if key in _outcomes:
-        return _outcomes[key]
+        return _sua(d, _outcomes[key])
     typed = _typed_by_jarbas(d.get("sessionId"), d.get("since"))
     if typed is not None:  # o Age respondeu essa parada: não há resposta sua para comparar
         return {"reply": typed[:200], "verdict": "auto"}
@@ -535,7 +601,7 @@ def outcome(d):
         tmp = VERDICTS.with_suffix(".tmp")
         tmp.write_text(json.dumps(_outcomes, ensure_ascii=False))
         tmp.replace(VERDICTS)
-    return res
+    return _sua(d, res)
 
 
 SHADOW_KEPT = 10  # por sessão: as últimas decisões em sombra que contam para o acerto
@@ -556,17 +622,18 @@ def shadow_stats(now=None):
     c = _shadow_cache
     if c["key"] == size and now - c["at"] < 60:
         return c["out"]
-    rows = []
+    rows, erradas = [], contestadas()
     for raw in LOG.read_text().splitlines()[-SHADOW_SCAN:]:
         try:
             d = json.loads(raw)
         except ValueError:
             continue
-        if d.get("mode") == "sombra" and not _is_retry_rule(d.get("rule")):
-            rows.append(d)
+        errada = f"{d.get('sessionId')}|{d.get('at')}" in erradas
+        if errada or d.get("mode") == "sombra" and not _is_retry_rule(d.get("rule")):
+            rows.append({**d, "errada": errada})
     seen = {}
     for d in rows:
-        o = outcome(d)
+        o = {"verdict": "diferente"} if d["errada"] else outcome(d)
         if o["verdict"] in ("igual", "diferente"):
             seen.setdefault(d.get("session") or "", []).append((o["verdict"] == "igual", d.get("ask") or ""))
     out = {}
@@ -701,6 +768,8 @@ def nudge_check(p, now=None):
     now = now or datetime.now(timezone.utc)
     if p.get("yours") or NEVER.search(NEGATED.sub(" ", p.get("proposal", ""))):
         return i18n.t("the next step depends on you")
+    if any(_errada(p.get("question"), x) for x in (p.get("proposal"), p.get("deperto") and deperto.step_text(p["deperto"], p.get("proposal"))) if x):
+        return i18n.t("you marked this answer as wrong before")
     rows = _nudges(p["sessionId"])
     recent = [d for d in rows if _ts(d.get("at")) and (now - _ts(d["at"])).total_seconds() < 3600]
     stall, per_hour = ajustes.get("empurroParada"), ajustes.get("empurroHora")

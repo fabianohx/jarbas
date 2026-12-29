@@ -147,4 +147,13 @@ export default {
   'Reading the file…': 'Lendo o arquivo…',
   'Nothing to show for this file.': 'Nada para mostrar neste arquivo.',
   'The file is long: only the beginning is shown.': 'O arquivo é grande: aparece só o começo.',
+  'Queued': 'Na fila',
+  'Queued. Plan ready to approve': 'Na fila. Plano pronto para aprovar',
+  'Starts when one of the three ends.': 'Começa quando uma das três terminar.',
+  'Approve and queue': 'Aprovar e pôr na fila',
+  '1 more question after this one': 'Mais 1 dúvida depois desta',
+  '{n} more questions after this one': 'Mais {n} dúvidas depois desta',
+  'If you prefer, I follow what I recommend:': 'Se preferir, sigo o que recomendo:',
+  'Start with what you have': 'Começar com o que tem',
+  'What Jarbas recommends': 'O que o Jarbas recomenda',
 }

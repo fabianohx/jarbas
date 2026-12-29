@@ -7,6 +7,8 @@ import Fila from './Fila.vue'
 import MissaoPage from './MissaoPage.vue'
 import MissoesBotao from './MissoesBotao.vue'
 import { abertas, cartoes } from './missoes.js'
+import Visita from './Visita.vue'
+import { olhou } from './visita.js'
 import BotPronto from './BotPronto.vue'
 import SessionPage from './SessionPage.vue'
 import SettingsPage from './SettingsPage.vue'
@@ -328,7 +330,7 @@ const missoesAbertas = computed(() => abertas(missoes.value)) // a primeira é a
 const missaoAtiva = computed(() => missoesAbertas.value[0] ?? missoes.value.find((m) => m.estado === 'pronta' && !m.push && m.id !== missaoVista.value) ?? null)
 const missaoStatus = computed(() => {
   const m = missaoAtiva.value
-  return { pensando: t('thinking'), iniciando: t('starting'), trabalhando: t('step {n} of {total}', { n: Math.min(m.etapa || 1, m.plano?.etapas.length || 1), total: m.plano?.etapas.length || 1 }), pausada: t('paused'), pronta: t('ready') }[m.estado] ?? t('needs you')
+  return { pensando: t('thinking'), iniciando: t('starting'), trabalhando: t('step {n} of {total}', { n: Math.min(m.etapa || 1, m.plano?.etapas.length || 1), total: m.plano?.etapas.length || 1 }), pausada: t('paused'), aguarda: t('queued'), pronta: t('ready') }[m.estado] ?? t('needs you')
 })
 const missaoDe = (s) => missoes.value.find((m) => m.sessionId === s.sessionId && m.estado !== 'cancelada' && !(m.assumida && m.estado === 'pronta')) ?? null
 // Para você: as pendências do servidor e os cartões de missão, montados aqui, na mesma fila
@@ -355,6 +357,7 @@ const assumir = ref(null)
 const missaoSessao = computed(() => assumir.value && { id: assumir.value, name: sessions.value.find((s) => s.sessionId === assumir.value)?.name || '' })
 // também a que ainda está nas dúvidas ou no plano: a sessão segue sua, mas já tem uma missão a caminho
 const missaoAberta = (s) => missaoDe(s) ?? missoes.value.find((m) => m.assumida && m.alvo === s.sessionId && !['pronta', 'cancelada'].includes(m.estado)) ?? null
+const sessoesSoltas = computed(() => sessions.value.filter((s) => where(s) === 'atua' && !missaoDe(s)))
 const nomeDe = (s) => (missaoDe(s) && !missaoDe(s).assumida ? missaoDe(s).nome : s.name) // a assumida segue com o nome que você deu
 // voltou para "Assumir" de uma sessão que já tem missão: abre a missão, no lugar desta entrada do histórico
 watch(() => (assumir.value && missaoAberta({ sessionId: assumir.value })?.id) || '', (id) => { if (id) { history.replaceState(null, '', `#/missao/${id}`); openMissao(id) } }, { immediate: true })
@@ -419,7 +422,8 @@ onMounted(async () => {
   }
   initPush().catch(() => {})
   connect()
-  ticker = setInterval(() => (now.value = Date.now()), 30000)
+  olhou()
+  ticker = setInterval(() => { now.value = Date.now(); olhou() }, 30000)
   window.addEventListener('keydown', onKey)
   window.addEventListener('keydown', onAskKey)
   document.addEventListener('visibilitychange', onVisible)
@@ -455,6 +459,7 @@ function connect() {
 // nenhum outro pedido saía (o terminal ficava em "Lendo o terminal…"). Aba escondida solta a dela.
 function onVisible() {
   if (document.visibilityState === 'hidden') { clearTimeout(retryTimer); source?.close(); return }
+  olhou()
   if ((!source || source.readyState === EventSource.CLOSED)) connect()
 }
 
@@ -524,10 +529,11 @@ onBeforeUnmount(() => {
       <template v-else>
       <BotPronto :trocou="botsMudaram" v-for="b in state.voltaram ?? []" :key="'v' + b.id + b.at" :back="b" :session-name="(id) => sessions.find((x) => x.sessionId === id)?.name ?? id.slice(0, 8)" :can-answer="me.canAnswer" />
       <BotPronto :trocou="botsMudaram" v-for="b in state.prontos ?? []" :key="b.id + b.total" :bot="b" :alone="!paraVoce.length" :can-answer="me.canAnswer" />
+      <Visita :missoes="missoes" :sessoes="sessoesSoltas" :falhas="state.falhas ?? []" @open-mission="openMissao" @open-session="(id) => showSession(id)" />
       <Fila :subiu="botsMudaram" v-if="paraVoce.length || !(state.prontos?.length || state.voltaram?.length)" :pending="paraVoce" :no-terminal="noTerminal" :can-answer="me.canAnswer" :active="tab === 'pending' && !sessionOpen && !scopeOpen && !settingsOpen && !askOpen"
             :ago="ago" :blocked="blocked" :reply="reply" :auto-left="autoLeft" :cancel-auto="cancelAuto" :hide-close="hideClose"
             :send-label="SEND_LABEL" :focus="focus"
-            @open-session="(id) => showSession(id)" @open-mission="openMissao" @teclado="(id) => showSession(id, true)" />
+            @open-session="(id) => showSession(id)" @open-mission="openMissao" @teclado="(id) => showSession(id, true)" @leva="(id) => newMissao({ sessionId: id })" />
       </template>
     </section>
 
@@ -564,6 +570,7 @@ onBeforeUnmount(() => {
                 <p v-if="s.apiWait" class="sg-line warn">{{ t('Waiting for the API · retrying in {time}', { time: s.apiWait }) }}</p>
                 <p v-else-if="s.line" class="sg-line">{{ s.line }}</p>
                 <p v-if="rowNote[s.sessionId]" class="sg-line" :class="{ warn: rowNote[s.sessionId].err }" role="status">{{ rowNote[s.sessionId].text }}</p>
+                <button v-if="g.key === 'parada' && !missaoDe(s)" type="button" class="leva" :disabled="!me.canAnswer" @click.stop="newMissao(s)">{{ t('Carry it to the end') }}</button>
                 <p v-if="showNow(s)" class="mono sg-meta"><template v-if="nowOf(s, ago).act">{{ nowOf(s, ago).act }}<br></template>{{ [nowOf(s, ago).left, nowOf(s, ago).you].filter(Boolean).join(' · ') }}</p>
               </div>
               <span class="sg-acts">

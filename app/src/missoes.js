@@ -6,18 +6,20 @@ export const YOU = ['duvidas', 'aprovar', 'voce', 'erro']
 export function status(m) {
   const n = m.plano?.etapas.length || 0
   return {
-    pensando: t('Thinking'), duvidas: t('Has questions for you'), aprovar: t('Waiting for your approval'), iniciando: t('Starting'),
+    pensando: t('Thinking'), duvidas: t('Has questions for you'), aprovar: m.naFila ? t('Queued. Plan ready to approve') : t('Waiting for your approval'), aguarda: t('Queued'), iniciando: t('Starting'),
     trabalhando: t('Step {n} of {total}', { n: Math.min(m.etapa || 1, n), total: n }), voce: t('Needs you'), pausada: t('Paused'), erro: t('Stopped by an error'),
     pronta: m.push || m.semCommit || m.semPush ? t('Delivered') : t('Ready, waiting for the push'), cancelada: t('Cancelled'),
   }[m.estado]
 }
+export const espera = () => t('Starts when one of the three ends.')
 // a pergunta em aberto, no lugar de só "Precisa de você"
 export function pede(m) {
+  if (m.estado === 'aguarda') return espera()
   const txt = { duvidas: m.duvidas?.find((d) => !d.resposta)?.pergunta, voce: m.conversa.findLast((c) => c.quem === 'jarbas')?.txt, erro: m.erro }[m.estado]
   return txt?.replace(/[*`#]/g, '').trim() || status(m)
 }
 // quem precisa de você primeiro, as pausadas por último
-const peso = (m) => (YOU.includes(m.estado) ? 0 : m.estado === 'pausada' ? 2 : 1)
+const peso = (m) => (YOU.includes(m.estado) ? 0 : ['pausada', 'aguarda'].includes(m.estado) ? 2 : 1)
 export const abertas = (l) => l.filter((m) => !['pronta', 'cancelada'].includes(m.estado)).sort((a, b) => peso(a) - peso(b))
 
 // ---- Para você: os cartões de missão, montados aqui a partir do estado (nunca vão para as rotas de sessão) ----

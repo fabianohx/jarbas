@@ -34,7 +34,7 @@ const props = defineProps({
   focus: { type: Object, default: null }, // { id, n }: abrir a pendência dessa sessão
   noTerminal: { type: Set, default: () => new Set() }, // sessões esperando no terminal
 })
-const emit = defineEmits(['open-session', 'open-mission', 'teclado'])
+const emit = defineEmits(['open-session', 'open-mission', 'teclado', 'leva'])
 
 const UNDO_S = 5
 const qkey = (p) => p.key ?? p.sessionId + '|' + p.since // cartão de missão traz a sua chave (cartoes())
@@ -477,6 +477,7 @@ onBeforeUnmount(() => {
       <div class="fq-acts">
         <button v-if="openKeys.length > 1" type="button" @click="step(1)">{{ t('Skip') }} <kbd class="mono">→</kbd></button>
         <button v-if="!writing && !blocked(cur) && !cur.questions && (cur.options.length || cur.proposal)" type="button" @click="write(cur)">{{ cur.options.length ? t('Other answer') : t('Edit first') }} <kbd class="mono">E</kbd></button>
+        <button v-if="cur.source === 'proximo'" type="button" class="leva" :disabled="!canAnswer" @click="emit('leva', cur.sessionId)">{{ t('Carry it to the end') }}</button>
         <button v-if="cur.source === 'permissao'" type="button" :disabled="!canAnswer" @click="emit('teclado', cur.sessionId)">{{ t('Use the keyboard') }}</button>
         <button v-if="cur.source === 'permissao'" type="button" @click="emit('open-session', cur.sessionId)">{{ t('Open the session') }}</button>
         <button type="button" :disabled="!canAnswer || busy === 'r'" @click="reeval(cur)">{{ busy === 'r' ? t('Rereading…') : t('Reevaluate') }} <kbd class="mono">R</kbd></button>
@@ -600,6 +601,7 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) { .fq-bot-spin { animation: none; } }
 .fq-acts { display: flex; flex-wrap: wrap; gap: 4px; border-top: 1px solid var(--rule); padding-top: 10px; }
 .fq-acts button { height: 40px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--body); font: inherit; font-size: 14px; cursor: pointer; }
+.fq-acts .leva { color: var(--ink); }
 .fq-acts button:hover:not(:disabled) { background: var(--card); color: var(--ink); }
 .fq-acts button:disabled { opacity: 0.45; cursor: default; }
 .fq-acts button:focus-visible { outline: 2px solid var(--accent-ink); }

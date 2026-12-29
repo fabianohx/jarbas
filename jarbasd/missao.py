@@ -1,6 +1,6 @@
 """Modo Autônomo: você entrega uma missão e recebe o resultado.
 
-pensando → duvidas → aprovar → iniciando → trabalhando → pronta. No meio dela pode ficar em "voce" (precisa de você),
+pensando → duvidas → aprovar → (aguarda: aprovada, sem vaga) → iniciando → trabalhando → pronta. No meio dela pode ficar em "voce" (precisa de você),
 "pausada" ou "erro". Até o seu "Aprovar" ele só lê o projeto.
 - A missão tem sessão, pasta (worktree) e branch próprias. O resto do Jarbas não responde essa sessão: só o gerente daqui.
 - Assumida (dentro de uma sessão sua, "Autônomo"): a missão usa a sessão, as pastas e a branch que já existem. A trava entra com ela aberta,
@@ -30,7 +30,7 @@ from . import skills as skills_mod
 from .classify import HOME, SKIP_ENV
 
 DIR = HOME / "missoes"
-ABERTAS = {"pensando", "duvidas", "aprovar", "iniciando", "trabalhando", "voce", "pausada", "erro"}
+ABERTAS = {"pensando", "duvidas", "aprovar", "aguarda", "iniciando", "trabalhando", "voce", "pausada", "erro"}
 COM_SESSAO = {"iniciando", "trabalhando", "voce", "pausada", "pronta"}
 MODELO = "sonnet"
 MAX_DUVIDAS = 4
@@ -42,7 +42,8 @@ REPETE = timedelta(minutes=1)  # pensar ou abrir a sessão que deu erro tenta ma
 SUMIU = timedelta(minutes=2)
 TRAVADA = timedelta(minutes=10)  # sem conseguir digitar (texto na caixa, terminal não achado) até te chamar
 ABRIR_S = 60
-MAX_ABERTAS = 3  # missões ao mesmo tempo
+MAX_ABERTAS = 3  # missões trabalhando ao mesmo tempo: as já aprovadas e não encerradas
+MAX_FILA = 10  # abertas no total, com as que planejam e as que esperam vaga
 TETO, TETO_MAX = 10, 50  # % da semana que a missão pode gastar
 TIPOS = ["funcionalidade", "correcao", "tela", "pesquisa", "outro"]
 ALPHA = "origin/alpha"  # nos projetos do Nectar o trabalho sai dela; o origin/HEAD ainda aponta para a master
@@ -432,8 +433,8 @@ def criar(pedido, projeto, teto=None, sessao=None):
         if sessao.get("status") != "busy" and not (path and sessions.turn_since(sessions.read_turn(path))):
             raise Fora(i18n.t("This session has no conversation yet. Ask it for something first, or use “Start a task”."))
     with _lock:
-        if sum(m["estado"] in ABERTAS for m in todas()) >= MAX_ABERTAS:
-            raise Fora(i18n.t("There are already {n} missions in progress. Finish or cancel one first.", n=MAX_ABERTAS))
+        if sum(m["estado"] in ABERTAS for m in todas()) >= MAX_FILA:
+            raise Fora(i18n.t("There are already {n} missions open. Finish or cancel one first.", n=MAX_FILA))
         m = {"id": uuid.uuid4().hex[:8], "criada": _now().isoformat(), "estado": "pensando", "nome": pedido[:60], "pedido": pedido, "projeto": root,
              "conversa": [], "duvidas": [], "plano": None, "etapa": 0, "diario": [], "decidi": [], "fila": [], "chamadas": 0, "reprovas": 0,
              "semAvanco": 0, "falhas": 0, "teto": teto, "passo": teto, "peso": 0, "gasto": 0}
@@ -555,7 +556,7 @@ def _respostas(m):
 def _mudou(m):
     """O que você mandou mudar no plano, antes de aprovar."""
     ok = next((c["at"] for c in m["conversa"] if c.get("aprovou")), "~")
-    return [c["txt"] for c in m["conversa"][1:] if c["quem"] == "voce" and not c.get("sobre") and c["at"] < ok]
+    return [c["txt"] for c in m["conversa"][1:] if c["quem"] == "voce" and not c.get("sobre") and "aprovou" not in c and c["at"] < ok]
 
 
 def pensar(mid, ask=None):
@@ -633,7 +634,10 @@ def dizer(mid, texto, duvida=None):
             if all(d.get("resposta") for d in m["duvidas"]):
                 m["estado"] = "pensando"
                 think.append(1)
-        elif m["estado"] == "aprovar":
+        elif m["estado"] in {"aprovar", "aguarda"}:
+            for c in m["conversa"]:  # estava aprovada, esperando vaga: o plano novo pede outro OK
+                if c.get("aprovou"):
+                    c["aprovou"] = False
             m.update(estado="pensando", ajuste=texto)
             think.append(1)
         elif m["estado"] in {"trabalhando", "voce", "pausada", "iniciando", "pronta"}:
@@ -667,6 +671,29 @@ def dizer(mid, texto, duvida=None):
     if think:
         _spawn(pensar, mid)
     return m
+
+
+def recomendado(mid, duvida=None):
+    """Um toque responde as dúvidas que faltam com o que o Jarbas recomendou em cada uma. O plano ainda pede o seu OK."""
+    def apply(m):
+        abertas = [i for i, d in enumerate(m["duvidas"]) if not d.get("resposta")]
+        if not abertas or duvida is not None and duvida != abertas[0]:
+            raise Fora(i18n.t("That question was already answered."))
+        for i in abertas:
+            d = m["duvidas"][i]
+            d["resposta"] = _recomendada(d)
+            _say(m, "voce", d["resposta"], sobre=d["pergunta"])  # uma fala por dúvida: a conversa mostra o que foi escolhido em cada uma
+        m["estado"] = "pensando"
+    m = _change(mid, apply, {"duvidas"})
+    if not m:
+        raise Fora(i18n.t("That question was already answered."))
+    _spawn(pensar, mid)
+    return m
+
+
+def _recomendada(d):
+    opcoes, i = d.get("opcoes") or [], d.get("recomendada")
+    return opcoes[i if isinstance(i, int) and 0 <= i < len(opcoes) else 0] if opcoes else i18n.t("Follow your recommendation")
 
 
 def tentar(mid):
@@ -850,11 +877,37 @@ def _viu(visto, agora):
 
 
 def aprovar(mid, visto=None):
-    m = _change(mid, lambda x: (_viu(visto, x.get("plano")), _say(x, "voce", i18n.t("Approved."), aprovou=True), x.update(estado="iniciando")), {"aprovar"})
+    def apply(x):
+        _viu(visto, x.get("plano"))
+        _say(x, "voce", i18n.t("Approved."), aprovou=True)
+        x.update(estado="aguarda" if _cheia(mid) else "iniciando", aprovada=_now().isoformat())
+        if x["estado"] == "aguarda":
+            _say(x, "jarbas", i18n.t("It starts on its own as soon as one of the {n} missions in progress ends.", n=MAX_ABERTAS))
+    m = _change(mid, apply, {"aprovar"})
     if not m:
         raise Fora(i18n.t("There is no plan waiting for approval."))
-    _spawn(iniciar, mid)
+    if m["estado"] == "iniciando":
+        _spawn(iniciar, mid)
     return m
+
+
+def _ocupa(m):
+    """Já saiu do plano e não acabou: conta como uma das que trabalham ao mesmo tempo."""
+    return m["estado"] in {"iniciando", "trabalhando", "voce", "pausada"} or m["estado"] == "erro" and m.get("volta") != "pensando"
+
+
+def _cheia(mid=None):
+    """Sem vaga para começar agora. Quem já espera passa na frente de quem acabou de ser aprovada."""
+    return sum(_ocupa(m) or m["estado"] == "aguarda" for m in todas() if m["id"] != mid) >= MAX_ABERTAS
+
+
+def _vagas(lista):
+    """Abriu vaga: começa a aprovada há mais tempo."""
+    for m in sorted((m for m in lista if m["estado"] == "aguarda"), key=lambda m: m.get("aprovada") or ""):
+        if sum(map(_ocupa, todas())) >= MAX_ABERTAS:
+            return
+        if _change(m["id"], lambda x: x.update(estado="iniciando"), {"aguarda"}):
+            _spawn(iniciar, m["id"])
 
 
 def _slug(text):
@@ -1469,6 +1522,8 @@ def _abrir(m, volta=False):
 def tick(agents, read_turn, hold="", send=None, ask=None, sync=False, now=None, fator=None):
     """Chamado a cada volta do servidor. Uma parada nova da sessão da missão vai para o gerente. fator: % da semana por unidade de peso."""
     now = now or _now()
+    if not hold:  # cota da semana no fim: a fila não começa missão nova sozinha
+        _vagas(todas())
     for m in todas():
         if m["estado"] in {"pensando", "iniciando"} and m.get("repetir") and now >= datetime.fromisoformat(m["repetir"]):
             if _change(m["id"], lambda x: x.pop("repetir", None), {m["estado"]}):
@@ -2122,4 +2177,6 @@ def public(m):
     keys = ("base", "id", "nome", "estado", "projeto", "criada", "conversa", "duvidas", "plano", "etapa", "decidi", "chamadas", "sessionId", "branch", "tmux", "push", "pronta", "erro", "espera", "teto", "gasto", "licencas", "semCommit", "semPush", "assumida", "alvo", "inicio")
     return {**{k: m.get(k) for k in keys}, "fila": len(m.get("fila") or []), "conversa": m["conversa"][-100:], "escolhas": _escolhas(m),
             "vida": _vida.get(m["id"]) if m["estado"] == "trabalhando" else None, "entrega": _entrega_pronta(m), "dispensada": bool(m.get("dispensada")),
-            "deixada": m["estado"] in {"voce", "erro"} and _deixada(m)}
+            "deixada": m["estado"] in {"voce", "erro"} and _deixada(m),
+            "parou": ((m.get("paradas") or [{}])[-1]).get("at"),
+            "naFila": m["estado"] == "aguarda" or m["estado"] in {"pensando", "duvidas", "aprovar"} and _cheia(m["id"])}

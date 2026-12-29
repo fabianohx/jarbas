@@ -199,11 +199,13 @@ class MissaoTest(unittest.TestCase):
         self.assertEqual((ma["estado"], mb["estado"]), ("trabalhando", "trabalhando"))
         for k in ("pasta", "branch", "tmux", "sessionId"):
             self.assertNotEqual(ma[k], mb[k])
-        c = missao.criar("Outra", str(self.repo))["id"]
-        with self.assertRaisesRegex(missao.Fora, "3 missões"):
-            missao.criar("Mais uma", str(self.repo))
+        c = self.rodando()
+        d = missao.criar("Mais uma", str(self.repo))["id"]  # a 4ª planeja, mas não trabalha junto (test_missao_fila)
+        self.pensa(d)
+        self.assertEqual(missao.aprovar(d)["estado"], "aguarda")
         missao.cancelar(c)
-        missao.criar("Mais uma", str(self.repo))  # abriu vaga
+        missao._vagas(missao.todas())  # abriu vaga
+        self.assertEqual(missao.get(d)["estado"], "iniciando")
 
     def test_parada_de_uma_missao_nao_mexe_na_outra(self):
         a, b = self.rodando(), self.rodando()
