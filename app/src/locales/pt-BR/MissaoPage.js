@@ -33,6 +33,7 @@ export default {
   'Skills by task type': 'Skills por tipo de tarefa',
   'Start': 'Iniciar',
   'Missions': 'Missões',
+  'Open missions': 'Missões abertas',
   'Thinking': 'Pensando',
   'Has questions for you': 'Tem dúvidas para você',
   'Waiting for your approval': 'Espera a sua aprovação',

@@ -17,6 +17,8 @@ import TelaViva from './TelaViva.vue'
 import Texto from './Texto.js'
 import { post } from './api.js'
 import { locale, t } from './i18n.js'
+import { abertas, RUN, status, YOU } from './missoes.js'
+import MissoesBotao from './MissoesBotao.vue'
 
 const props = defineProps({
   lendo: Boolean, // o estado ainda não chegou: não dá para saber se a missão da URL existe
@@ -80,16 +82,6 @@ async function start() {
   emit('solta')
   emit('open', m.id)
 }
-const RUN = ['pensando', 'iniciando', 'trabalhando']
-const YOU = ['duvidas', 'aprovar', 'voce', 'erro']
-function status(m) {
-  const n = m.plano?.etapas.length || 0
-  return {
-    pensando: t('Thinking'), duvidas: t('Has questions for you'), aprovar: t('Waiting for your approval'), iniciando: t('Starting'),
-    trabalhando: t('Step {n} of {total}', { n: Math.min(m.etapa || 1, n), total: n }), voce: t('Needs you'), pausada: t('Paused'), erro: t('Stopped by an error'),
-    pronta: m.push || m.semCommit || m.semPush ? t('Delivered') : t('Ready, waiting for the push'), cancelada: t('Cancelled'),
-  }[m.estado]
-}
 const tail = (m) => m.conversa.filter((c) => c.quem === 'jarbas').slice(-3).map((c) => c.txt).join('\n') || m.conversa[0]?.txt || ''
 
 // ---- a missão aberta ----
@@ -98,6 +90,8 @@ const doEstado = computed(() => props.missoes.find((x) => x.id === props.selecte
 const fresca = ref(null)
 const m = computed(() => (fresca.value?.id === props.selected ? fresca.value.missao : doEstado.value))
 watch(() => JSON.stringify(doEstado.value), (v) => { if (fresca.value && v !== fresca.value.antes) fresca.value = null })
+const emCurso = computed(() => abertas(props.missoes))
+const chama = computed(() => emCurso.value.find((x) => x.id !== props.selected && YOU.includes(x.estado)) ?? null) // outra missão precisa de você
 const tab = ref('')
 const cel = ref(false)
 const picking = ref(false)
@@ -201,7 +195,7 @@ const act = (acao) => call({ acao, id: m.value.id, ...(acao === 'aprovar' ? { vi
 // onde estava a que você respondeu. Um toque atrasado não pode decidir outra coisa.
 const mudou = ref(false)
 let assenta = null
-watch(() => [m.value?.id, m.value?.estado, doubt.value?.pergunta, items.value[lastAsk.value]?.key, m.value?.estado === 'aprovar' && JSON.stringify(m.value.plano), ...(m.value?.licencas || []).filter((l) => !l.resposta).map((l) => l.id)].join('|'), (e, antes) => { // texto: só dispara quando muda, e não a cada estado novo
+watch(() => [m.value?.id, m.value?.estado, !!chama.value, doubt.value?.pergunta, items.value[lastAsk.value]?.key, m.value?.estado === 'aprovar' && JSON.stringify(m.value.plano), ...(m.value?.licencas || []).filter((l) => !l.resposta).map((l) => l.id)].join('|'), (e, antes) => { // texto: só dispara quando muda, e não a cada estado novo
   clearTimeout(assenta)
   mudou.value = e.split('|')[0] === antes.split('|')[0]
   if (mudou.value) assenta = setTimeout(() => { mudou.value = false }, m.value.estado === 'pronta' ? 1500 : 1000)
@@ -284,6 +278,7 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
         <button v-if="['trabalhando', 'pausada'].includes(m.estado)" type="button" class="btn text sm" :disabled="!canAnswer || busy || mudou" @click="act('pausar')">{{ m.estado === 'pausada' ? t('Continue') : t('Pause') }}</button>
         <button v-if="m.estado === 'pronta' && !m.push && !m.semCommit && !m.semPush" type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou" @click="act('push')">{{ t('Push') }}</button>
       </div>
+      <MissoesBotao v-if="chama" :missoes="emCurso" :alvo="chama" :resumo="t('needs you')" :atual="m.id" @open="(id) => emit('open', id)" />
     </header>
 
     <section class="ms-lc" :aria-label="t('Conversation')">
@@ -405,7 +400,7 @@ label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: now
 .ms-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--orange); }
 
 .ms-ws { position: fixed; inset: 0; z-index: 50; background: var(--paper); display: grid; grid-template: 56px minmax(0, 1fr) / 400px minmax(0, 1fr); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
-.ms-wt { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 400px) minmax(max-content, 1fr) max-content; align-items: center; padding-right: 14px; }
+.ms-wt { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 400px) minmax(max-content, 1fr) max-content auto; align-items: center; padding-right: 14px; }
 .ms-l { display: flex; align-items: center; gap: 10px; padding-left: 12px; min-width: 0; }
 .ms-l h1 { margin: 0; font-size: 16px; line-height: 22px; letter-spacing: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ms-l .close { width: 36px; height: 36px; margin: 0; flex: none; }

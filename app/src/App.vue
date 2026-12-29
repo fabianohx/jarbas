@@ -5,6 +5,8 @@ import BotsPage from './BotsPage.vue'
 import Feito from './Feito.vue'
 import Fila from './Fila.vue'
 import MissaoPage from './MissaoPage.vue'
+import MissoesBotao from './MissoesBotao.vue'
+import { abertas } from './missoes.js'
 import BotPronto from './BotPronto.vue'
 import SessionPage from './SessionPage.vue'
 import SettingsPage from './SettingsPage.vue'
@@ -317,9 +319,8 @@ const missoes = computed(() => state.value?.missoes ?? [])
 const missaoOpen = ref(null)
 const missaoProjeto = ref('')
 const missaoVista = ref(localStorage.getItem('jarbas.missaoVista') || '') // a pronta que você já abriu não chama mais
-const missoesAbertas = computed(() => missoes.value.filter((m) => !['pronta', 'cancelada'].includes(m.estado)))
-const missaoAtiva = computed(() => missoesAbertas.value.find((m) => ['duvidas', 'aprovar', 'voce', 'erro'].includes(m.estado)) ?? missoesAbertas.value.find((m) => m.estado !== 'pausada') ?? missoesAbertas.value[0] ?? missoes.value.find((m) => m.estado === 'pronta' && !m.push && m.id !== missaoVista.value) ?? null)
-const missaoRoda = computed(() => ['pensando', 'iniciando', 'trabalhando'].includes(missaoAtiva.value?.estado))
+const missoesAbertas = computed(() => abertas(missoes.value)) // a primeira é a que precisa de você
+const missaoAtiva = computed(() => missoesAbertas.value[0] ?? missoes.value.find((m) => m.estado === 'pronta' && !m.push && m.id !== missaoVista.value) ?? null)
 const missaoStatus = computed(() => {
   const m = missaoAtiva.value
   return { pensando: t('thinking'), iniciando: t('starting'), trabalhando: t('step {n} of {total}', { n: Math.min(m.etapa || 1, m.plano?.etapas.length || 1), total: m.plano?.etapas.length || 1 }), pausada: t('paused'), pronta: t('ready') }[m.estado] ?? t('needs you')
@@ -647,9 +648,8 @@ onBeforeUnmount(() => {
     </div>
   </Transition>
 
-  <button v-if="missaoAtiva && !(tab === 'missao' && missaoOpen) && !sessionOpen && !settingsOpen" type="button" class="ms-pill" @click="openMissao(missaoAtiva.id)">
-    <span v-if="missaoRoda" class="ms-ring" aria-hidden="true"></span><i v-else class="ms-pill-dot" aria-hidden="true"></i><span>{{ missaoAtiva.nome }} <small>{{ missaoStatus }}{{ missoesAbertas.length > 1 ? ` · +${missoesAbertas.length - 1}` : '' }}</small></span>
-  </button>
+  <MissoesBotao v-if="missaoAtiva && tab !== 'missao' && !sessionOpen && !settingsOpen" :missoes="missoesAbertas" :alvo="missaoAtiva"
+                :resumo="missaoStatus + (missoesAbertas.length > 1 ? ` · +${missoesAbertas.length - 1}` : '')" @open="openMissao" />
 
   <SessionPage v-if="openSession" :key="openSession.sessionId" :session="openSession" :missao="missaoAberta(openSession)" :pending="pending.find((p) => p.sessionId === openSession.sessionId) ?? null"
                :decided="decided.filter((d) => d.sessionId === openSession.sessionId)" :can-answer="me.canAnswer" :ago="ago"
