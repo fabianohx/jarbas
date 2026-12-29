@@ -620,11 +620,17 @@ class MissaoTest(unittest.TestCase):
         mid = missao.criar("Quero ver o uso", str(self.repo))["id"]
         with mock.patch.object(missao, "on_call") as chama, mock.patch.object(missao, "_spawn"):
             missao.pensar(mid, ask=mock.Mock(side_effect=RuntimeError("sem rede")))
+            self.assertEqual((missao.get(mid)["estado"] != "erro", chama.call_count), (True, 0))  # a 1ª tenta de novo sozinha
+            missao.tick([], lambda s: None, now=datetime.now(timezone.utc) + timedelta(seconds=61))
+            missao.pensar(mid, ask=mock.Mock(side_effect=RuntimeError("sem rede")))
             self.assertEqual((missao.get(mid)["estado"], chama.call_count), ("erro", 1))
             missao.tentar(mid)
             self.pensa(mid)
             missao.aprovar(mid)
             chama.reset_mock()
+            missao.iniciar(mid, abrir=mock.Mock(side_effect=RuntimeError("não abriu")))
+            self.assertEqual((missao.get(mid)["estado"] != "erro", chama.call_count), (True, 0))
+            missao.tick([], lambda s: None, now=datetime.now(timezone.utc) + timedelta(seconds=61))
             missao.iniciar(mid, abrir=mock.Mock(side_effect=RuntimeError("não abriu")))
             self.assertIn("não abriu", chama.call_args.args[1])
 
@@ -1191,9 +1197,18 @@ class MissaoTest(unittest.TestCase):
 
     def test_sessao_fechou_reabre_com_a_trava(self):
         mid = self.rodando()
+        p = mock.patch.object(missao, "_tmux", lambda *a: mock.Mock(returncode=1, stdout="", stderr="can't find session"))  # o terminal não existe mais
+        p.start()
+        self.addCleanup(p.stop)
         now = datetime.now(timezone.utc)
         missao.tick([], lambda s: None, now=now)
         missao.tick([], lambda s: None, now=now + timedelta(minutes=3))
+        reaberta = []  # a 1ª queda reabre sozinha, com a mesma sessão e a mesma trava
+        missao.iniciar(mid, abrir=lambda x, volta: reaberta.append(missao.comando(x, volta)))
+        self.assertEqual(reaberta[0][1:3], ["--resume", missao.get(mid)["sessionId"]])
+        self.assertIn("--settings", reaberta[0])
+        missao.tick([], lambda s: None, now=now + timedelta(minutes=4))
+        missao.tick([], lambda s: None, now=now + timedelta(minutes=7))
         m = missao.get(mid)
         self.assertEqual(m["estado"], "erro")
         missao.tentar(mid)

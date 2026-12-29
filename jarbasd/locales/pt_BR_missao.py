@@ -87,4 +87,11 @@ TEXTS = {
     "The mission is already over.": "A missão já acabou.",
     "The mission branch starts from {base}.": "A branch da missão sai da {base}.",
     "The folder {folder} no longer exists. I go on without it: what was in it and had not gone up stays out of the push.": "A pasta {folder} não existe mais. Sigo sem ela: o que estava nela e não tinha subido fica fora do push.",
+    "The mission's session closed. I am reopening it.": "A sessão da missão fechou. Estou reabrindo.",
+    "The mission used {used}% of the week and the limit was {limit}%. It stops when this step ends, unless it is already finished. Answer here to go on with {more}% more.": "A missão usou {used}% da semana e o limite era {limit}%. Ela para quando esta etapa acabar, a não ser que já tenha terminado. Responda aqui para seguir com mais {more}%.",
+    "The session stopped with an error that trying again does not fix: {error}": "A sessão parou por um erro que tentar de novo não resolve: {error}",
+    "I sent “continue” {n} times and the session still stops with a connection error: {error}": "Mandei “continua” {n} vezes e a sessão continua parando por erro de conexão: {error}",
+    "The connection dropped in the session. I will send “continue” shortly.": "A conexão caiu na sessão. Vou mandar “continua” daqui a pouco.",
+    "The server of this screen is down ({names}). I asked the session to start it.": "O servidor desta tela está fora do ar ({names}). Pedi à sessão que o suba.",
+    "The server of this screen is down ({names}). Run `srv up` in {folder}, then end the turn with the URL of the screen and I will sign in.": "O servidor desta tela está fora do ar ({names}). Rode `srv up` em {folder} e termine o turno com a URL da tela, que eu entro.",
 }

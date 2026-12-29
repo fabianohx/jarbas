@@ -17,6 +17,10 @@ class CopiasTest(unittest.TestCase):
         self.regras = copias.HOME / "regras.json"
         self.regras.write_text(json.dumps({"regras": [{"id": "r1", "quando": "q", "faca": "f"}]}))
         self.addCleanup(self.regras.unlink, missing_ok=True)
+        # com regras.json apagado, ainda há o que guardar antes de restaurar
+        ajustes = copias.HOME / "ajustes.json"
+        ajustes.write_text("{}")
+        self.addCleanup(ajustes.unlink, missing_ok=True)
 
     def test_apagou_e_volta(self):
         dest = copias.snapshot(now=NOW)

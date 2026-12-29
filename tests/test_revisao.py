@@ -29,6 +29,7 @@ class RevisaoTest(unittest.TestCase):
                            push_fn=self.pushed.append)
 
     def test_cria_em_sombra_o_que_voce_repetiu_em_2_sessoes(self):
+        regras.add({"quando": "q", "faca": "f", "onde": TODAS}, [])  # sem arquivo seu, não há o que copiar
         rows = self.run_([sug("Volta a falar português."), sug("Só numa sessão.", sessoes=1)])
         self.assertEqual([r["acao"] for r in rows], ["criou"])
         r = regras.get(rows[0]["ruleId"])

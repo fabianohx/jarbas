@@ -30,6 +30,7 @@ OPS = {"reload", "tabs", "open", "navigate", "close", "snapshot", "click", "type
        "overlay_state", "inspect"}  # overlay_state: interno, só para testes (sem ferramenta no MCP)
 MAX_UPLOAD = 10 * 1024 * 1024
 UPLOAD_MAX_AGE = 3600  # cópias em ~/.jarbas/upload; o Chrome só lê quando a página pede
+FECHA_S = 5  # close na fila atrás de outro pedido da mesma aba: passou disso, avisa em vez de esperar o outro acabar
 BATCH_MAX = 20
 BATCH_WAIT_MAX = 45  # soma dos wait e dos timeout de wait_for de um batch, em segundos (o batch todo tem 90 s)
 WAIT_FOR_DEFAULT = 8  # timeout padrão do wait_for (o mesmo da extensão)
@@ -594,18 +595,30 @@ def call(op, args=None, timeout=60, flat=False, web=False, browser=None):
         job["web"] = True
     if target:
         job["browser"] = target
+    presa = None
     with _cond:
         _ext["done"][jid] = None
         _ext["jobs"].append(job)
         _cond.notify_all()
         end = time.monotonic() + timeout
+        cede = time.monotonic() + FECHA_S
         while _ext["done"][jid] is None and time.monotonic() < end:
-            _cond.wait(end - time.monotonic())
+            espera = end - time.monotonic()
+            if op == "close" and job in _ext["jobs"]:
+                if time.monotonic() < cede:
+                    espera = min(espera, cede - time.monotonic())
+                else:
+                    presa = next((v["job"]["op"] for v in _ext["taken"].values() if set(_tabs(v["job"].get("args"))) & set(_tabs(args))), None)
+                    if presa:
+                        break
+            _cond.wait(max(espera, 0))
         out = _ext["done"].pop(jid)
         _ext["taken"].pop(jid, None)
         _ext["jobs"] = [j for j in _ext["jobs"] if j["id"] != jid]
         _cond.notify_all()  # a aba deste pedido ficou livre
     _uso.update(dict.fromkeys(em_uso, time.monotonic()))  # pedido demorado: conta de quando acabou
+    if out is None and presa:
+        raise Failed(f"A aba não fechou: ela está ocupada com outro pedido ({presa}). Tente fechar de novo quando ele acabar.")
     if out is None:
         raise Failed("A extensão do Jarbas não respondeu a tempo.")
     if flat:

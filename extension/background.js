@@ -15,6 +15,7 @@ const LOCAL = /^(localhost|127\.0\.0\.1|([a-z0-9-]+\.)+localhost)$/
 const HEADERS = { 'Content-Type': 'application/json', 'X-Jarbas-Ext': '1' }
 const GROUP = 'Jarbas'
 const IDLE_MS = 3 * 60 * 1000
+const CLOSE_MS = 5000 // fechar uma aba: passou disso, o erro diz em que etapa parou
 const JOB_MS = 85 * 1000 // um pedido preso (script que nunca termina) não segura os das outras sessões; o Jarbas desiste aos 90 s
 const MARK = 'Jarbas · \u2060' // começo do nome da aba enquanto ele atua; o caractere invisível separa do título da página
 const unmark = (s) => String(s).split(MARK).join('')
@@ -626,7 +627,7 @@ async function ovRemove(tabId, a) { // close, detach, reload, Parar: some com fa
   if (!ov) return
   ov.shown = false
   await within(ovCmd(tabId, a, { a: 'hide' }, false), 300)
-  if (ov.script) await cmd(tabId, 'Page.removeScriptToEvaluateOnNewDocument', { identifier: ov.script }).catch(() => {})
+  if (ov.script) await within(cmd(tabId, 'Page.removeScriptToEvaluateOnNewDocument', { identifier: ov.script }), 500) // página ocupada não responde
   ov.script = null; ov.ready = null
 }
 async function ovStop(tabId) { // botão Parar: sai do grupo Jarbas e solta o depurador (a regra 1 recusa as próximas ações)
@@ -1162,12 +1163,24 @@ const OPS = {
   async history({ tab, direction }) { return histMove(tab, direction) },
   async close({ tab }) {
     // fechar não exige url permitida: aba do grupo que saiu dos sites (ex.: file:// aberto por um arrasto) tem de poder ser fechada
-    if (!(await jarbasTabs()).some((x) => x.id === Number(tab))) throw new Refused('essa aba não é do Jarbas (use browser_open)')
-    const ao = attached.get(Number(tab)); if (ao) await ovRemove(Number(tab), ao)
-    const by = await mothers()
-    const popups = (await jarbasTabs()).filter((t) => by[t.id] === Number(tab)).map((t) => t.id)
-    await chrome.tabs.remove(Number(tab))
-    return { closed: tab, ...(popups.length ? { popups } : {}) }
+    const id = Number(tab)
+    let etapa = 'achar a aba no grupo'
+    const fecha = async () => {
+      if (!(await jarbasTabs()).some((x) => x.id === id)) throw new Refused('essa aba não é do Jarbas (use browser_open)')
+      // sem o depurador (aba parada, pedido que estourou, extensão reiniciada) ninguém aceita o "sair da página?" e o remove não volta nunca
+      etapa = 'ligar o depurador'
+      await within(attach(id, { quiet: true }), 1000)
+      etapa = 'tirar a borda do Jarbas'
+      const ao = attached.get(id); if (ao) await ovRemove(id, ao)
+      etapa = 'ver os popups dela'
+      const by = await mothers()
+      const popups = (await jarbasTabs()).filter((t) => by[t.id] === id).map((t) => t.id)
+      etapa = 'o Chrome fechar a aba'
+      const foi = chrome.tabs.remove(id).then(() => true)
+      if (!(await within(foi, 1500))) await chrome.tabs.remove(id).catch(() => foi) // página travada não responde ao beforeunload: o 2º pedido fecha sem esperar por ela
+      return { closed: tab, ...(popups.length ? { popups } : {}) }
+    }
+    return Promise.race([fecha(), sleep(CLOSE_MS).then(() => { throw new Error(`a aba não fechou em ${CLOSE_MS / 1000} s (parou em: ${etapa}); confira com browser_tabs antes de repetir`) })])
   },
   async snapshot({ tab }) {
     const t = await ownTab(tab); await attach(tab)
@@ -1876,8 +1889,10 @@ async function run(job) {
 const tabsOf = (args) => { const a = args || {}; return [...new Set([a.tab, ...(Array.isArray(a.actions) ? a.actions.map((x) => x && x.args && x.args.tab) : [])].map(Number).filter(Boolean))] }
 // um pedido por aba: o Jarbas já manda assim; aqui vale para o login, que só descobre a aba dele no caminho
 async function hold(tabs, c) {
+  const t0 = Date.now()
   while (tabs.some((t) => tabCtx.has(t) && tabCtx.get(t) !== c)) {
     if (c.job.dead) throw new Error('interrompido')
+    if (c.job.op === 'close' && Date.now() - t0 > CLOSE_MS) throw new Error('a aba está ocupada com outro pedido; tente fechar de novo quando ele acabar')
     await sleep(50)
   }
   if (c.job.dead) throw new Error('interrompido')

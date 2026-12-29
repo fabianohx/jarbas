@@ -37,6 +37,8 @@ MAX_DUVIDAS = 4
 REPROVA_MAX = 3  # reprovações seguidas até te chamar
 SEM_AVANCO_MAX = 6  # respostas seguidas sem mudar de etapa
 ENTREGA_MAX = 5  # tentativas de digitar na sessão
+ESPERA_FALHA = (15, 60, 180, 300)  # segundos depois de cada tentativa que falhou, antes da próxima
+REPETE = timedelta(minutes=1)  # pensar ou abrir a sessão que deu erro tenta mais uma vez sozinho
 SUMIU = timedelta(minutes=2)
 TRAVADA = timedelta(minutes=10)  # sem conseguir digitar (texto na caixa, terminal não achado) até te chamar
 ABRIR_S = 60
@@ -231,8 +233,14 @@ def _say(m, quem, txt, **extra):
     m["conversa"].append({"at": _now().isoformat(), "quem": quem, "txt": txt.strip()[:4000], **extra})
 
 
-def _call(m, txt, opcoes=(), turn=None):
+def _anota(m, motivo):
+    """Por que a missão parou ou te chamou, em código curto (scripts/paradas-missao.py resume)."""
+    m["paradas"] = [*(m.get("paradas") or []), {"at": _now().isoformat(), "motivo": motivo}][-60:]
+
+
+def _call(m, txt, motivo, opcoes=(), turn=None):
     """Precisa de você. turn: junto do motivo vai o que a sessão disse por último, porque a sua resposta vai para ela."""
+    _anota(m, motivo)
     m.update(estado="voce", chamadas=m.get("chamadas", 0) + 1, esperaLicenca=None, esperaTerminal=None, pergunta=None)
     _say(m, "jarbas", _parou(turn, txt), pede=True, **({"opcoes": [str(o)[:200] for o in opcoes[:4]]} if opcoes else {}))
     if on_call:
@@ -271,9 +279,9 @@ def _fila(m):
     return "O usuário escreveu isto, nesta ordem, e o mais novo vale mais: " + " ".join(f"{i}. {txt}" for i, (_, txt) in enumerate(ordem, 1))
 
 
-def _chama(mid, since, txt, opcoes=(), pergunta=None):
+def _chama(mid, since, txt, motivo, opcoes=(), pergunta=None):
     """Precisa de você, na parada da sessão. Se você já escreveu enquanto ele pensava, isso vai primeiro e ele decide de novo."""
-    _change(mid, lambda x: (x.update(reprovas=0), x.get("pendente") or _nao_dito(x, txt)) if x["fila"] else (x.update(visto=since), _call(x, txt, opcoes), x.update(pergunta=pergunta)), {"trabalhando"})
+    _change(mid, lambda x: (x.update(reprovas=0), x.get("pendente") or _nao_dito(x, txt)) if x["fila"] else (x.update(visto=since), _call(x, txt, motivo, opcoes), x.update(pergunta=pergunta)), {"trabalhando"})
 
 
 def _parou(turn, motivo, celular=False):
@@ -284,11 +292,26 @@ def _parou(turn, motivo, celular=False):
     return "\n\n".join([motivo, *relato] if celular else [*relato, f"**{' '.join(motivo.split())}**"])
 
 
-def _erro(m, error, volta):
+def _erro(m, error, volta, motivo):
     """Parou por um erro: a tela oferece tentar de novo e o celular avisa."""
+    _anota(m, motivo)
+    m.pop("repetiu", None)
+    m.pop("repetir", None)
     m.update(estado="erro", erro=error, volta=volta)
     if on_call:
         on_call(dict(m), i18n.t("Stopped by an error: {error}", error=error))
+
+
+def _tropeco(mid, error, volta, definitivo):
+    """pensar ou iniciar deu erro: uma vez tenta de novo sozinho (o tick, depois de REPETE); na segunda, para e te avisa.
+    definitivo: repetir não muda nada, só você resolve."""
+    def apply(x):
+        if definitivo or x.get("repetiu"):
+            x["espera"] = ""  # o erro fica no cartão: depois do "tentar de novo" ele não sobra aqui
+            _erro(x, error, volta, "erro_pensar" if volta == "pensando" else "erro_iniciar")
+        else:
+            x.update(repetiu=True, repetir=(_now() + REPETE).isoformat(), espera=error)
+    return _change(mid, apply, {volta})
 
 
 def _fim(text, n=3500):
@@ -556,10 +579,12 @@ def pensar(mid, ask=None):
         got = _soma(mid, (ask or _ask)(system, doc, PENSAR_SCHEMA, m["projeto"], **({"ler": pares} if pares else {})))
     except Exception as exc:  # noqa: BLE001 — sem resposta do modelo: a tela mostra e oferece tentar de novo
         error = str(exc)[:300]
-        _change(mid, lambda x: _erro(x, error, "pensando"), {"pensando"})
+        _tropeco(mid, error, "pensando", isinstance(exc, Fora))
         return
 
     def apply(x):
+        if x.pop("repetiu", None):
+            x["espera"] = ""
         plano = got["plano"]
         have = skills_mod.installed()
         suas = ajustes.get("missaoSkills").get(plano.get("tipo"), [])  # as que você marcou para esse tipo vêm primeiro
@@ -577,6 +602,7 @@ def pensar(mid, ask=None):
         new = [{**d, "opcoes": d["opcoes"][:4]} for d in got["duvidas"][:MAX_DUVIDAS] if d["pergunta"].strip()] if first else []
         x["duvidas"] += new
         x["estado"] = "duvidas" if new else "aprovar"
+        _anota(x, "duvidas" if new else "plano")
         if on_call:
             on_call(dict(x), new[0]["pergunta"] if new else i18n.t("The plan is ready. Can I start?"))
     _change(mid, apply, {"pensando"})
@@ -618,6 +644,7 @@ def dizer(mid, texto, duvida=None):
                 m["solta"] = m["segurada"]  # "pode seguir" é para o Jarbas, não para a sessão: ele decide esta parada apesar da cota
             else:
                 m["fila"].append(f'Sobre "{sobre}": {texto}' if sobre else texto)
+                m.pop("depois", None)  # você escreveu: tenta já
                 if presa:
                     m["solta"] = "proxima"  # o pedido vai para a sessão, e a resposta dela a ele também anda
             if m["estado"] == "pronta":
@@ -627,7 +654,7 @@ def dizer(mid, texto, duvida=None):
             if m.pop("noTeto", None):  # você respondeu ao aviso do limite: vale mais uma parcela igual
                 m["teto"] = int(m["gasto"]) + m["passo"]
             if m["estado"] in {"voce", "pronta"}:  # o que foi pedido agora ainda não subiu: o push anterior não vale para isso
-                m.update(estado="trabalhando", reprovas=0, semAvanco=0, falhas=0, push=None, esperaLicenca=None, esperaTerminal=None)
+                m.update(estado="trabalhando", reprovas=0, semAvanco=0, falhas=0, quedas=0, push=None, esperaLicenca=None, esperaTerminal=None)
         else:
             raise Fora(i18n.t("Wait: Jarbas is still thinking."))
     m = _change(mid, apply)
@@ -638,7 +665,7 @@ def dizer(mid, texto, duvida=None):
 
 def tentar(mid):
     """De novo depois de um erro, da parte que falhou."""
-    m = _change(mid, lambda x: x.update(estado=x.pop("volta", "pensando"), erro=""), {"erro"})
+    m = _change(mid, lambda x: (x.pop("sozinha", None), x.update(estado=x.pop("volta", "pensando"), erro="")), {"erro"})  # você pediu: reabre sem a prova
     if not m:
         raise Fora(i18n.t("There is nothing to retry."))
     _spawn(pensar if m["estado"] == "pensando" else iniciar, mid)
@@ -652,7 +679,7 @@ def retomar():
         if doc.parent.name not in vivas:
             (doc.parent / "solta").touch()
     for m in todas():
-        if m["estado"] in {"pensando", "iniciando"}:
+        if m["estado"] in {"pensando", "iniciando"} and not m.get("repetir"):  # com hora marcada, o tick repete
             _spawn(pensar if m["estado"] == "pensando" else iniciar, m["id"])
         elif m.get("presa") and m["estado"] in COM_TRAVA:  # a trava continua no lugar, com o caminho deste servidor
             try:
@@ -871,7 +898,7 @@ def _assumir(m, agentes=None):
     """A missão entra na sessão que já está aberta. Nada é digitado aqui: isso é da próxima parada (_parada)."""
     agent = next((a for a in (agentes or sessions.list_sessions)() if a.get("sessionId") == m["alvo"]), None)
     if not agent:
-        raise RuntimeError(i18n.t("The session {name} is closed. Open it again in the terminal and try again.", name=m["tmux"]))
+        raise Fora(i18n.t("The session {name} is closed. Open it again in the terminal and try again.", name=m["tmux"]))
     if not m.get("pasta"):
         branch = _git(m["projeto"], "rev-parse", "--abbrev-ref", "HEAD")
         m.update(pasta=m["projeto"], branch=branch, raiz="", base=_git(m["projeto"], "rev-parse", "HEAD"), sessionId=m["alvo"], sessaoPasta=agent["cwd"],
@@ -958,7 +985,7 @@ def _provar(m, agent, since, send, turn):
             _change(mid, lambda x: x.update(prova="falta"))
             return True
         if canario.exists() or not viva.exists():
-            _change(mid, lambda x: _erro(x, i18n.t("The safety lock did not start in this session, so I did not begin. Close it, open it again with claude --resume and try again."), "iniciando"), {"trabalhando"})
+            _change(mid, lambda x: _erro(x, i18n.t("The safety lock did not start in this session, so I did not begin. Close it, open it again with claude --resume and try again."), "iniciando", "trava"), {"trabalhando"})
             return True
         _change(mid, lambda x: x.update(prova="ok", provaEm=since, pendente=[since, assumiu]))
         _entrega(mid, agent, since, assumiu, send, prova=True)
@@ -976,14 +1003,16 @@ def iniciar(mid, abrir=None, agentes=None):
         try:
             _assumir(m, agentes)
         except Exception as exc:  # noqa: BLE001 — a tela mostra e oferece tentar de novo
-            error = str(exc)[:300]
-            _change(mid, lambda x: _erro(x, error, "iniciando"), {"iniciando"})
+            _tropeco(mid, str(exc)[:300], "iniciando", isinstance(exc, Fora))
+        else:
+            if m.get("repetiu"):
+                _change(mid, lambda x: x.pop("repetiu", None))
         return
     try:
         if not m.get("pasta"):
             root = m["projeto"]
             if subprocess.run(["git", "-C", root, "config", "--get-regexp", r"^remote\..*\.pushurl$"], capture_output=True).stdout:
-                raise RuntimeError(i18n.t("This repository has its own push address, which the mission lock does not cover."))
+                raise Fora(i18n.t("This repository has its own push address, which the mission lock does not cover."))
             slug, base = _slug(m["nome"]), _base(root, m["plano"].get("base"))
             taken = _git(root, "for-each-ref", f"refs/heads/feat/{slug}", f"refs/remotes/origin/feat/{slug}")
             m["branch"] = f"feat/{slug}-{m['id'][:4]}" if taken else f"feat/{slug}"
@@ -1008,12 +1037,20 @@ def iniciar(mid, abrir=None, agentes=None):
         if not _change(mid, lambda x: x.update(sessionId=m["sessionId"], **({} if volta else {"lido": "0"})), {"iniciando"}):
             return  # você cancelou no meio
         (abrir or _abrir)(m, volta)
-    except Exception as exc:  # noqa: BLE001 — a tela mostra e oferece tentar de novo
-        error = str(exc)[:300]
-        if not _change(mid, lambda x: _erro(x, error, "iniciando"), {"iniciando"}) and get(mid).get("abriu"):
-            _tmux("kill-session", "-t", f"={m['tmux']}")  # você cancelou, e ela não chegou a abrir direito
+    except Viva:
+        _change(mid, lambda x: _fechada(x, i18n.t("The mission's session closed. Can I reopen it?")), {"iniciando"})
         return
-    if not _change(mid, lambda x: x.update(estado="trabalhando", etapa=max(x["etapa"], 1), inicio=x.get("inicio") or _now().isoformat()), {"iniciando"}):
+    except Exception as exc:  # noqa: BLE001 — a tela mostra e oferece tentar de novo
+        got = _tropeco(mid, str(exc)[:300], "iniciando", isinstance(exc, Fora))
+        if (not got or got["estado"] == "iniciando") and get(mid).get("abriu"):
+            _tmux("kill-session", "-t", f"={m['tmux']}")  # cancelada, ou vai tentar de novo: a que abriu pela metade não segue sozinha
+        return
+    def andou(x):
+        x.pop("sozinha", None)
+        if x.pop("repetiu", None):
+            x["espera"] = ""
+        x.update(estado="trabalhando", etapa=max(x["etapa"], 1), inicio=x.get("inicio") or _now().isoformat())
+    if not _change(mid, andou, {"iniciando"}):
         _tmux("kill-session", "-t", f"={m['tmux']}")  # você cancelou enquanto ela abria: não começa a trabalhar sozinha
 
 
@@ -1063,6 +1100,7 @@ def _pedidos(m):
             todos.append({"id": uuid.uuid4().hex[:8], "tipo": tipo, "o_que": o_que, "motivo": motivo, "resposta": ""})
             _say(x, "jarbas", i18n.t(LICENCA[tipo]), licenca=todos[-1]["id"])
             x["chamadas"] = x.get("chamadas", 0) + 1
+            _anota(x, "licenca")
             if on_call:
                 on_call(dict(x), f"{i18n.t(LICENCA[tipo])} {o_que}")
     return _change(m["id"], apply)
@@ -1214,12 +1252,48 @@ def _tmux(*args):
     return subprocess.run(["tmux", *args], capture_output=True, text=True, timeout=15)
 
 
+SHELLS = {"zsh", "bash", "sh", "fish"}
+
+
+class Viva(RuntimeError):
+    """Ia reabrir sozinha, mas não dá para provar que o Claude saiu do terminal."""
+
+
+def _processo(pid):
+    """A linha de comando do processo de um painel."""
+    return subprocess.run(["ps", "-o", "command=", "-p", pid], capture_output=True, text=True, timeout=15).stdout.strip()
+
+
+def _fechou(nome):
+    """Prova de que o Claude saiu do terminal da missão: ele não existe, ou só sobrou o shell parado. Na dúvida, False:
+    lista de sessões vazia também é o `claude agents` falhando, e reabrir mata o terminal."""
+    try:
+        out = _tmux("list-panes", "-s", "-t", f"={nome}", "-F", "#{pane_dead} #{pane_pid} #{pane_current_command}")
+        if out.returncode:
+            return bool(re.search(r"can't find (session|window)|no server running|error connecting to .*No such file", out.stderr or ""))
+        paineis = [linha.split(" ", 2) for linha in out.stdout.splitlines()]
+        # enquanto o Claude roda, o tmux também diz "zsh" (o que o envolve): só vale depois do `exec`, sem nada em primeiro plano
+        return bool(paineis) and all(morto == "1" or cmd in SHELLS and re.fullmatch(r"-?(\S*/)?(zsh|bash|sh|fish)( -[il]+)?", _processo(pid)) for morto, pid, cmd in paineis)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def _fechada(x, fim):
+    """A sessão da missão fechou e reabrir é com você."""
+    x.pop("sumiu", None)
+    x.pop("sozinha", None)
+    _call(x, fim, "sessao_fechou")
+    x.update(estado="erro", erro=fim if x.get("assumida") else i18n.t("The mission's session closed."), volta="iniciando")
+
+
 def _abrir(m, volta=False):
     """Abre a sessão no tmux e espera ela ficar de pé, confirmando a confiança na pasta que o próprio Jarbas criou."""
     if volta or m.get("abriu"):  # reabrindo, ou uma tentativa que não ficou de pé
+        if m.get("sozinha") and not _fechou(m["tmux"]):  # de novo, colado no kill: passou tempo desde o tick
+            raise Viva
         _tmux("kill-session", "-t", f"={m['tmux']}")  # o terminal da própria missão, já sem o Claude
     if _tmux("has-session", "-t", f"={m['tmux']}").returncode == 0:
-        raise RuntimeError(i18n.t("There is already a terminal named {name}.", name=m["tmux"]))
+        raise Fora(i18n.t("There is already a terminal named {name}.", name=m["tmux"]))
     env = [x for k, v in ambiente(m).items() for x in ("-e", f"{k}={v}")]
     out = _tmux("new-session", "-d", "-s", m["tmux"], "-c", m["pasta"], *env, shlex.join(comando(m, volta)) + "; exec zsh -l")
     if out.returncode:
@@ -1243,6 +1317,10 @@ def tick(agents, read_turn, hold="", send=None, ask=None, sync=False, now=None, 
     """Chamado a cada volta do servidor. Uma parada nova da sessão da missão vai para o gerente. fator: % da semana por unidade de peso."""
     now = now or _now()
     for m in todas():
+        if m["estado"] in {"pensando", "iniciando"} and m.get("repetir") and now >= datetime.fromisoformat(m["repetir"]):
+            if _change(m["id"], lambda x: x.pop("repetir", None), {m["estado"]}):
+                _spawn(pensar if m["estado"] == "pensando" else iniciar, m["id"])
+            continue
         if m["estado"] in {"trabalhando", "voce", "pausada"}:
             m = _pedidos(m)
         agent = next((a for a in agents if a.get("sessionId") == m.get("sessionId")), None)
@@ -1263,7 +1341,7 @@ def tick(agents, read_turn, hold="", send=None, ask=None, sync=False, now=None, 
             elif m.get("pergunta") and (agent.get("status") == "waiting") != bool(m.get("permissao")):  # o pedido da prévia parou numa permissão: avisa, e a pergunta fica
                 parou = agent.get("status") == "waiting"
                 aviso = i18n.t("The session is asking for a permission in the terminal.")
-                if _change(m["id"], lambda x: (x.update(permissao=parou), parou and _say(x, "jarbas", aviso)), {"voce"}) and parou and on_call:
+                if _change(m["id"], lambda x: (x.update(permissao=parou), parou and (_anota(x, "permissao"), _say(x, "jarbas", aviso))), {"voce"}) and parou and on_call:
                     on_call(dict(m), aviso)
         if m.get("presa") and m["estado"] in COM_TRAVA and m.get("prova") != "falta" and m["id"] not in _busy:  # alguém salvou o settings.local.json por cima: a trava volta já
             try:
@@ -1277,9 +1355,20 @@ def tick(agents, read_turn, hold="", send=None, ask=None, sync=False, now=None, 
             if not gone:
                 _change(m["id"], lambda x: x.update(sumiu=now.isoformat()), {"trabalhando"})
             elif now - datetime.fromisoformat(gone) > SUMIU:
+                if not m.get("assumida") and not m.get("reaberta") and not _no_teto(m) and _fechou(m["tmux"]):  # a primeira vez reabre sozinha, como o tentar de novo
+                    if espera := i18n.t("Jarbas is off. Turn it on in “Acts on”, at the top.") if scope.load().get("paused") else "" if m["fila"] else hold:
+                        if m.get("espera") != espera:
+                            _change(m["id"], lambda x: x.update(espera=espera))
+                        continue
+                    def reabre(x):
+                        x.pop("sumiu", None)
+                        x.update(estado="iniciando", reaberta=True, sozinha=True, espera="")
+                        _say(x, "jarbas", i18n.t("The mission's session closed. I am reopening it."))
+                    if _change(m["id"], reabre, {"trabalhando"}):
+                        _spawn(iniciar, m["id"])
+                    continue
                 fim = i18n.t("The session {name} is closed. Open it again in the terminal and try again.", name=m["tmux"]) if m.get("assumida") else i18n.t("The mission's session closed. Can I reopen it?")
-                _change(m["id"], lambda x: (x.pop("sumiu", None), _call(x, fim),
-                                            x.update(estado="erro", erro=fim if x.get("assumida") else i18n.t("The mission's session closed."), volta="iniciando")), {"trabalhando"})
+                _change(m["id"], lambda x: _fechada(x, fim), {"trabalhando"})
             continue
         if m.get("sumiu"):
             _change(m["id"], lambda x: x.pop("sumiu", None))
@@ -1288,10 +1377,15 @@ def tick(agents, read_turn, hold="", send=None, ask=None, sync=False, now=None, 
             gasto = round((m.get("peso", 0) + da_missao) * fator, 1)
             if gasto != m.get("gasto"):
                 m = _change(m["id"], lambda x: x.update(gasto=gasto, pesoSessao=da_missao))
+        if _passou(m) and (agent.get("status") == "busy" or agent.get("shells")) and m.get("avisouTeto") != m["teto"]:  # no meio da etapa: avisa já, sem parar nada
+            aviso = i18n.t("The mission used {used}% of the week and the limit was {limit}%. It stops when this step ends, unless it is already finished. Answer here to go on with {more}% more.", used=m["gasto"], limit=m["teto"], more=m["passo"])
+            if _change(m["id"], lambda x: (x.update(avisouTeto=x["teto"], noTeto=True), _anota(x, "teto_aviso"), _say(x, "jarbas", aviso)), {"trabalhando"}) and on_call:
+                on_call(dict(m), aviso)
+            continue
         turn = read_turn(m["sessionId"]) or {}
         since = sessions.turn_since(turn)
         if agent.get("status") == "waiting" and (since != m.get("visto") or m["fila"]):  # sua mensagem só entra depois do diálogo
-            _change(m["id"], lambda x: (x.update(visto=since), _call(x, i18n.t("The session is asking for a permission in the terminal.")), x.update(esperaTerminal="waiting")), {"trabalhando"})
+            _change(m["id"], lambda x: (x.update(visto=since), _call(x, i18n.t("The session is asking for a permission in the terminal."), "permissao"), x.update(esperaTerminal="waiting")), {"trabalhando"})
             continue
         if m.get("prova") and not since and agent.get("status") == "idle":  # interrompida antes de responder: não há parada em que entrar
             if m.get("espera") != (esperando := i18n.t("Waiting for the session to answer something. Send it any message in the terminal.")):
@@ -1306,16 +1400,18 @@ def tick(agents, read_turn, hold="", send=None, ask=None, sync=False, now=None, 
                     _change(m["id"], lambda x: x.update(muda=[since, now.isoformat()]))
                 cortada = (m.get("muda") or [None])[0] == since and now - datetime.fromisoformat(m["muda"][1]) > SUMIU
             if cortada:
-                _change(m["id"], lambda x: (x.update(visto=since), _call(x, i18n.t("The session was interrupted in the terminal. How do you want to go on?")), x.update(esperaTerminal="idle")), {"trabalhando"})
+                _change(m["id"], lambda x: (x.update(visto=since), _call(x, i18n.t("The session was interrupted in the terminal. How do you want to go on?"), "interrompida"), x.update(esperaTerminal="idle")), {"trabalhando"})
             continue
         if scope.load().get("paused"):  # desligado, nada é digitado: espera em vez de gastar as tentativas
             off = i18n.t("Jarbas is off. Turn it on in “Acts on”, at the top.")
             if m.get("espera") != off:
                 _change(m["id"], lambda x: x.update(espera=off))
             continue
-        if m.get("teto") and m["gasto"] >= m["teto"] and not m["fila"]:
-            _change(m["id"], lambda x: (x.update(visto=since, noTeto=True), _call(x, i18n.t("The mission used {used}% of the week and the limit was {limit}%. Answer here to go on with {more}% more, or cancel it.", used=x["gasto"], limit=x["teto"], more=x["passo"]), turn=turn)), {"trabalhando"})
-            continue
+        if _no_teto(m):  # só segue se ela pode já ter terminado: aí o gerente olha (uma vez por teto) e a conferência entrega
+            fim = (m["etapa"] >= len(m["plano"]["etapas"]) or m.get("avisouTeto") == m["teto"]) and m.get("perguntouTeto") != m["teto"] and not turn.get("apiError")  # "continue" acima do limite, não
+            if m.get("conferindo") != since and (not fim or (m.get("pendente") or [None])[0] == since):
+                _estourou(m["id"], since, turn)
+                continue
         if hold and not m["fila"] and m.get("solta") == "proxima":
             m = _change(m["id"], lambda x: x.update(solta=since))
         if hold and not m["fila"] and m.get("solta") != since:
@@ -1323,13 +1419,48 @@ def tick(agents, read_turn, hold="", send=None, ask=None, sync=False, now=None, 
                 _change(m["id"], lambda x: x.update(espera=hold))
             if m.get("segurada") != since:  # uma vez por parada: ela só anda quando a semana renovar ou você mandar seguir
                 aviso = i18n.t("Stopped: {why}. It goes on when the week renews, or now if you send “go on” in the mission.", why=hold)
-                _change(m["id"], lambda x: (x.update(segurada=since), _say(x, "jarbas", _parou(turn, aviso))))
+                _change(m["id"], lambda x: (x.update(segurada=since), _anota(x, "cota"), _say(x, "jarbas", _parou(turn, aviso))))
                 if on_call:
                     on_call(dict(m), _parou(turn, aviso, celular=True))
+            continue
+        depois = m.get("depois")  # a tentativa desta parada falhou há pouco
+        if depois and depois[0] == since and now < datetime.fromisoformat(depois[1]):
             continue
         _busy.add(m["id"])
         job = (m["id"], agent, turn, since, send or answer.send, ask or _ask)
         _parada(*job) if sync else _spawn(_parada, *job)
+
+
+def _passou(m):
+    """Passou do limite da semana."""
+    return bool(m.get("teto") and (m.get("gasto") or 0) >= m["teto"])
+
+
+def _no_teto(m):
+    """Passou do limite e você não escreveu nada depois: a próxima parada é sua."""
+    return _passou(m) and not m["fila"]
+
+
+def _estourou(mid, since, turn):
+    _change(mid, lambda x: (x.update(visto=since, noTeto=True), _call(x, i18n.t("The mission used {used}% of the week and the limit was {limit}%. Answer here to go on with {more}% more, or cancel it.", used=x["gasto"], limit=x["teto"], more=x["passo"]), "teto", turn=turn)), {"trabalhando"})
+
+
+def _queda(m, agent, turn, since, send):
+    """O turno acabou num erro de API. Queda de conexão: "continue", com espera crescente e teto; o resto é seu."""
+    from .decide import RETRY_ERRORS, RETRY_TEXT  # aqui: decide importa meio Jarbas
+    mid, erro = m["id"], turn["apiError"].get("error", "")
+    esperas, n = ajustes.get("retryEsperas"), m.get("quedas", 0)
+    dito = _fim(_dito(turn), 500) or erro
+    if erro not in RETRY_ERRORS:
+        _chama(mid, since, i18n.t("The session stopped with an error that trying again does not fix: {error}", error=dito), "api")
+    elif n >= len(esperas):
+        _chama(mid, since, i18n.t("I sent “continue” {n} times and the session still stops with a connection error: {error}", n=n, error=dito), "api")
+    elif m.get("queda") != since:
+        _change(mid, lambda x: x.update(queda=since, depois=[since, (_now() + timedelta(seconds=esperas[n])).isoformat()],
+                                        espera=i18n.t("The connection dropped in the session. I will send “continue” shortly.")), {"trabalhando"})
+    else:
+        _change(mid, lambda x: x.update(quedas=n + 1))
+        _entrega(mid, agent, since, i18n.t(RETRY_TEXT), send)
 
 
 def _parada(mid, agent, turn, since, send, ask):
@@ -1361,10 +1492,15 @@ def _parada(mid, agent, turn, since, send, ask):
         if ouvidos and m.get("ouviu") != [since, ouvidos]:  # a sessão acabou de receber um pedido e pode estar começando: se seguir parada, decide na próxima volta
             _change(mid, lambda x: x.update(ouviu=[since, ouvidos]))
             return
+        if turn.get("apiError"):
+            _queda(m, agent, turn, since, send)
+            return
         velha = lambda: len(sessions.prompts_since(m["sessionId"], since)) > ouvidos  # ela recebeu outro pedido enquanto ele decidia
         if m.get("conferindo") == since:  # já decidiu conferir, e a conferência não chegou ao fim
             _conferir(mid, agent, since, send, ask, _dito(turn), velha)
             return
+        if _no_teto(m):
+            _change(mid, lambda x: x.update(perguntouTeto=x["teto"]))
         got = _soma(mid, ask(GERENTE.format(lingua=i18n.name()) + (GERENTE_ASSUMIDA if m.get("assumida") else ""), _relato(m, turn), GERENTE_SCHEMA, m["pasta"]))
         if velha():
             if got["acao"] != "conferir":
@@ -1376,16 +1512,21 @@ def _parada(mid, agent, turn, since, send, ask):
         parado = 0 if etapa > m["etapa"] else m["semAvanco"] + 1
 
         def note(x):
-            x.update(etapa=etapa, semAvanco=parado, espera="")
+            x.update(etapa=etapa, semAvanco=parado, espera="", quedas=0)
+            x.pop("reaberta", None)  # voltou a andar
             x["diario"] = (x["diario"] + [{"at": _now().isoformat(), "txt": got["resumo"][:400]}])[-60:]
             if not tela:
                 x.pop("logins", None)
+                x.pop("pediuSubir", None)
             if got["resumo"] and not tela:  # o resumo diria que o login espera você
                 _say(x, "jarbas", got["resumo"])
             if got["decidi"]:
                 x["decidi"].append(got["decidi"][:300])
         if not _change(mid, note, {"trabalhando"}):
             return  # você pausou ou cancelou enquanto ele pensava
+        if got["acao"] != "conferir" and _no_teto(get(mid)):
+            _estourou(mid, since, turn)
+            return
         if tela:
             _entra(mid, agent, since, tela, send)
             return
@@ -1397,18 +1538,19 @@ def _parada(mid, agent, turn, since, send, ask):
                 if x["fila"] or all(p["resposta"] for p in x["licencas"]):
                     return
                 x.update(visto=since, estado="voce", esperaLicenca=True)
+                _anota(x, "licenca")
                 if got["acao"] == "conferir":  # dispensar por escrito não basta: uma frase mal lida entregaria sem o commit
                     _say(x, "jarbas", i18n.t("Only your answer to the commit request is missing. To finish without a commit, tap “No” on it."))
             _change(mid, segura, {"trabalhando"})
         elif got["acao"] in {"chamar", "esperar"}:
-            _chama(mid, since, got["mensagem"] or _fim(_dito(turn)), got.get("opcoes") or [], pergunta=got["mensagem"][:600])
+            _chama(mid, since, got["mensagem"] or _fim(_dito(turn)), "pergunta", got.get("opcoes") or [], pergunta=got["mensagem"][:600])
         elif got["acao"] == "conferir":
             _change(mid, lambda x: x.update(conferindo=since))
             _conferir(mid, agent, since, send, ask, _dito(turn), velha)
         elif parado >= SEM_AVANCO_MAX:
-            _chama(mid, since, i18n.t("I answered {n} times and the mission did not move forward. How do you want to go on?", n=parado))
+            _chama(mid, since, i18n.t("I answered {n} times and the mission did not move forward. How do you want to go on?", n=parado), "sem_avanco")
         elif _autoriza(got["mensagem"]):
-            _chama(mid, since, i18n.t("The session wants something that is yours: {what}", what="\n\n" + _fim(_dito(turn))))
+            _chama(mid, since, i18n.t("The session wants something that is yours: {what}", what="\n\n" + _fim(_dito(turn))), "autorizacao")
         else:
             _entrega(mid, agent, since, got["mensagem"], send)
     except answer.Refused as exc:
@@ -1431,6 +1573,13 @@ def _tela_de_login(m, url):
 
 def _entra(mid, agent, since, tela, send):
     """Entra na tela e avisa a sessão. O login que não entra, ou que ela pede de novo sem parar, vai para você."""
+    m = get(mid)
+    caidos = [s for s in _servidores(m, servers.srv_list(fresh=True)) if s.get("state") == "caiu"]
+    if caidos and not m.get("pediuSubir"):  # quem sobe o servidor é a sessão, e só se pede uma vez
+        nomes = ", ".join(s["name"] for s in caidos)
+        _change(mid, lambda x: (x.update(pediuSubir=True), _say(x, "jarbas", i18n.t("The server of this screen is down ({names}). I asked the session to start it.", names=nomes))))
+        _entrega(mid, agent, since, i18n.t("The server of this screen is down ({names}). Run `srv up` in {folder}, then end the turn with the URL of the screen and I will sign in.", names=nomes, folder=caidos[0]["dir"]), send)
+        return
     vezes = _change(mid, lambda x: x.update(logins=x.get("logins", 0) + 1))["logins"]
     host = tela["host"]
     if vezes > ajustes.get("loginTentativas"):
@@ -1449,11 +1598,11 @@ def _entra(mid, agent, since, tela, send):
         else:
             dito = i18n.t("I signed in to {host} in Chrome.", host=host) if como == "logou" else i18n.t("{host} is already signed in in Chrome.", host=host)
             _registra(mid, dito)
-            _change(mid, lambda x: _say(x, "jarbas", dito))
+            _change(mid, lambda x: (x.pop("pediuSubir", None), _say(x, "jarbas", dito)))
             _entrega(mid, agent, since, dito + i18n.t(" If your tab still shows the login, reload the page and go ahead."), send)
             return
-    _change(mid, lambda x: x.pop("logins", None))  # você respondeu: tenta de novo do zero
-    _chama(mid, since, erro, [i18n.t("Try to sign in again"), i18n.t("Go on without the screen and list what was left unchecked")], pergunta=erro)
+    _change(mid, lambda x: (x.pop("logins", None), x.pop("pediuSubir", None)))  # você respondeu: tenta de novo do zero
+    _chama(mid, since, erro, "login", [i18n.t("Try to sign in again"), i18n.t("Go on without the screen and list what was left unchecked")], pergunta=erro)
 
 
 def _autoriza(text):
@@ -1541,12 +1690,15 @@ def _falhou(mid, since, error, turn, conta=True, ja=False):
         if not conta and (x.get("travada") or [None])[0] != since:
             x["travada"] = [since, _now().isoformat()]
         parada = not conta and _now() - datetime.fromisoformat(x["travada"][1]) > TRAVADA
+        x.pop("depois", None)
+        if conta and not ja and x["falhas"] < ENTREGA_MAX:  # as tentativas não saem coladas
+            x["depois"] = [since, (_now() + timedelta(seconds=ESPERA_FALHA[min(x["falhas"], len(ESPERA_FALHA)) - 1])).isoformat()]
         if ja or parada or x["falhas"] >= ENTREGA_MAX:
             x.update(visto=since, falhas=0, travada=None)
             if x.get("tentou"):
                 x["tentou"]["duvida"] = False
             _call(x, (error if ja else i18n.t("I have been trying to write in the session for {n} minutes: {error}", n=TRAVADA.seconds // 60, error=error) if parada else
-                      i18n.t("I tried {n} times and could not go on: {error}", n=ENTREGA_MAX, error=error)), turn=turn)
+                      i18n.t("I tried {n} times and could not go on: {error}", n=ENTREGA_MAX, error=error)), "texto_incerto" if ja else "falhou", turn=turn)
     _change(mid, apply, {"trabalhando"})
 
 
@@ -1592,6 +1744,7 @@ def _conferir(mid, agent, since, send, ask, relato, velha):
             foi = x.get("subiu")
             if commits and (all(foi.get(p) == h for p, h in antes.items()) if isinstance(foi, dict) else foi == head and not x.get("pares")):  # só perguntou alguma coisa depois do push: não há nada novo para subir
                 x["push"] = _now().isoformat()
+            _anota(x, "pronta")
             _say(x, "jarbas", f"{got['resumo']}\n\n{_fim(relato, 3000)}".strip(), entrega=True)  # o relato vai junto: é nele que a sessão conta o que ficou de fora
             if on_call:
                 on_call(dict(x), i18n.t("Done. Your OK for the push is all that is missing.") if commits and not x.get("push") and not x.get("semPush") else i18n.t("Done. The answer is in the conversation."))
@@ -1608,9 +1761,13 @@ def _conferir(mid, agent, since, send, ask, relato, velha):
     if not m:
         return
     recado = ("A conferência reprovou. Corrija a causa, prove de novo e, no fim, repita a resposta inteira com o que ficou de fora (só a sua última mensagem chega ao usuário). Achados: " + "; ".join(achados))[:1900]
+    if _no_teto(m):  # acima do limite não começa outra rodada: o achado vai junto com a sua resposta
+        _change(mid, lambda x: x.update(pendente=[since, recado], semMudanca=not commits or x.get("semMudanca")))
+        _estourou(mid, since, {"text": relato})
+        return
     if m["reprovas"] >= REPROVA_MAX:
         _change(mid, lambda x: x.update(pendente=[since, recado], semMudanca=not commits or x.get("semMudanca")))  # vai para a sessão junto com a sua resposta
-        _chama(mid, since, i18n.t("The review failed {n} times in a row: {findings}", n=REPROVA_MAX, findings="; ".join(achados)), pergunta="; ".join(achados)[:600])
+        _chama(mid, since, i18n.t("The review failed {n} times in a row: {findings}", n=REPROVA_MAX, findings="; ".join(achados)), "reprovou", pergunta="; ".join(achados)[:600])
         return
     _entrega(mid, agent, since, recado, send)
 
