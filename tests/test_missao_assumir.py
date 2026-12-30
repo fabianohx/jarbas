@@ -284,7 +284,7 @@ class AssumirTest(unittest.TestCase):
         mid = missao.criar("", "", sessao=self.vivos[0])["id"]
         m = self.pensa(mid)
         self.assertTrue(m["semPush"])
-        self.assertIn(missao.i18n.t("The commit asks you first. The push stays with you: this is not a work branch."), m["plano"]["assumidas"])
+        self.assertIn(missao.i18n.t("The push stays with you: this is not a work branch."), m["plano"]["assumidas"])
 
     def test_plano_recebe_o_resumo_e_so_o_que_veio_depois(self):
         def user(txt, **k):

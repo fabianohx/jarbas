@@ -932,10 +932,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _missao(self, body):
         """Modo Autônomo: {acao: "criar", pedido, projeto, teto?, sessao?: assume essa sessão} | {acao: "dizer", id, texto} | {acao: "licenca", id, licenca, resposta: uma|missao|sempre|nao}
-        | {acao: "limite", id, valor} | {acao: "recomendado", id, duvida} | {acao: aprovar|tentar|pausar|push|cancelar|deixar|dispensar, id}."""
+        | {acao: "limite", id, valor} | {acao: "recomendado", id, duvida} | {acao: "aprovar", id, visto, fechar?: a linha "Pronto" do plano}
+        | {acao: "push", id, visto, ticket?: {id, texto}: avisa nele também} | {acao: tentar|pausar|cancelar|deixar|dispensar|resolver|avisar, id}."""
         mid, acao = str(body.get("id") or ""), body.get("acao")
-        simple = {"aprovar": missao.aprovar, "tentar": missao.tentar, "pausar": missao.pausar, "push": missao.push, "cancelar": missao.cancelar,
-                  "deixar": missao.deixar, "dispensar": missao.dispensar}
+        simple = {"resolver": missao.resolver, "tentar": missao.tentar, "pausar": missao.pausar, "cancelar": missao.cancelar,
+                  "deixar": missao.deixar, "dispensar": missao.dispensar, "avisar": missao.avisar}
         try:
             if acao == "criar":
                 sid = body.get("sessao")
@@ -951,8 +952,12 @@ class Handler(BaseHTTPRequestHandler):
                 m = missao.limite(mid, body.get("valor"))
             elif acao == "licenca":
                 m = missao.licenca(mid, body.get("licenca"), body.get("resposta"))
+            elif acao == "aprovar":
+                m = missao.aprovar(mid, body.get("visto"), body.get("fechar"))
+            elif acao == "push":
+                m = missao.push(mid, body.get("visto"), body.get("ticket"))
             elif acao in simple:
-                m = simple[acao](mid, body.get("visto")) if acao in {"aprovar", "push"} else simple[acao](mid)
+                m = simple[acao](mid, body.get("visto")) if acao == "resolver" else simple[acao](mid)
             else:
                 raise missao.Fora(i18n.t("Unknown action."))
         except missao.Fora as exc:

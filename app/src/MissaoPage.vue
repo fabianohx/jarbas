@@ -14,13 +14,15 @@ vigia(pedido, (v) => localStorage.setItem('jarbas.pedido', v))
 // Modo Autônomo: entregar uma tarefa e acompanhar a missão. Mockup aprovado: docs/mockups/autonomo/lov/index.html.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Entrega from './Entrega.vue'
+import Faixa from './Faixa.vue'
 import Permissao from './Permissao.vue'
+import Pronto from './Pronto.vue'
 import TelaViva from './TelaViva.vue'
 import Texto from './Texto.js'
 import { motivo, post } from './api.js'
 import { useEspelho } from './espelho.js'
 import { locale, t, tn } from './i18n.js'
-import { abertas, base, corpo, espera, LICENCA, RUN, status, tituloPermissao, YOU } from './missoes.js'
+import { abertas, aprova, base, comPendencias, corpo, entram, espera, LICENCA, pendencias, RUN, semRecado, status, tituloPermissao, YOU } from './missoes.js'
 import MissoesBotao from './MissoesBotao.vue'
 
 const props = defineProps({
@@ -179,7 +181,7 @@ watch([() => props.selected, tab, worked], poll, { immediate: true })
 onBeforeUnmount(() => { volta++; clearTimeout(timer); document.body.style.overflow = '' })
 // o terminal abre no fim e segue nele; quem rolou para cima para ler fica onde está
 watch([term, screen], ([el], [antes]) => {
-  if (el && (el !== antes || el.scrollHeight - el.scrollTop - el.clientHeight < 80)) nextTick(() => { el.scrollTop = el.scrollHeight })
+  if (el && (el !== antes || noFim(el))) nextTick(() => { el.scrollTop = el.scrollHeight })
 })
 watch(() => !!m.value, (on) => { document.body.style.overflow = on ? 'hidden' : '' }, { immediate: true })
 
@@ -201,26 +203,25 @@ const items = computed(() => {
   const whole = c.length < 100
   return c.flatMap((x, i) => {
     const q = whole && i > 0 && i <= done.length ? [{ key: `d${i}`, quem: 'jarbas', txt: done[i - 1].pergunta }] : []
-    return [...q, { ...x, key: x.quem + x.at }, ...(x.aprovou && m.value.estado !== 'pronta' ? [{ key: 'card', card: true }] : [])]
+    return [...q, { ...x, key: x.quem + x.at }]
   })
 })
 const lastAsk = computed(() => (m.value?.estado === 'voce' ? items.value.findLastIndex((x) => x.pede) : -1))
 const doubt = computed(() => (m.value?.estado === 'duvidas' ? m.value.duvidas.find((d) => !d.resposta) : null))
 const semResposta = computed(() => (doubt.value ? m.value.duvidas.filter((d) => !d.resposta) : []))
 const recomendada = (d) => d.opcoes?.[d.recomendada] ?? d.opcoes?.[0] ?? t('What Jarbas recommends')
-const stepClass = (i) => { const n = m.value.etapa - 1; return i < n ? 'ok' : i === n ? 'now' : '' }
+const aprovada = computed(() => !['pensando', 'duvidas', 'aprovar', 'pronta'].includes(m.value?.estado) && !!m.value?.plano && (m.value.etapa > 0 || m.value.conversa.some((c) => c.aprovou))) // já saiu do plano: a faixa diz o que falta
 const down = () => nextTick(() => { if (log.value) log.value.scrollTop = log.value.scrollHeight })
+const noFim = (el = log.value) => !el || el.scrollHeight - el.scrollTop - el.clientHeight < 80
 // segue a conversa até o fim só quando chega algo novo, e sem puxar quem rolou para cima para ler
 watch([() => props.selected, () => m.value?.conversa.at(-1)?.at, () => m.value?.estado, () => doubt.value?.pergunta], ([id, at], [antesId, antesAt] = []) => {
-  const el = log.value
-  const noFim = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 80
-  if (id !== antesId || noFim || (at !== antesAt && m.value?.conversa.at(-1)?.quem === 'voce')) down()
+  if (id !== antesId || noFim() || (at !== antesAt && m.value?.conversa.at(-1)?.quem === 'voce')) down()
 }, { immediate: true })
 watch(tab, (k) => { if (k === 'conversa') down() })
 
 // ---- botões das paradas (`escolhas`), limite, sinal de vida e tempo ----
 const escolhas = computed(() => m.value?.escolhas?.opcoes?.length ? m.value.escolhas : null)
-const comEscolhas = computed(() => (escolhas.value ? items.value.findLastIndex((x) => x.quem === 'jarbas' && !x.card && x.at === escolhas.value.at) : -1))
+const comEscolhas = computed(() => (escolhas.value && m.value.estado !== 'pronta' ? items.value.findLastIndex((x) => x.quem === 'jarbas' && x.at === escolhas.value.at) : -1)) // na pronta, os botões vão no cartão do fim
 const escolhe = (o) => call(corpo(m.value, o))
 const perm = computed(() => (m.value && !['pronta', 'cancelada'].includes(m.value.estado) && props.permissoes[m.value.sessionId]) || null)
 const noTerminal = computed(() => !perm.value && !!m.value?.sessionId && props.sessoes.some((s) => s.sessionId === m.value.sessionId && s.state === 'espera'))
@@ -233,6 +234,7 @@ function dura(desde, ate = agora.value) {
   const min = Math.floor(s / 60)
   return min < 60 ? t('{n} min', { n: min }) : t('{h} h {m} min', { h: Math.floor(min / 60), m: min % 60 })
 }
+const podePush = computed(() => m.value?.estado === 'pronta' && !m.value.push && !m.value.semCommit && !m.value.semPush)
 const pct = (n) => (n || 0).toLocaleString(locale())
 const gasto = computed(() => {
   if (!worked.value) return ''
@@ -259,12 +261,12 @@ onBeforeUnmount(() => ouveLim(false))
 const limite = async (valor) => { if (await call({ acao: 'limite', id: m.value.id, valor })) fechaLim() }
 
 // visto: o OK vale para o plano ou a entrega que estava nesta tela
-const act = (acao) => call({ acao, id: m.value.id, ...(acao === 'aprovar' ? { visto: m.value.plano } : acao === 'push' ? { visto: m.value.pronta } : {}) })
+const act = (acao) => call(acao === 'aprovar' ? aprova(m.value) : corpo(m.value, { acao }))
 // Os botões trocam de lugar quando algo é respondido ou chega: "Dar push" nasce onde estava "Pausar", e a próxima dúvida ou licença
 // onde estava a que você respondeu. Um toque atrasado não pode decidir outra coisa.
 const mudou = ref(false)
 let assenta = null
-watch(() => [m.value?.id, m.value?.estado, !!chama.value, doubt.value?.pergunta, items.value[lastAsk.value]?.key, m.value?.estado === 'aprovar' && JSON.stringify(m.value.plano), JSON.stringify(m.value?.escolhas), perm.value?.id, ...(m.value?.licencas || []).filter((l) => !l.resposta).map((l) => l.id)].join('|'), (e, antes) => { // texto: só dispara quando muda, e não a cada estado novo
+watch(() => [m.value?.id, m.value?.estado, !!chama.value, doubt.value?.pergunta, items.value[lastAsk.value]?.key, m.value?.estado === 'aprovar' && JSON.stringify([m.value.plano, m.value.pronto]), JSON.stringify(m.value?.escolhas), perm.value?.id, ...(m.value?.licencas || []).filter((l) => !l.resposta).map((l) => l.id)].join('|'), (e, antes) => { // texto: só dispara quando muda, e não a cada estado novo
   clearTimeout(assenta)
   mudou.value = e.split('|')[0] === antes.split('|')[0]
   if (mudou.value) assenta = setTimeout(() => { mudou.value = false }, m.value.estado === 'pronta' ? 1500 : 1000)
@@ -345,7 +347,7 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
         <span v-if="gasto">{{ gasto }}</span>
         <button v-if="!['pronta', 'cancelada'].includes(m.estado)" type="button" class="btn text sm" :disabled="!canAnswer || busy || mudou" @click="cancel" @blur="cancelAsk = false">{{ cancelAsk ? t('Cancel it?') : t('Cancel') }}</button>
         <button v-if="['trabalhando', 'pausada'].includes(m.estado)" type="button" class="btn text sm" :disabled="!canAnswer || busy || mudou" @click="act('pausar')">{{ m.estado === 'pausada' ? t('Continue') : t('Pause') }}</button>
-        <button v-if="m.estado === 'pronta' && !m.push && !m.semCommit && !m.semPush" type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou" @click="act('push')">{{ t('Push') }}</button>
+        <button v-if="podePush && !escolhas && !m.fecho?.troca && !m.ticket" type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou" @click="act('push')">{{ t('Push') }}</button>
         <button v-if="!['pronta', 'cancelada'].includes(m.estado)" ref="limBtn" type="button" class="eng" :aria-label="t('Mission limit')" aria-haspopup="dialog" :aria-expanded="limAberto" @click="limAberto = !limAberto"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></svg></button>
       </div>
       <div v-if="limAberto && !['pronta', 'cancelada'].includes(m.estado)" ref="limEl" class="lim" role="dialog" :aria-label="t('Mission limit')">
@@ -359,13 +361,10 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
     </header>
 
     <section class="ms-lc" :aria-label="t('Conversation')">
+      <Faixa v-if="aprovada" :mission="m" @abre="noFim() && down()" />
       <div ref="log" class="ms-lg" aria-live="polite">
         <template v-for="(x, i) in items" :key="x.key">
-          <div v-if="x.card" class="ms-pc">
-            <h3>{{ m.estado === 'iniciando' ? t('Starting') : m.estado === 'pronta' ? t('All done') : ['trabalhando', 'voce'].includes(m.estado) ? t('Working') : status(m) }}</h3>
-            <ul class="ms-tk" :class="{ still: !RUN.includes(m.estado) }"><li v-for="(e, k) in m.plano.etapas" :key="k" :class="stepClass(k)">{{ e }}</li></ul>
-          </div>
-          <div v-else-if="x.licenca && licenca(x.licenca)" class="ms-ask">
+          <div v-if="x.licenca && licenca(x.licenca)" class="ms-ask">
             <p>{{ x.txt }}</p>
             <p v-if="licenca(x.licenca).motivo" class="ms-why">{{ licenca(x.licenca).motivo }}</p>
             <code class="ms-cmd">{{ licenca(x.licenca).o_que }}</code>
@@ -398,18 +397,25 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
           <dl>
             <dt>{{ t('Result') }}</dt><dd>{{ m.plano.resultado }}</dd>
             <dt>{{ t('Proof') }}</dt><dd>{{ m.plano.prova }}</dd>
-            <template v-if="m.plano.assumidas.length"><dt>{{ t('I assumed') }}</dt><dd><div v-for="a in m.plano.assumidas" :key="a">{{ a }}</div></dd></template>
+            <template v-if="m.plano.assumidas.length || entram(m)"><dt>{{ t('I assumed') }}</dt><dd><div v-for="a in m.plano.assumidas" :key="a">{{ a }}</div><div v-if="entram(m)">{{ entram(m) }}</div></dd></template>
             <template v-if="m.plano.equipe.length"><dt>{{ t('Team') }}</dt><dd>{{ m.plano.equipe.join(', ') }}</dd></template>
             <template v-if="m.plano.skills.length"><dt>{{ t('Skills') }}</dt><dd>{{ m.plano.skills.join(', ') }}</dd></template>
             <template v-if="m.teto"><dt>{{ t('Spend') }}</dt><dd>{{ t('Up to {n}% of the week', { n: m.teto }) }}</dd></template>
           </dl>
           <ol><li v-for="(e, k) in m.plano.etapas" :key="k">{{ k + 1 }}. {{ e }}</li></ol>
+          <Pronto v-if="m.pronto" :mission="m" :travado="!canAnswer || busy || mudou" />
           <div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou" @click="act('aprovar')">{{ m.naFila ? t('Approve and queue') : t('Approve and start') }}</button><button type="button" class="btn text sm" :disabled="!canAnswer" @click="input?.focus()">{{ t('Change something') }}</button></div>
         </div>
         <div v-if="m.estado === 'pronta'" class="ms-pc">
-          <h3>{{ t('Ready') }}</h3>
-          <Entrega :mission="m" />
+          <h3>{{ pendencias(m) ? comPendencias(pendencias(m)) : t('Ready') }}</h3>
+          <Entrega :mission="m" :travado="!canAnswer" />
+          <div v-if="escolhas && !m.push" class="ms-op"><button v-for="(o, k) in escolhas.opcoes" :key="k" type="button" :class="{ rc: o.principal }" :disabled="!canAnswer || busy || mudou || (o.acao === 'push' && semRecado(m))" @click="escolhe(o)">{{ o.rotulo }}<small>{{ o.nota }}</small></button></div>
+          <div v-if="podePush && (m.ticket || (m.fecho?.troca && !escolhas))" class="ms-f">
+            <button v-if="!escolhas" type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou || semRecado(m)" @click="act('push')">{{ m.ticket ? t('Push and notify') : t('Push') }}</button>
+            <button v-if="m.ticket" type="button" class="btn text sm" :disabled="!canAnswer || busy || mudou" @click="escolhe({ acao: 'push', so: true })">{{ t('Just the push') }}</button>
+          </div>
         </div>
+        <p v-if="m.push && m.ticket?.indo" class="ms-wait">{{ t('Updating {ticket}…', { ticket: m.ticket.id }) }}</p>
         <p v-if="vida" class="vida"><span class="ms-ring" aria-hidden="true"></span><span>{{ t('{what}, {time} ago', { what: vida.txt, time: dura(vida.at) }) }}</span></p>
         <p v-if="gasto" class="gasto">{{ gasto }}</p>
         <div v-if="perm" class="ms-ask">
@@ -420,8 +426,8 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
           <p>{{ t('Answer in the terminal.') }}</p>
           <div class="ms-f"><button type="button" class="btn text sm" :disabled="!canAnswer" @click="emit('teclado', m.sessionId)">{{ t('Use the keyboard') }}</button></div>
         </div>
-        <div v-if="escolhas && comEscolhas < 0" class="ms-ask">
-          <p v-if="m.erro">{{ m.erro }}</p>
+        <div v-if="escolhas && comEscolhas < 0 && (m.estado !== 'pronta' || m.push)" class="ms-ask">
+          <p v-if="m.erro || m.push">{{ m.erro || m.ticket?.erro }}</p>
           <div class="ms-op"><button v-for="(o, k) in escolhas.opcoes" :key="k" type="button" :class="{ rc: o.principal }" :disabled="!canAnswer || busy || mudou" @click="escolhe(o)">{{ o.rotulo }}</button></div>
         </div>
         <div v-if="m.estado === 'erro' && !escolhas" class="ms-ask"><p>{{ m.erro }}</p><div class="ms-f"><button type="button" class="btn rec sm" :disabled="!canAnswer || busy || mudou" @click="act('tentar')">{{ t('Try again') }}</button></div></div>
@@ -542,6 +548,7 @@ label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: now
 .ms-op button { text-align: left; padding: 11px 14px; border: 1px solid var(--ctl); border-radius: 12px; background: none; color: var(--ink); font-size: 15px; cursor: pointer; overflow-wrap: anywhere; }
 .ms-op button:hover { border-color: var(--accent-ink); } .ms-op .rc { border-color: var(--orange); }
 .ms-op .rc { background: var(--tint-2); }
+.ms-op small { display: block; margin-top: 2px; font-size: 13px; line-height: 19px; color: var(--muted); }
 .ms-think { display: flex; gap: 11px; align-items: center; font-size: 15px; color: var(--body); }
 .ms-wait { margin: 0; font-size: 13px; line-height: 19px; color: var(--muted); overflow-wrap: anywhere; }
 .ms-pc { border: 1px solid var(--line); border-radius: 16px; padding: 16px; background: var(--card); font-size: 14px; line-height: 20px; }
@@ -551,12 +558,6 @@ label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: now
 .ms-pc dl { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 6px 10px; margin: 0 0 12px; }
 .ms-pc dt { color: var(--muted); } .ms-pc dd { margin: 0; overflow-wrap: anywhere; }
 .ms-f { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-.ms-tk li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: center; overflow-wrap: anywhere; }
-.ms-tk li::before { content: ''; width: 9px; height: 9px; margin: auto; border-radius: 50%; border: 1.5px solid var(--quiet); box-sizing: border-box; }
-.ms-tk .ok::before { background: var(--ink); border-color: var(--ink); }
-.ms-tk .now { color: var(--ink); font-weight: 500; }
-.ms-tk .now::before { width: 14px; height: 14px; border: 2px solid color-mix(in srgb, var(--orange) 25%, transparent); border-top-color: var(--orange); animation: ms-sp .9s linear infinite; }
-.ms-tk.still .now::before { animation: none; border-color: var(--orange); }
 .ms-lc .ms-box { border-radius: 20px; padding: 12px; }
 .ms-lc .ms-box textarea { min-height: 46px; font-size: 16px; line-height: 23px; }
 .ms-lc .ms-snd { width: 36px; height: 36px; }
@@ -630,5 +631,5 @@ label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: now
   .ms-ws.c .ms-pv, .ms-ws:not(.c) .ms-lc, .ms-sz:not(.ms-vw) { display: none; }
   .ms-ur { padding: 4px 6px 4px 14px; } .ms-vw button { height: 40px; }
 }
-@media (prefers-reduced-motion: reduce) { .ms-lg > * { animation: none; } .ms-tk .now::before { animation-duration: 3s; } }
+@media (prefers-reduced-motion: reduce) { .ms-lg > * { animation: none; } }
 </style>

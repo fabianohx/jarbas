@@ -571,6 +571,7 @@ onBeforeUnmount(() => {
 .fq-opt:focus-visible { outline: 3px solid var(--accent-ink); outline-offset: 2px; }
 .fq-opt strong { font-weight: 500; font-size: 17px; line-height: 23px; }
 .fq-opt-h { width: 100%; display: flex; align-items: center; gap: 8px; }
+.fq-opt-h:empty { height: 26px; } /* sem número nem etiqueta: o título fica na linha do vizinho */
 .fq-key { font-size: 11px; min-width: 20px; height: 20px; border: 1px solid var(--line); border-radius: 5px; display: inline-grid; place-items: center; color: var(--muted); margin-right: auto; }
 .fq-chip { font-size: 11.5px; padding: 2px 9px; border-radius: 10px; border: 1px solid var(--line); color: var(--body); }
 .fq-chip.jarbas { background: var(--orange); border-color: var(--orange); color: var(--on-orange); }
@@ -617,8 +618,7 @@ onBeforeUnmount(() => {
 @media (max-width: 720px) {
   .fq-q-big { font-size: 25px; line-height: 31px; letter-spacing: -0.5px; }
   .fq-opts { grid-template-columns: minmax(0, 1fr); }
-  .fq-opt { min-height: 0; }
-  .fq-send { position: sticky; bottom: calc(env(safe-area-inset-bottom) + 8px); }
+  .fq-opt { min-height: 0; } .fq-opt-h:empty { display: none; }
   .fq-send .btn { flex: 1; }
   .fq-all button { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .fq-age { display: none; }

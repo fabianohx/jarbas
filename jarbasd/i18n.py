@@ -43,6 +43,11 @@ def seen(header):
             pass
 
 
+def num(n):
+    """6.2 → "6,2" em português."""
+    return str(n).replace(".", ",") if lang() == "pt-BR" else str(n)
+
+
 def known():
     """O idioma já está decidido (fixado, escolhido em Ajustes ou visto no navegador)? Trabalho em segundo plano que
     escreve texto para você espera por isso, para não sair em inglês logo depois de reiniciar."""

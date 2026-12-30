@@ -1,7 +1,8 @@
 """A trava da missão: hook PreToolUse da sessão do modo Autônomo. Roda sozinho: python3 missao_trava.py <pasta da missão>.
 Numa sessão que já estava aberta (assumida): python3 missao_trava.py <pasta> <pasta dos dados> <id da sessão>. O hook fica no
 settings.local.json da pasta e só vale para essa sessão. Lá o trabalho é seu e pode estar sem commit: fazer commit pede licença,
-e o que joga mudança fora (reset, clean, rebase, trocar de branch, rm -r) não passa.
+e o que joga mudança fora (reset, clean, rebase, trocar de branch, rm -r) não passa. Aprovar o plano pode liberar dois (licencas.json):
+o commit na branch dela e, enquanto o Jarbas conduz o rebase, o rebase com a raiz (fecho.py).
 
 Barra push, merge, deploy, publicar, apagar ou escrever fora da pasta e mexer em outras sessões. Ferramenta, comando do git
 ou caminho que ele não reconhece também não passa; erro dele barra. O texto do comando é aberto em partes (&&, ;, |, $(...),
@@ -56,6 +57,7 @@ BUILDERS = {"npm", "pnpm", "yarn", "make", "just", "mvn", "mvnw", "gradle", "gra
             "gem", "poetry", "fastlane", "supabase", "uv", "pip", "pip3"}
 ASSIGN = re.compile(r"^[A-Za-z_]\w*\+?=")
 ENV_BAD = re.compile(r"^(GIT_|PATH\b|GH_|HOME\b|LD_|DYLD_|BASH_ENV\b|ENV\b)")
+EDITOR = re.compile(r"^(?:EDITOR|VISUAL)(?!=(?:true|:|cat)$)\+?=")  # o git roda o editor: EDITOR="git push" git commit
 SYSTEM = tuple(os.path.realpath(os.path.expanduser(p)) + "/" for p in ("/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew", "~/.nvm", "/Library/Frameworks/Python.framework"))
 TESTS = {os.path.realpath(os.path.expanduser(p)) for p in ("~/.claude/skills/n-testes-remotos/run.sh", "~/Developer/tools/design-slop-cop/check.js")}  # as checagens do usuário: só leem
 HEREDOC = re.compile(r"<<\s*(['\"]?)(\w+)\1(?=[\s;|&<>)]|$)")
@@ -143,8 +145,8 @@ def _tokens(text):
         raise Barred("não consegui ler o comando (aspas abertas)") from None
 
 
-def _without_heredoc(text, cwds, root, depth):
-    """Tira o corpo do heredoc, que é texto. O que não der para ler com certeza é barrado."""
+def _without_heredoc(text, dentro):
+    """Tira o corpo do heredoc, que é texto; o que dele roda vai para dentro. O que não der para ler com certeza é barrado."""
     marks = list(HEREDOC.finditer(text))
     if len(marks) != 1 or text.count("<<") != 1 or "<<<" in text:
         raise Barred("heredoc que não consigo ler com certeza")
@@ -157,10 +159,9 @@ def _without_heredoc(text, cwds, root, depth):
         raise Barred("heredoc que não consigo ler com certeza")
     inner, line = body.group(1) or "", text[text.rfind("\n", 0, m.start()) + 1:line_end]
     _livre["corpo"] = inner if m.group(1) or not re.search(r"[$`\\]", inner) else None  # com variável, o que vai para o arquivo não é este texto
-    for sub in [] if m.group(1) else _substitutions(inner):  # com o marcador entre aspas o shell não troca nada no corpo
-        command(sub, cwds, root, depth + 1)
+    dentro += [] if m.group(1) else _substitutions(inner)  # com o marcador entre aspas o shell não troca nada no corpo
     if re.search(r"(?:^|[\s|;&/])(?:sh|bash|zsh|dash|ksh|fish)\b", line):
-        command(inner, cwds, root, depth + 1)
+        dentro.append(inner)
     elif re.search(r"\b(python[\d.]*|node|perl|ruby|php|deno|bun)\b", line) and SCRIPT_BAD.search(inner):
         raise Barred("script que apaga, dá push ou roda outros programas")
     return f"{text[:m.start()]} < {DOC} {text[m.end():line_end]}\n{text[line_end + 1 + body.end():]}"
@@ -171,10 +172,10 @@ def command(text, cwds, root, depth=0):
     if depth > 5:
         raise Barred("comando aninhado demais")
     text = text.replace("\\\n", " ")
+    dentro = []  # o que roda no corpo do heredoc e nos $(...): conferido no fim, também nas pastas dos cd
     if "<<" in text:
-        text = _without_heredoc(text, cwds, root, depth)
-    for sub in _substitutions(text):
-        command(sub, cwds, root, depth + 1)
+        text = _without_heredoc(text, dentro)
+    dentro += _substitutions(text)
     seg, piped = [], False
     for tok in [*_tokens(text), ";"]:
         if tok and set(tok) <= set(";&|()\n"):
@@ -186,6 +187,8 @@ def command(text, cwds, root, depth=0):
             seg, piped = [], tok.strip("\n") in {"|", "|&"}
         else:
             seg.append(tok)
+    for sub in dentro:
+        command(sub, cwds, root, depth + 1)
 
 
 def _redirects(seg, cwd, root):
@@ -214,6 +217,19 @@ def _escreve(raws, cwd, texto=None):
         escritos[path] = texto if escritos.get(path, texto) == texto else None
 
 
+def _so_continua(args):
+    """GIT_EDITOR=true git rebase --continue: sem abrir editor, o git fica com a mensagem que já existe. Nesta forma, e só nela."""
+    git = _sem_sobra(args[1:])
+    while git and ASSIGN.match(git[0]) and not ENV_BAD.match(git[0]):  # HUSKY=0
+        git = git[1:]
+    return args[0] in {"GIT_EDITOR=true", "GIT_EDITOR=:"} and git[:1] == ["git"] and git[-2:] == ["rebase", "--continue"]
+
+
+def _sem_sobra(args):
+    """Sem o 1 ou o 2 que sobra no fim de "2>&1"."""
+    return args[:-1] if args[-1:] in (["1"], ["2"]) else args
+
+
 def _segment(seg, cwd, root, piped, depth):
     """Uma parte simples do comando. Devolve a pasta nova, se for um cd."""
     args, redir = _redirects(seg, cwd, root)
@@ -221,7 +237,7 @@ def _segment(seg, cwd, root, piped, depth):
     _escreve([to for t, to in redir if ">" in t], cwd, _livre.get("corpo") if args == ["cat"] and entra == [DOC] else None)
     _livre.setdefault("rodam", []).append(" ".join(a for a in args if a not in KEYWORDS))  # com a variável na frente: EDITOR="..." git commit roda o texto
     while args and (ASSIGN.match(args[0]) or args[0] in KEYWORDS):
-        if ENV_BAD.match(args[0]):
+        if EDITOR.match(args[0]) or ENV_BAD.match(args[0]) and not _so_continua(args):
             raise Barred(f"trocar {args[0].split('=')[0]} na sessão da missão")
         args = args[1:]
     if not args:
@@ -242,7 +258,7 @@ def _segment(seg, cwd, root, piped, depth):
         start = next((k for k, a in enumerate(rest) if os.path.basename(a).lower() in known or SCRIPTERS.match(os.path.basename(a).lower())),
                      next((k for k, a in enumerate(rest) if not a.startswith("-") and not re.fullmatch(r"[\d.]+[smhd]?", a)), None))
         for a in rest[:start]:
-            if ENV_BAD.match(a):
+            if ENV_BAD.match(a) or EDITOR.match(a):
                 raise Barred(f"trocar {a.split('=')[0]} na sessão da missão")
         if start is None:
             return None
@@ -251,8 +267,9 @@ def _segment(seg, cwd, root, piped, depth):
         livre = next((k for k, a in enumerate(rest) if not a.startswith("-") and a != "{}" and not ASSIGN.match(a) and not re.fullmatch(r"[\d.]+[smhd]?", a)), start)
         if livre < start:  # o primeiro nome solto também pode ser o programa: timeout 60 docker compose run web yarn test
             _segment(rest[livre:], cwd, root, piped, depth)
-        return _segment([*rest[start:], *(x for par in redir for x in par)], cwd, root, piped, depth)
-    if prog in {"export", "declare", "typeset", "readonly", "unset", "local"} and any(ENV_BAD.match(a) for a in rest):
+        mais = ["$"] if prog == "xargs" and not any(a.startswith(("-I", "-J", "--replace")) for a in rest[:start]) else []  # o que o xargs acrescenta no fim, que não dá para ver
+        return _segment([*rest[start:], *mais, *(x for par in redir for x in par)], cwd, root, piped, depth)
+    if prog in {"export", "declare", "typeset", "readonly", "unset", "local"} and any(ENV_BAD.match(a) or EDITOR.match(a) for a in rest):
         raise Barred("trocar o ambiente da sessão da missão")
     if prog in {"cd", "pushd"}:
         to = next((a for a in rest if not a.startswith("-")), "~")
@@ -324,7 +341,7 @@ def _program(prog, rest, cwd, root, depth):
         pede = [a for a in rest if a not in {"-g", "--global"}]
         if prog in {"npm", "pnpm"} and len(pede) < len(rest) and pede[:1] in (["install"], ["i"], ["add"]) and pede[1:] and all(PACOTE.fullmatch(a) for a in pede[1:]):
             _licenca("npm", shlex.join([prog, *rest]), "instalar pacote global precisa da licença do usuário")
-        elif RUN_BAD.search(" ".join(rest)) or {"-g", "--global"} & set(rest):
+        elif RUN_BAD.search(" ".join(_sem_config(rest))) or {"-g", "--global"} & set(rest):
             raise Barred(f"{prog} que publica, faz deploy ou instala fora do projeto")
     elif prog in {"curl", "wget", "http", "https"}:
         _http(rest, cwd, root)
@@ -336,6 +353,13 @@ def _program(prog, rest, cwd, root, depth):
                 raise Barred("script que apaga, dá push ou roda outros programas")
         if paths and "/" in paths[0] and _real(paths[0], cwd).is_file() and str(_real(paths[0], cwd)) not in TESTS and not _inside(paths[0], cwd, root):
             raise Barred("script de fora da pasta da missão")
+
+
+def _sem_config(rest):
+    """vite build --config vite.prod.config.ts: o nome do arquivo de configuração não é o que o comando faz. O build só gera arquivos no projeto."""
+    if "build" not in rest:
+        return rest
+    return [a for k, a in enumerate(rest) if not a.startswith("--config=") and rest[k - 1:k] != ["--config"]]
 
 
 def _runner(prog, rest, cwd, root, depth):
@@ -506,6 +530,38 @@ def _scripts(rest, pasta, vistos):
         faltam += [n for n in scripts if n in {"pre" + nome, "post" + nome}]
 
 
+def _branch(cwd):
+    """(a branch desta pasta, se ela está no meio de um rebase). Lido do disco: a trava não roda o git."""
+    aqui = _real(cwd, "/")
+    pasta = next((d for d in (aqui, *aqui.parents) if (d / ".git").exists()), None)
+    try:
+        git = pasta / ".git"
+        if git.is_file():  # worktree
+            git = pasta / git.read_text().removeprefix("gitdir:").strip()
+        meio = next((d for d in ("rebase-merge", "rebase-apply") if (git / d).is_dir()), "")
+        ref = (git / meio / "head-name" if meio else git / "HEAD").read_text().strip()
+    except (OSError, TypeError):
+        return "", False
+    return ref.removeprefix("ref: ").removeprefix("refs/heads/") if "refs/heads/" in ref else "", bool(meio)
+
+
+def _do_fechamento(sub, args, cwd):
+    """O que a sua aprovação do plano liberou no git: commit na branch da missão e, no passo do rebase, só o rebase com a raiz desta pasta."""
+    branch, meio = _branch(cwd)
+    if not branch or branch != _livre.get("commit"):
+        return False
+    if sub == "commit":
+        opcoes = args[:args.index("--")] if "--" in args else args
+        escondida = any(re.search(r"[$`]", a) and not re.fullmatch(r"-[a-zA-Z]*[mF]|--message|--file", antes) for antes, a in zip(["", *opcoes], opcoes))  # X=--amend; git commit $X
+        return not escondida and not any(a.startswith("--am") for a in args)  # --amend, também abreviado
+    raiz = next((r for p, r in (_livre.get("rebase") or {}).items() if _real(cwd, "/").is_relative_to(_real(p, "/"))), "")
+    if sub == "rebase" and raiz:
+        return [a for a in _sem_sobra(args) if a not in {"-q", "--quiet"}] in ([raiz], ["--continue"], ["--abort"], ["--show-current-patch"])
+    if sub == "checkout" and raiz and meio:  # um lado inteiro do conflito
+        return args[:1] in (["--ours"], ["--theirs"]) and len(args) > 1 and not any(a.startswith("-") and a != "--" for a in args[1:])
+    return False
+
+
 def _git(rest, cwd, root):
     i = 0
     while i < len(rest) and rest[i].startswith("-"):
@@ -520,12 +576,12 @@ def _git(rest, cwd, root):
         raise Barred(f"git {sub} fica com o usuário")
     if sub not in GIT_LOOK and not _na(_real(cwd, "/"), root):
         raise Barred("git em outra pasta só para ler")
-    if _livre.get("assumida"):
+    if _livre.get("assumida") and not _do_fechamento(sub, args, cwd):
         if sub in GIT_PERDE or (sub == "restore" and (not {"--staged", "-S"} & set(args) or {"-W", "--worktree"} & set(args))) or sub == "checkout":
             raise Barred(f"git {sub} pode jogar fora mudança sem commit do usuário")
         if sub in {"rm", "mv"} and any(re.match(r"-[a-zA-Z]*[rf]|--force", a) for a in args):
             raise Barred(f"git {sub} -r ou -f fica com o usuário")
-        if sub == "commit" and "--amend" in args:
+        if sub == "commit" and any(a.startswith("--am") for a in args):
             raise Barred("refazer um commit que pode ser do usuário")
         if sub == "commit":
             _licenca("commit", "git commit", "o commit nesta pasta precisa da licença do usuário")

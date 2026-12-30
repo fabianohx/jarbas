@@ -330,7 +330,7 @@ const missoesAbertas = computed(() => abertas(missoes.value)) // a primeira é a
 const missaoAtiva = computed(() => missoesAbertas.value[0] ?? missoes.value.find((m) => m.estado === 'pronta' && !m.push && m.id !== missaoVista.value) ?? null)
 const missaoStatus = computed(() => {
   const m = missaoAtiva.value
-  return { pensando: t('thinking'), iniciando: t('starting'), trabalhando: t('step {n} of {total}', { n: Math.min(m.etapa || 1, m.plano?.etapas.length || 1), total: m.plano?.etapas.length || 1 }), pausada: t('paused'), aguarda: t('queued'), pronta: t('ready') }[m.estado] ?? t('needs you')
+  return { pensando: t('thinking'), iniciando: t('starting'), trabalhando: m.fecho?.passo ? t('wrapping up') : t('step {n} of {total}', { n: Math.min(m.etapa || 1, m.plano?.etapas.length || 1), total: m.plano?.etapas.length || 1 }), pausada: t('paused'), aguarda: t('queued'), pronta: t('ready') }[m.estado] ?? t('needs you')
 })
 const missaoDe = (s) => missoes.value.find((m) => m.sessionId === s.sessionId && m.estado !== 'cancelada' && !(m.assumida && m.estado === 'pronta')) ?? null
 // Para você: as pendências do servidor e os cartões de missão, montados aqui, na mesma fila

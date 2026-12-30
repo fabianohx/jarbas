@@ -10,9 +10,10 @@ const estado = reactive(new Map()) // chave do cartão → { vai, erro }
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import Entrega from './Entrega.vue'
 import Permissao from './Permissao.vue'
+import Pronto from './Pronto.vue'
 import Texto from './Texto.js'
 import { post, recemTrocado } from './api.js'
-import { base, corpo, LICENCA } from './missoes.js'
+import { aprova, base, corpo, entram, LICENCA, semRecado } from './missoes.js'
 import { locale, t } from './i18n.js'
 
 const props = defineProps({
@@ -34,7 +35,7 @@ const s = computed(() => estado.get(chave.value) || {})
 const novo = ref(true)
 const assenta = setTimeout(() => (novo.value = false), 1000)
 onBeforeUnmount(() => clearTimeout(assenta))
-const trocou = recemTrocado(() => JSON.stringify([chave.value, props.item.question, props.item.opcoes, m.value.plano, m.value.entrega]))
+const trocou = recemTrocado(() => JSON.stringify([chave.value, props.item.question, props.item.opcoes, m.value.plano, m.value.pronto, m.value.entrega]))
 const parado = computed(() => !props.canAnswer || props.travado || novo.value || trocou.value || !!s.value.vai)
 
 async function manda(body, qual) {
@@ -54,8 +55,8 @@ async function manda(body, qual) {
 }
 const act = (acao, extra) => manda({ acao, id: m.value.id, ...extra }, acao)
 const escolhe = (o, k) => manda({ ...corpo(m.value, o), ...(tipo.value === 'duvida' ? { duvida: props.item.duvida } : {}) }, k)
-// número do teclado: só para resposta escrita (dizer); push, limite, licença e permissão pedem toque
-const porTecla = (o) => o.acao === 'dizer'
+// número do teclado: só para resposta escrita (dizer, resolver); push, limite, licença e permissão pedem toque
+const porTecla = (o) => ['dizer', 'resolver'].includes(o.acao)
 function tecla(n) {
   const o = props.item.opcoes?.[n - 1]
   if (!o || !porTecla(o) || writing.value) return false
@@ -77,9 +78,10 @@ function send() {
   if (texto) manda({ acao: 'dizer', id: m.value.id, texto, ...(tipo.value === 'duvida' ? { duvida: props.item.duvida } : {}) }, 'texto')
 }
 const longo = computed(() => (m.value.plano?.etapas.length || 0) > 6) // plano grande se aprova na missão, com tudo à vista
-const outra = computed(() => ({ duvida: t('Other answer'), voce: t('Other answer'), escolhas: t('Other answer'), erro: null, pronta: t('Request a change'), plano: t('Change something') })[tipo.value])
+const outra = computed(() => ({ duvida: t('Other answer'), voce: t('Other answer'), escolhas: t('Other answer'), erro: null, pronta: props.item.opcoes ? t('Other answer') : t('Request a change'), plano: t('Change something') })[tipo.value])
 const podeDizer = computed(() => !!outra.value && !m.value.push)
 const cols = (n) => Math.min(n, n === 4 ? 2 : 3)
+const push = (so) => manda(corpo(m.value, { acao: 'push', so }), so ? 'so' : 'push') // so: sem avisar no ticket
 const teclado = computed(() => tipo.value !== 'permissao' && props.noTerminal && m.value.sessionId)
 </script>
 
@@ -93,6 +95,7 @@ const teclado = computed(() => tipo.value !== 'permissao' && props.noTerminal &&
     <h2 :id="`fq-m-${m.id}`" class="fq-q-big">{{ item.question }}</h2>
     <Texto v-if="item.resto" class="fq-ctx fq-resto" :txt="item.resto" />
 
+    <Entrega v-if="tipo === 'pronta' && !writing" :mission="m" :travado="!canAnswer" />
     <form v-if="writing" class="fq-write" @submit.prevent="send">
       <textarea ref="draftEl" v-model="draft" rows="4" maxlength="1500" :aria-label="t('Answer for {name}', { name: m.nome })" @keydown.meta.enter.prevent="send" @keydown.esc="rascunhos.delete(chave)"></textarea>
       <div class="fq-write-a">
@@ -118,29 +121,29 @@ const teclado = computed(() => tipo.value !== 'permissao' && props.noTerminal &&
         <dt>{{ t('Result') }}</dt><dd>{{ m.plano.resultado }}</dd>
         <template v-if="!longo">
           <dt>{{ t('Proof') }}</dt><dd>{{ m.plano.prova }}</dd>
-          <template v-if="m.plano.assumidas?.length"><dt>{{ t('I assumed') }}</dt><dd><ul><li v-for="a in m.plano.assumidas" :key="a">{{ a }}</li></ul></dd></template>
+          <template v-if="m.plano.assumidas?.length || entram(m)"><dt>{{ t('I assumed') }}</dt><dd><ul><li v-for="a in m.plano.assumidas" :key="a">{{ a }}</li><li v-if="entram(m)">{{ entram(m) }}</li></ul></dd></template>
           <dt>{{ t('Steps') }}</dt><dd><ul><li v-for="(e, k) in m.plano.etapas" :key="k">{{ k + 1 }}. {{ e }}</li></ul></dd>
           <template v-if="m.teto"><dt>{{ t('Spend') }}</dt><dd>{{ t('Up to {n}% of the week', { n: m.teto.toLocaleString(locale()) }) }}</dd></template>
         </template>
       </dl>
+      <Pronto v-if="m.pronto && !longo" :mission="m" :travado="parado" />
       <div class="fq-send">
         <button v-if="longo" type="button" class="btn rec" @click="emit('open', m.id)">{{ t('Open to approve ({n} steps)', { n: m.plano.etapas.length }) }}</button>
-        <button v-else type="button" class="btn rec" :disabled="parado" @click="act('aprovar', { visto: m.plano })">{{ s.vai === 'aprovar' ? t('Sending…') : m.naFila ? t('Approve and queue') : t('Approve and start') }}</button>
+        <button v-else type="button" class="btn rec" :disabled="parado" @click="manda(aprova(m), 'aprovar')">{{ s.vai === 'aprovar' ? t('Sending…') : m.naFila ? t('Approve and queue') : t('Approve and start') }}</button>
       </div>
     </template>
 
-    <template v-else-if="tipo === 'pronta'">
-      <Entrega :mission="m" />
-      <div class="fq-send">
-        <button v-if="!m.semCommit && !m.semPush" type="button" class="btn rec" :disabled="parado" @click="act('push', { visto: m.pronta })">{{ s.vai === 'push' ? t('Sending…') : t('Push') }}</button>
-        <button type="button" class="btn text" @click="emit('open', m.id, 'mudancas')">{{ t('See the changes') }}</button>
-      </div>
-    </template>
+    <div v-else-if="tipo === 'pronta' && !item.opcoes" class="fq-send">
+      <button v-if="!m.semCommit && !m.semPush" type="button" class="btn rec" :disabled="parado || semRecado(m)" @click="push()">{{ s.vai === 'push' ? t('Sending…') : m.ticket ? t('Push and notify') : t('Push') }}</button>
+      <button v-if="m.ticket" type="button" class="btn text" :disabled="parado" @click="push(true)">{{ s.vai === 'so' ? t('Sending…') : t('Just the push') }}</button>
+      <button type="button" class="btn text" @click="emit('open', m.id, 'mudancas')">{{ t('See the changes') }}</button>
+    </div>
 
     <div v-else-if="item.opcoes?.length" class="fq-opts" :style="{ '--cols': cols(item.opcoes.length) }" role="group" :aria-label="t('Answers for {name}', { name: m.nome })">
-      <button v-for="(o, k) in item.opcoes" :key="k" type="button" class="fq-opt" :class="{ jarbas: o.principal }" :disabled="parado" @click="escolhe(o, k)">
-        <span v-if="porTecla(o) || o.principal" class="fq-opt-h"><kbd v-if="porTecla(o)" class="mono fq-key">{{ k + 1 }}</kbd><span v-if="o.principal" class="fq-chip jarbas">Jarbas</span></span>
+      <button v-for="(o, k) in item.opcoes" :key="k" type="button" class="fq-opt" :class="{ jarbas: o.principal }" :disabled="parado || (o.acao === 'push' && semRecado(m))" @click="escolhe(o, k)">
+        <span class="fq-opt-h"><kbd v-if="porTecla(o)" class="mono fq-key">{{ k + 1 }}</kbd><span v-if="o.principal" class="fq-chip jarbas">Jarbas</span></span>
         <strong>{{ s.vai === k ? t('Sending…') : o.rotulo }}</strong>
+        <span v-if="o.nota" class="fq-eff">{{ o.nota }}</span>
       </button>
     </div>
     <div v-else class="fq-send"><button type="button" class="btn rec" :disabled="!canAnswer" @click="write">{{ t('Write an answer') }}</button></div>
@@ -150,7 +153,8 @@ const teclado = computed(() => tipo.value !== 'permissao' && props.noTerminal &&
     <div class="fq-acts">
       <button v-if="pular" type="button" @click="emit('skip')">{{ t('Skip') }} <kbd class="mono">→</kbd></button>
       <button v-if="podeDizer && !writing && (item.opcoes?.length || tipo === 'pronta' || tipo === 'plano')" type="button" :disabled="!canAnswer" @click="write">{{ outra }}</button>
-      <button v-if="tipo === 'pronta'" type="button" :disabled="parado" @click="act('dispensar')">{{ s.vai === 'dispensar' ? t('Sending…') : t('Dismiss') }}</button>
+      <button v-if="tipo === 'pronta' && item.opcoes && m.ticket" type="button" :disabled="parado" @click="push(true)">{{ s.vai === 'so' ? t('Sending…') : t('Just the push') }}</button>
+      <button v-if="tipo === 'pronta' && !item.opcoes" type="button" :disabled="parado" @click="act('dispensar')">{{ s.vai === 'dispensar' ? t('Sending…') : t('Dismiss') }}</button>
       <button v-if="teclado || (tipo === 'permissao' && m.sessionId)" type="button" :disabled="!canAnswer" @click="emit('teclado', m.sessionId)">{{ t('Use the keyboard') }}</button>
       <button type="button" @click="emit('open', m.id)">{{ t('Open the mission') }}</button>
     </div>

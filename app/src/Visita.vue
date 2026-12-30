@@ -2,7 +2,7 @@
 // O bloco no topo de Para você. Mockup aprovado: docs/mockups/sprints-2-3 (visita).
 import { computed } from 'vue'
 import { locale, t } from './i18n.js'
-import { YOU } from './missoes.js'
+import { pendencias, YOU } from './missoes.js'
 import { desde, fechaVisita } from './visita.js'
 
 const props = defineProps({
@@ -26,7 +26,7 @@ function daMissao(m) {
   if (!depois(m.estado === 'pronta' ? m.pronta || fala : fala) && !(m.estado === 'erro' && depois(m.parou))) return null // erro ao planejar ou começar não vira fala
   if (m.estado === 'erro') return { erro: 1, txt: m.erro ? t('Stopped by an error: {error}', { error: m.erro }) : t('Stopped by an error') }
   if (YOU.includes(m.estado)) return { txt: t('Waiting for an answer from you') }
-  if (m.estado === 'pronta') return { txt: m.push || m.semCommit || m.semPush ? t('Delivered') : t('Delivered. Your push is missing') }
+  if (m.estado === 'pronta') return { txt: pendencias(m) ? t('Ready, with something pending') : m.push || m.semCommit || m.semPush ? t('Delivered') : t('Delivered. Your push is missing') }
   return null
 }
 function daSessao(s) {
