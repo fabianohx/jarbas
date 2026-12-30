@@ -18,6 +18,7 @@ import Permissao from './Permissao.vue'
 import TelaViva from './TelaViva.vue'
 import Texto from './Texto.js'
 import { motivo, post } from './api.js'
+import { useEspelho } from './espelho.js'
 import { locale, t, tn } from './i18n.js'
 import { abertas, base, corpo, espera, LICENCA, RUN, status, tituloPermissao, YOU } from './missoes.js'
 import MissoesBotao from './MissoesBotao.vue'
@@ -110,6 +111,7 @@ const screen = ref([])
 const termErr = ref('')
 const term = ref(null)
 const narrow = window.matchMedia('(max-width: 820px)')
+const { lines, vars } = useEspelho(term, () => screen.value, { estreita: () => narrow.matches })
 const temTela = computed(() => m.value?.plano?.tem_tela !== false)
 const TABS = computed(() => [['conversa', t('Conversation'), true], ...(temTela.value ? [['previa', t('Preview')]] : []), ['terminal', t('Terminal')], ['mudancas', t('Changes')]])
 const visto = (id) => { if (!enviando.value[id || '']) erros.value[id || ''] = '' } // se o envio ainda corre, o erro espera você voltar
@@ -458,7 +460,7 @@ const placeholder = computed(() => (m.value.estado === 'duvidas' ? t('Or write y
           <div v-else class="ms-em"><template v-if="m.estado === 'iniciando'"><span class="ms-ring big" aria-hidden="true"></span>{{ t('Starting') }}</template><template v-else-if="m.estado === 'trabalhando'"><span class="ms-ring big" aria-hidden="true"></span>{{ t('Building the first preview') }}</template><template v-else>{{ m.estado === 'cancelada' ? t('Cancelled') : t('The screen shows up here as soon as it exists') }}</template></div>
         </template>
         <template v-else-if="tab === 'terminal'">
-          <div v-if="worked && screen.length" ref="term" class="ms-trm"><div v-for="(l, i) in screen" :key="i" :class="{ dim: l.dim }">{{ l.t || ' ' }}</div></div>
+          <div v-if="worked && screen.length" ref="term" class="term-body ms-trm" :style="vars"><div v-for="(l, i) in lines" :key="i" class="tl" :class="l.cls" :style="l.style">{{ l.t || ' ' }}</div></div>
           <div v-else-if="m.estado === 'iniciando'" class="ms-em"><span class="ms-ring big" aria-hidden="true"></span>{{ t('Starting') }}</div>
           <div v-else class="ms-em">{{ !worked ? (m.estado === 'erro' ? t('Stopped by an error') : m.estado === 'cancelada' ? t('Cancelled') : t('The terminal opens when you approve')) : termErr || t('Reading the terminal…') }}</div>
         </template>
@@ -575,8 +577,7 @@ label.ms-pk > span { overflow: hidden; text-overflow: ellipsis; white-space: now
 .ms-stg { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); background: var(--card-hi); }
 .ms-df { min-width: 0; }
 .ms-em { place-self: center; display: grid; justify-items: center; gap: 18px; color: var(--muted); font-size: 16px; text-align: center; padding: 24px; }
-.ms-trm { background: var(--term-bg); color: var(--term-fg); padding: 20px 22px; font: 13px/21px var(--mono); overflow: auto; min-height: 0; }
-.ms-trm div { white-space: pre-wrap; overflow-wrap: anywhere; } .ms-trm .dim { color: var(--term-dim); }
+.term-body.ms-trm { height: auto; min-height: 0; padding: 20px 22px; background: var(--term-bg); }
 .ms-df { padding: 18px 22px; font: 13px/22px var(--mono); color: var(--body); }
 .arq { border-bottom: 1px solid var(--rule); }
 .arq > button { width: 100%; min-height: 44px; display: flex; gap: 16px; align-items: center; padding: 9px 0; border: 0; background: none; color: var(--body); font: inherit; text-align: left; cursor: pointer; }
