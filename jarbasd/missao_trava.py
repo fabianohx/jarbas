@@ -59,6 +59,7 @@ ENV_BAD = re.compile(r"^(GIT_|PATH\b|GH_|HOME\b|LD_|DYLD_|BASH_ENV\b|ENV\b)")
 SYSTEM = tuple(os.path.realpath(os.path.expanduser(p)) + "/" for p in ("/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew", "~/.nvm", "/Library/Frameworks/Python.framework"))
 TESTS = {os.path.realpath(os.path.expanduser(p)) for p in ("~/.claude/skills/n-testes-remotos/run.sh", "~/Developer/tools/design-slop-cop/check.js")}  # as checagens do usuário: só leem
 HEREDOC = re.compile(r"<<\s*(['\"]?)(\w+)\1(?=[\s;|&<>)]|$)")
+SO_TEXTO = re.compile(r"(?:[efg]?grep|sed|git|echo|cat|head|tail|cut|sort|uniq|wc|tr|ls|find|cd|xargs|for|done|fi|(?:printf|test|\[)(?!.* -v ))?(?= |$)")  # não rodam o texto que recebem
 
 
 # o que dá para liberar; push, merge, deploy, apagar fora da pasta e senhas não entram aqui de propósito
@@ -119,8 +120,10 @@ def _inside(raw, cwd, root, itself=False):
 
 
 def _substitutions(text):
-    """O que roda dentro de $(...), <(...) e crases."""
+    """O que roda dentro de $(...), <(...) e crases. Se todas as crases estão escapadas (\\`), são texto: _check vê se alguém no comando o rodaria."""
     out = re.findall(r"`([^`]*)`", text)
+    if out and not re.search(r"(?<!\\)(?:\\\\)*`", text):
+        out, _livre["crase"] = [], True
     for m in re.finditer(r"[$<>]\(", text):
         depth, i = 1, m.end()
         while i < len(text) and depth:
@@ -202,6 +205,7 @@ def _redirects(seg, cwd, root):
 def _segment(seg, cwd, root, piped, depth):
     """Uma parte simples do comando. Devolve a pasta nova, se for um cd."""
     args = _redirects(seg, cwd, root)
+    _livre.setdefault("rodam", []).append(" ".join(a for a in args if a not in KEYWORDS))  # com a variável na frente: EDITOR="..." git commit roda o texto
     while args and (ASSIGN.match(args[0]) or args[0] in KEYWORDS):
         if ENV_BAD.match(args[0]):
             raise Barred(f"trocar {args[0].split('=')[0]} na sessão da missão")
@@ -544,7 +548,9 @@ def _check(event, root, dados=None):
     cwd = event.get("cwd") or str(root)
     try:
         if tool in {"Bash", "Monitor"}:
-            command(str(inp.get("command") or ""), [cwd], root)
+            command(cmd := str(inp.get("command") or ""), [cwd], root)
+            if _livre.get("crase") and (re.search(r"(?<!\\)\$\{(?!\w+\})", cmd) or not all(map(SO_TEXTO.match, _livre.get("rodam", [])))):  # ${(e)x} também roda
+                raise Barred("crase junto de quem pode rodar o texto")
         elif tool in WRITERS:
             if not _inside(str(inp.get(WRITERS[tool]) or ""), cwd, root):
                 raise Barred("escrever fora da pasta da missão")

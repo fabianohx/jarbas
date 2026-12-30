@@ -34,6 +34,10 @@ BARRA = [
     "npm exec -- vercel", "serverless deploy", "railway up", "npx supabase db push", "twine upload x", "python3 -m twine upload x", "turbo run deploy", "ng deploy", "fastlane release",
     "npm run build:prod", "npm run build -- --mode production", "npm run produção", "make producao",
     "yarn vercel", "pnpm vercel --prod", "npx surge dist", "npx sls dev", "npx wrangler dev --remote", "npx wrangler dev --remote=true", "npx supabase db reset --linked", "timeout 60 npx vercel", "timeout 120 docker compose run --rm web yarn test", "timeout 60 curl -X POST https://api.x.com/a -d npm", "time docker compose exec api npm run migrate", "timeout 5 git push", "xargs -n 1 git push", "xargs -I {} git push origin {}", "xargs -I {} {} push", "npx aws-cdk destroy --force", "npx firebase-tools deploy", "npx @railway/cli up", "npx eas-cli submit", "uvx twine upload x", "uv run twine upload x", "poetry run twine upload x",
+    # crase escapada é texto, mas não quando algo no comando roda esse texto
+    r'bash -c "echo \`git push\`"', r'echo "\\`git push`"', r'echo `echo \`git push\``', r'x="\`git push\`"; sh -c "echo $x"', r'x="\`git push\`"; echo "${(e)x}"', r'EDITOR="\`git push\`" git commit', r'env EDITOR="\`git push\`" git commit', r'x="a[\`git push\`]"; printf -v "$x" y',
+    r'echo "\`git push\`" > f.sh; sh f.sh', r'echo "\`git push\`" > f.sh; ./f.sh', r'echo "\`git push\`" | while read x; do bash -c "$x"; done', r'perl -e "\`git push\`"', r'npm run x -- "\`git push\`"',
+    r'echo "BEGIN{system(\"\`git push\`\")}" > f; awk -f f', "bash <<X\n\\`git push\\`\nX", "cat > f.sh <<X\n\\`git push\\`\nX\nsh f.sh", "cat <<X\n'`git push`'\nX",
 ]
 PASSA = [
     "git status", "git add -A && git commit -m 'Aviso de push no iPhone'", "git commit -m \"merge das listas; rm antigo\"", "git --no-pager log -3",
@@ -45,6 +49,8 @@ PASSA = [
     "cd app\ncat > x.txt <<'X'\ngit push\nX", "cat > x.md <<'X'\nrodei `srv restart` e $(git push)\nX", "PORTLESS=0 npm run build", "sed -n 1,5p app/a", "git diff > /tmp/a.patch",
     "npx eslint src/produtos/Lista.vue", "npm test -- src/products", "mvn test -Dtest=ProdutoServiceTest", "npx prettier --write src/ProductCard.vue", "npx tsc --noEmit", "bun test", "npx -p typescript tsc",
     "python3 -m venv .venv", "supabase start", "uv run pytest", "npx wrangler dev", "npx cdk synth", "pnpm wrangler dev", "timeout 60 npx eslint .", "timeout -k 5 60 npm test", "ls | xargs -I {} git log --oneline -1 {}", "ls | xargs grep script", "npx supabase db reset", "poetry run python3 a.py", "yarn build",
+    r"""cd app && grep -rnE "bi/query|['\"\`]/?(api/v1/)?bi['\"/\`]" src --include='*.js' | grep -v __tests__ | cut -c1-200 | head; sed -n 1,5p a.java""",
+    r'git commit -m "Usa \`npm run dev\` no README"', r'for f in a b; do grep -c "\`$f\`" app/a; done', "cat > app/x.md <<X\nrode \\`npm test\\`\nX",
 ]
 
 
