@@ -254,7 +254,10 @@ def send(item, agent, label=None, text=None, auto=False, slash=False, answers=No
                 if terminal.input_box(vt) != "":
                     raise Refused(i18n.t("There is text in the terminal box. Answer there so they do not mix."), "caixa")
                 aceito = _tenta(lambda: (terminal.type_text(target, typed), True))  # daqui em diante nada escapa como exceção: quem chamou tentaria de novo e iria duas vezes
-                same = lambda: _junto(terminal.input_box(terminal.screen(target))) == _junto(typed)
+
+                def same():
+                    caixa, certo = _junto(terminal.input_box(terminal.screen(target))), _junto(typed)
+                    return caixa == certo or len(caixa) > 1 and caixa[0] == "…" and certo.endswith(caixa[1:])  # maior que a caixa: só o fim aparece. O Enter manda tudo, e a sessão confirma o texto inteiro
                 vazia = lambda: _tenta(lambda: terminal.input_box(terminal.screen(target))) == ""
                 if not _wait(lambda: _tenta(same), 3) and not (vazia() and _wait(lambda: _tenta(same))):  # terminal lento: espera mais antes de dizer que não pegou
                     if not aceito and vazia():  # não digitou e nenhum Enter foi dado: tentar de novo não dobra. Aceito, o texto ainda pode aparecer

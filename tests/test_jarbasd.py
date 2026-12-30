@@ -228,6 +228,8 @@ class CacheTest(unittest.TestCase):
 
 VT_EMPTY = 'texto\n\x1b[2m───\x1b[0m\n❯\xa0\x1b[0m\x1b[2mTry "x"\x1b[0m\n────\n  rodapé'
 VT_DRAFT = "texto\n───\n❯\xa0meu rascunho\n────\n"
+# terminal baixo: a caixa não cresce, o começo do texto sai por cima e a primeira linha fica sem o ❯ (tela real, Claude Code 2.1.355)
+VT_ROLADA = "texto\n\x1b[38;5;244m─── \x1b[38;5;248m↑ 1 more \x1b[38;5;244m───── jarbas ─\n  \x1b[39mfim do\n  rascunho\n\x1b[38;5;244m────\n  rodapé\n"
 VT_ASK = "Qual cor?\n\n❯ 1. Verde\n     desc\n  2. Azul (Recomendado)\n  3. Type something.\n"
 
 
@@ -244,6 +246,10 @@ class InputBoxTest(unittest.TestCase):
         from jarbasd import terminal
         vt = "───\n❯\xa0Não,\x1b[1Ccrie\x1b[1Capp2.txt\n  no\x1b[1Clugar\n────\n"
         self.assertEqual(" ".join(terminal.input_box(vt).split()), "Não, crie app2.txt no lugar")
+
+    def test_rolada_mostra_so_o_fim(self):
+        from jarbasd import terminal
+        self.assertEqual(" ".join(terminal.input_box(VT_ROLADA).split()), "…fim do rascunho")
 
     def test_dialogo_nao_e_caixa(self):
         from jarbasd import terminal
@@ -301,6 +307,26 @@ class SendTest(unittest.TestCase):
         fake.install(self.terminal)
         self.answer.send(self.item("a1l", "T1"), self.agent, text="Use https://www.figma.com/design/" + "a1b2c3d4" * 9 + " como base")
         self.assertEqual(fake.keys, ["enter"])
+
+    def test_texto_maior_que_a_caixa_vale_pelo_fim_que_aparece(self):
+        texto = "O começo desta resposta sai por cima da caixa, e só o fim dela fica à vista."
+        for sid, visto, teclas in (("a1r", lambda t: t[40:60] + "\n  " + t[60:], ["enter"]), ("a1o", lambda t: t[40:60] + "\n  outra coisa", [])):
+            p = write_transcript(sid, [user("faz"), assistant("Posso?", ts="T1")])
+            fake = FakeTerminal(VT_EMPTY)
+
+            def on_type(text):
+                fake.vt = VT_ROLADA.replace("fim do\n  rascunho", visto(text))
+                p.write_text(p.read_text() + json.dumps(user(text, ts="T2")) + "\n")
+            fake.on_type = on_type
+            fake.install(self.terminal)
+            with self.subTest(sid):
+                if teclas:
+                    self.answer.send(self.item(sid, "T1"), self.agent, text=texto)
+                else:
+                    with self.assertRaises(self.answer.Refused) as r:
+                        self.answer.send(self.item(sid, "T1"), self.agent, text=texto)
+                    self.assertEqual(r.exception.code, "digitado")
+                self.assertEqual(fake.keys, teclas)
 
     def test_texto_digita_e_confirma(self):
         p = write_transcript("a1", [user("faz"), assistant("Posso?", ts="T1")])

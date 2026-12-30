@@ -80,12 +80,18 @@ def plain(line):
     return ANSI.sub("", line).replace("\xa0", " ").rstrip("\r")
 
 
+ROLOU = re.compile(r"─+ ↑ \d+ more ")  # na borda de cima: a caixa só cresce até onde cabe na tela, e o começo do texto sai por cima
+
+
 def input_box(vt):
-    """O conteúdo da caixa de digitação do Claude Code: "" se vazia, o texto se houver rascunho, None se não houver caixa."""
+    """O conteúdo da caixa de digitação do Claude Code: "" se vazia, o texto se houver rascunho, None se não houver caixa.
+    Texto maior que a caixa: só o fim dele está na tela, e vem com "…" na frente."""
     lines = vt.split("\n")
-    start = None
+    start, rolou = None, None
     for i in range(len(lines) - 1, 0, -1):
-        if plain(lines[i]).startswith("❯") and plain(lines[i - 1]).strip().startswith("─"):
+        borda = plain(lines[i - 1]).strip()
+        rolou = ROLOU.match(borda)
+        if rolou or borda.startswith("─") and plain(lines[i]).startswith("❯"):
             start = i
             break
     if start is None:
@@ -97,7 +103,7 @@ def input_box(vt):
             break
         content.append(plain(DIM.sub("", line)))
     if content:
-        content[0] = content[0].lstrip()[1:]  # tira o ❯
+        content[0] = "…" + content[0].lstrip() if rolou else content[0].lstrip()[1:]  # tira o ❯
     return "\n".join(content).strip()
 
 
