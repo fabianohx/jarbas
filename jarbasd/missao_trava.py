@@ -67,7 +67,8 @@ LICENCAS = ("srv", "npm", "docker", "commit")
 PACOTE = re.compile(r"(?:@[\w.-]+/)?[\w][\w.-]*(?:@[\w.^~-]+)?")
 # mexer na página: quem confere se a aba é do servidor da missão é o Jarbas (server._browser)
 NAVEGADOR = {"browser_" + n for n in ("click", "type", "key", "keys", "hover", "drag", "form_input", "scroll_to", "history", "resize", "batch")}
-_livre = {}  # as licenças que valem nesta checagem
+DOC = "\ue000heredoc"  # fica no lugar do heredoc: o texto dele é a entrada deste programa, e de nenhum outro
+_livre = {}  # as licenças que valem nesta checagem, e o que o comando mostrou: quem roda, o que grava e os scripts que chama
 # só na sessão assumida: o que ela já usava e que não sai da máquina
 ASSUMIDA_TOOLS = {"SendMessage", "Yield", "ListAgents", "ScheduleWakeup"}
 NAVEGADOR_JARBAS = re.compile(r"^mcp__(?:plugin_jarbas_browser|jarbas-browser)__browser_\w+$")
@@ -155,13 +156,14 @@ def _without_heredoc(text, cwds, root, depth):
     if not body:
         raise Barred("heredoc que não consigo ler com certeza")
     inner, line = body.group(1) or "", text[text.rfind("\n", 0, m.start()) + 1:line_end]
+    _livre["corpo"] = inner if m.group(1) or not re.search(r"[$`\\]", inner) else None  # com variável, o que vai para o arquivo não é este texto
     for sub in [] if m.group(1) else _substitutions(inner):  # com o marcador entre aspas o shell não troca nada no corpo
         command(sub, cwds, root, depth + 1)
     if re.search(r"(?:^|[\s|;&/])(?:sh|bash|zsh|dash|ksh|fish)\b", line):
         command(inner, cwds, root, depth + 1)
     elif re.search(r"\b(python[\d.]*|node|perl|ruby|php|deno|bun)\b", line) and SCRIPT_BAD.search(inner):
         raise Barred("script que apaga, dá push ou roda outros programas")
-    return text[:m.start()] + " " + text[m.end():line_end] + "\n" + text[line_end + 1 + body.end():]
+    return f"{text[:m.start()]} < {DOC} {text[m.end():line_end]}\n{text[line_end + 1 + body.end():]}"
 
 
 def command(text, cwds, root, depth=0):
@@ -187,24 +189,36 @@ def command(text, cwds, root, depth=0):
 
 
 def _redirects(seg, cwd, root):
-    """Os argumentos sem os redirecionamentos; escrever só na pasta da missão."""
-    args, i = [], 0
+    """Os argumentos e, à parte, os redirecionamentos; escrever só na pasta da missão."""
+    args, redir, i = [], [], 0
     while i < len(seg):
         t = seg[i]
-        if t and set(t) <= set("<>&") and set(t) & set("<>"):
+        if t and set(t) <= set("<>&|") and set(t) & set("<>"):
             to = seg[i + 1] if i + 1 < len(seg) else ""
+            if ">" in t and to == "!":
+                raise Barred("gravação com >!, que não consigo ler")
             if ">" in t and to not in {"/dev/null", "/dev/stderr", "/dev/stdout"} and not re.fullmatch(r"\d|-", to) and not _inside(to, cwd, root):
                 raise Barred(f"escrever fora da pasta da missão ({to})")
+            redir.append((t, to))
             i += 2
             continue
         args.append(t)
         i += 1
-    return args
+    return args, redir
+
+
+def _escreve(raws, cwd, texto=None):
+    """O que o comando grava, com o texto quando dá para ver (o do heredoc): se for um script que ele mesmo roda, _nascidos confere."""
+    escritos = _livre.setdefault("escritos", {})
+    for path in (_real(r, cwd) for r in raws):
+        escritos[path] = texto if escritos.get(path, texto) == texto else None
 
 
 def _segment(seg, cwd, root, piped, depth):
     """Uma parte simples do comando. Devolve a pasta nova, se for um cd."""
-    args = _redirects(seg, cwd, root)
+    args, redir = _redirects(seg, cwd, root)
+    entra = [to for t, to in redir if t == "<"]
+    _escreve([to for t, to in redir if ">" in t], cwd, _livre.get("corpo") if args == ["cat"] and entra == [DOC] else None)
     _livre.setdefault("rodam", []).append(" ".join(a for a in args if a not in KEYWORDS))  # com a variável na frente: EDITOR="..." git commit roda o texto
     while args and (ASSIGN.match(args[0]) or args[0] in KEYWORDS):
         if ENV_BAD.match(args[0]):
@@ -237,7 +251,7 @@ def _segment(seg, cwd, root, piped, depth):
         livre = next((k for k, a in enumerate(rest) if not a.startswith("-") and a != "{}" and not ASSIGN.match(a) and not re.fullmatch(r"[\d.]+[smhd]?", a)), start)
         if livre < start:  # o primeiro nome solto também pode ser o programa: timeout 60 docker compose run web yarn test
             _segment(rest[livre:], cwd, root, piped, depth)
-        return _segment(rest[start:], cwd, root, piped, depth)
+        return _segment([*rest[start:], *(x for par in redir for x in par)], cwd, root, piped, depth)
     if prog in {"export", "declare", "typeset", "readonly", "unset", "local"} and any(ENV_BAD.match(a) for a in rest):
         raise Barred("trocar o ambiente da sessão da missão")
     if prog in {"cd", "pushd"}:
@@ -246,6 +260,9 @@ def _segment(seg, cwd, root, piped, depth):
             raise Barred("cd para uma pasta em variável")
         return os.path.join(cwd, os.path.expanduser(to))
     if prog in SHELLS:
+        for raw in entra:  # bash < x.sh
+            if raw != DOC:  # o heredoc já foi lido
+                _script(raw, cwd, root, shell=True)
         return _shell(rest, cwd, root, piped, depth)
     _program(prog, rest, cwd, root, depth)
     if "/" in args[0]:
@@ -257,6 +274,8 @@ def _program(prog, rest, cwd, root, depth):
     if prog in {"srv", "docker", "npm", "pnpm"}:
         rest = [a for a in rest if a not in {"1", "2"}]  # sobra de 2>&1
     paths = [a for a in rest if not a.startswith("-")]
+    if prog in {"tee", "cp", "mv", "ln", "install"} or prog in {"sed", "perl"} and any(re.match(r"-[a-zA-Z]*i|--in-place", a) for a in rest):
+        _escreve(paths, cwd)
     if prog == "git":
         _git(rest, cwd, root)
     elif prog == "gh":
@@ -360,12 +379,31 @@ def _script(raw, cwd, root, shell=False):
         return
     if not _inside(str(path), cwd, root):
         raise Barred("script de fora da pasta da missão")
-    if "node_modules" in path.parts or not path.is_file():
+    if "node_modules" in path.parts:
         return
-    text = path.read_bytes()[:200_000].decode(errors="replace")
+    _livre.setdefault("scripts", []).append((raw, path, cwd, shell))
+    if path.is_file():
+        _le_script(path.read_bytes()[:200_000].decode(errors="replace"), path, cwd, shell)
+
+
+def _nascidos():
+    """Script que o comando cria ou muda antes de rodar: vale o texto do heredoc; sem o texto à vista, tem de existir antes."""
+    escritos, scripts = _livre.get("escritos", {}), _livre.get("scripts", [])
+    novos = [(raw, path, cwd, shell, escritos[d]) for raw, path, cwd, shell in scripts for d in (path, *path.parents) if d in escritos]
+    achados = {raw for raw, path, *_ in scripts if path.is_file()} | {raw for raw, *_ in novos}  # com cd, só existe numa das pastas possíveis
+    for raw, path, *_ in scripts:
+        if raw not in achados:
+            raise Barred(f"não achei o script {path.name} na pasta em que o comando roda. Se ele nasce neste mesmo comando, crie num comando e rode em outro")
+    for _, path, cwd, shell, texto in novos:
+        if texto is None:
+            raise Barred(f"não consigo ler o script {path.name} antes de rodar: ele nasce ou muda neste mesmo comando. Crie num comando e rode em outro")
+        _le_script(texto, path, cwd, shell)
+
+
+def _le_script(text, path, cwd, shell):
     if RUN_BAD.search(path.name):
         raise Barred(f"o script {path.name} publica ou faz deploy")
-    if shell or path.suffix in {".sh", ".bash", ".zsh"} or re.match(r"#!.*sh\b", text):
+    if shell or path.suffix in {".sh", ".bash", ".zsh"} or re.match(r"#!.*sh\b", text) or not text.startswith("#!") and "\0" not in text:  # texto sem #! roda como shell
         for line in text.splitlines():
             words = re.sub(r"['\"\\]", "", line.strip())
             if not words.startswith("#") and re.search(r"\bgit\b.*\bpush\b|\bgh\s+(pr|release|api)\b|\brm\s+-\w*r|\bdeploy\b|\bssh\b|\bsudo\b", words):
@@ -515,8 +553,10 @@ def _http(rest, cwd, root):
         raise Barred("mandar dados para fora")
     for k, a in enumerate(rest[:-1]):
         to = rest[k + 1]
-        if a in {"-o", "--output", "-O", "--output-document"} and to not in {"/dev/null", "-"} and "://" not in to and not _inside(to, cwd, root):
-            raise Barred("baixar para fora da pasta da missão")
+        if re.fullmatch(r"-[a-zA-Z]*[oO]|--output(?:-document)?", a) and to not in {"/dev/null", "-"} and "://" not in to:
+            if not _inside(to, cwd, root):
+                raise Barred("baixar para fora da pasta da missão")
+            _escreve([to], cwd)
 
 
 def _pede(root, exc, event):
@@ -548,9 +588,12 @@ def _check(event, root, dados=None):
     cwd = event.get("cwd") or str(root)
     try:
         if tool in {"Bash", "Monitor"}:
-            command(cmd := str(inp.get("command") or ""), [cwd], root)
+            if DOC in (cmd := str(inp.get("command") or "")):
+                raise Barred("caractere que não consigo ler")
+            command(cmd, [cwd], root)
             if _livre.get("crase") and (re.search(r"(?<!\\)\$\{(?!\w+\})", cmd) or not all(map(SO_TEXTO.match, _livre.get("rodam", [])))):  # ${(e)x} também roda
                 raise Barred("crase junto de quem pode rodar o texto")
+            _nascidos()
         elif tool in WRITERS:
             if not _inside(str(inp.get(WRITERS[tool]) or ""), cwd, root):
                 raise Barred("escrever fora da pasta da missão")
